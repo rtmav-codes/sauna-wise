@@ -5,3 +5,6 @@ xcuserdata/
 *.xcuserstate
 .env*
 web/dist/
+
+.vercel/
+supabase/.temp/

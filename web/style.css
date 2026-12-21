@@ -120,14 +120,25 @@ nav #start svg{background:#ff7943;border-radius:50%;padding:4px;color:black;widt
 #previewPhoto{width:100%;height:156px;object-fit:contain}
 #postError{color:#ff946e}
 #recap button#done{background:#25262b;color:white}
+body:has(#app:not([hidden])){padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+html{scroll-padding:96px 0 100px}
+body:has(dialog[open]){overflow:hidden}
+#app>header{position:sticky;top:0;z-index:7;padding-top:calc(12px + env(safe-area-inset-top));background:#0b0c0eef;backdrop-filter:blur(20px)}
+#profile,#bell{width:44px;height:44px;justify-content:center}
+#profile:has(img){padding:0;overflow:hidden}
+#profile img{width:100%;height:100%;object-fit:cover}
+#profileSheet{width:min(480px,96%);max-height:85dvh;padding:20px;background:#111216}
+#dismissProfile{display:block;margin:0 0 14px auto;color:#ffa070;background:transparent;padding:8px 0}
+#account h1{font-size:25px}
+#account .sw-portrait{width:54px}
+#account .sw-actions button{padding:10px;font-size:13px}
 @media(max-width:950px){
-body{padding-bottom:calc(92px + env(safe-area-inset-bottom))}
 header{padding:13px 5%}
-nav{position:fixed;inset:auto 0 0;z-index:8;width:100%;border-top:1px solid #ffffff16;justify-content:space-around;gap:0;background:#121316f5;backdrop-filter:blur(16px);padding:6px 0 calc(7px + env(safe-area-inset-bottom))}
+}
+#app>nav{position:fixed;inset:auto 0 0;z-index:8;width:100%;border-top:1px solid #ffffff16;justify-content:center;gap:clamp(0px,4vw,60px);background:#121316f5;backdrop-filter:blur(16px);padding:6px 0 calc(7px + env(safe-area-inset-bottom))}
 nav button{flex:1;flex-direction:column;justify-content:center;gap:4px;font-size:11px;padding:7px 2px;max-width:110px}
 nav button.active{background:transparent}
 nav #start svg{margin-top:-10px}
-}
 @media(max-width:650px){
 #welcome{gap:10px;margin:0;padding:14px 0}
 #welcome h1{font-size:24px}
@@ -140,3 +151,6 @@ nav #start svg{margin-top:-10px}
 #log .row{gap:8px}
 #log .row button{padding:8px;font-size:12px}
 }
+#sync{text-align:right;margin:0 0 12px}
+#syncStatus{font-size:13px}
+#retrySync{padding:6px 12px}

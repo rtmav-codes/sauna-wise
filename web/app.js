@@ -3,24 +3,82 @@ import {renderProfile,notifications} from './profile.js'
 import {compose} from './compose.js'
 import {insights} from './insights.js'
 import {modes,phases,elapsed,clock,week} from './model.js'
-import {enter,leave} from './auth.js'
+import {enter,leave,client} from './auth.js'
+import {createCloud} from './cloud.js'
+import {renderNetwork} from './network.js'
 import {analytics,summarize} from './analytics.js'
 const $=id=>document.getElementById(id)
 const colors=['#ff7943','#bd9cff','#60cdff','#88e9be']
 const paths=['M5 22Q9 18 5 13T5 4M12 20Q16 16 12 11T12 2M19 22Q23 18 19 13T19 4','M2 8H16Q23 8 20 3Q17 1 16 4M2 12H20M2 16H13Q20 16 17 21Q14 23 13 20','M12 2V22M3 7L21 17M3 17L21 7M9 4L12 7L15 4M9 20L12 17L15 20','M3 12A9 9 0 0 1 20 8L20 3M20 8H15M21 12A9 9 0 0 1 4 16V21M4 16H9']
-let data,storageKey
+let data,storageKey,cloud,userId
+let revision=0
+async function flushCloud(){
+  if(!cloud)return true
+  const current=++revision
+  $('syncStatus').textContent='Syncing…'
+  try{
+    await cloud.flush()
+    if(current===revision){
+      $('syncStatus').textContent='Account synced'
+      $('retrySync').hidden=true
+    }
+    return true
+  }catch(error){
+    if(current===revision){
+      $('syncStatus').textContent=error.code==='23505'?'Username taken. Edit your profile.':'Unsynced changes. Keep this tab open and retry.'
+      $('retrySync').hidden=false
+    }
+    return false
+  }
+}
+$('retrySync').onclick=()=>{cloud.save(data);flushCloud()}
+window.addEventListener('online',()=>{if(cloud)flushCloud()})
+async function signOut(){
+  if(await flushCloud()||confirm('Leave without syncing your latest changes?'))await leave()
+}
+async function showNetwork(){
+  const node=document.createElement('div')
+  node.textContent='Loading feed…'
+  $('social').replaceChildren(node)
+  if(!await flushCloud()){
+    node.textContent='Retry sync before opening the feed.'
+    return
+  }
+  if(node.isConnected)renderNetwork(node,data,async()=>save()&&await flushCloud(),client,userId)
+}
 function save(){
   try{
     localStorage.setItem(storageKey,JSON.stringify(data))
+    if(cloud){
+      cloud.save(data)
+      void flushCloud()
+    }
     return true
   }catch{
     alert('Your latest changes could not be saved. Check browser storage space.')
     return false
   }
 }
-function openJournal(id){
+async function openJournal(id){
   storageKey='saunawise.v1'+(id?'.'+id:'')
   data=JSON.parse(localStorage.getItem(storageKey))??{mode:0,rounds:2,log:[],run:null}
+  if(id){
+    userId=id
+    const remote=createCloud(client,id)
+    try{
+      data=await remote.load(data)
+    }catch{
+      $('signin').hidden=false
+      $('authInfo').textContent='Unable to load your account. Check the connection or database configuration.'
+      $('guest').textContent='Sign out and retry'
+      $('guest').onclick=leave
+      return
+    }
+    cloud=remote
+    $('sync').hidden=false
+    $('composeLabel').textContent='ACCOUNT FEED'
+    $('postDisclosure').textContent='Sharing publishes mode, duration, date, caption and photo to the selected audience. Anyone who can follow you can see followers posts. Notes and readings stay private.'
+  }
   data.posts??=[]
   data.following??=[]
   if(data.run)tab='start'
@@ -36,7 +94,7 @@ const tabs={
   feed:'M3 4H21V16H10L5 20V16H3ZM7 8H17M7 12H13',
   start:'M12 4V20M4 12H20',
   insights:'M4 19V13M10 19V5M16 19V10M22 19V3',
-  profile:'M3 21C3 12 21 12 21 21M17 7A5 5 0 1 1 7 7A5 5 0 1 1 17 7Z'
+
 }
 for(const [id,path] of Object.entries(tabs)){
   const button=document.createElement('button')
@@ -55,7 +113,21 @@ function navigate(next){
 }
 $('activeRun').onclick=()=>navigate('start')
 $('bell').onclick=()=>notifications(data,save)
-$('preferences').onclick=()=>settings()
+$('profile').onclick=()=>{
+  renderProfile($('account'),data,save,{
+    settings:()=>{$('profileSheet').close();settings()},
+    leave:signOut,
+    feed:()=>{$('profileSheet').close();navigate('feed')}
+  })
+  $('profileSheet').showModal()
+}
+$('dismissProfile').onclick=()=>$('profileSheet').close()
+$('profileSheet').onclose=()=>render()
+$('profileSheet').onclick=e=>{
+  if(e.target!==$('profileSheet'))return
+  const bounds=e.target.getBoundingClientRect()
+  if(e.clientX<bounds.left||e.clientX>bounds.right||e.clientY<bounds.top||e.clientY>bounds.bottom)e.target.close()
+}
 
 const saunaAdvice='Leave Apple Watch SE and standard models outside. Keep Ultra outside above 55°C (130°F) or if the temperature is unknown.'
 const iceAdvice='Check the water temperature and immersion limits for your exact model before an ice bath.'
@@ -74,7 +146,7 @@ $('waves').innerHTML=Array.from({length:45},(_,i)=>`<path d="M-5 ${70+i*5} C150 
 $('calendar').textContent=new Date().toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})
 function settings(){
   $('form').innerHTML=`<h2>${data.goal?'Session preferences':'Make SaunaWise yours'}</h2>
-  <p>Sessions stay in this browser. Your profile is private.</p>
+  <p>${cloud?'Your journal syncs to your account. Only workouts you explicitly share appear in the feed.':'Sessions stay in this browser. Your profile is private.'}</p>
   <label>Display name<input name="nickname" maxlength="30" placeholder="Optional"></label>
   <label>Temperature<select name="unit" required><option value="">Choose a unit</option><option value="F">Fahrenheit °F</option><option value="C">Celsius °C</option></select></label>
   <label>Which session should appear first?<select name="favorite">${modes.map((name,i)=>`<option value="${i}">${name}</option>`).join('')}</select></label>
@@ -113,6 +185,7 @@ function finish(manual=false){
   $('form').onsubmit=e=>{
     e.preventDefault()
     const v=new FormData(e.target)
+    if(!manual&&r.saved<=0){alert('Resume the timer before saving.');return}
     data.log.unshift({date:Date.now(),mode:data.mode,ms:manual?Number(v.get('minutes'))*60000:r.saved,
       splits:r?[...r.splits,r.saved]:[],notes:v.get('notes'),temps:ids.filter(i=>v.get('t'+i)).map(i=>modes[i]+' '+v.get('t'+i)+'°'+data.unit)})
     data.run=null
@@ -164,7 +237,15 @@ function render(){
   $('welcome').hidden=!dashboard||setup
   $('overview').hidden=!showTimer
   $('social').hidden=tab!=='feed'
-  $('account').hidden=tab!=='profile'
+  const profile=$('profile')
+  profile.querySelector('img')?.remove()
+  profile.querySelector('svg').style.display=data.avatar?'none':''
+  if(data.avatar){
+    const img=new Image()
+    img.alt=''
+    img.src=data.avatar
+    profile.append(img)
+  }
   $('analysis').hidden=tab!=='insights'
   $('recent').hidden=!(history || tab==='insights'||dashboard&&!setup)
   $('historyTab').hidden=setup||!!r
@@ -172,8 +253,8 @@ function render(){
   $('tracking').hidden=!r
   $('overview').classList.toggle('single',!dashboard&&!r)
   document.documentElement.style.setProperty('--accent',colors[0])
+  if(tab==='feed'&&cloud)return showNetwork()
   if(tab==='feed')return renderFeed($('social'),data,save)
-  if(tab==='profile')return renderProfile($('account'),data,save,{settings,leave,feed:()=>navigate('feed')})
   if(tab==='insights')insights($('analysis'),log,colors)
   const complete=weeklyCount(), goal=data.goal??3
   $('progress').textContent=complete+' / '+goal

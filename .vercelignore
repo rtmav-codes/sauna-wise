@@ -1,0 +1,10 @@
+Apple
+SaunaWise.xcodeproj
+DerivedData
+supabase
+tests
+*.entitlements
+*.md
+project.yml
+web/dist
+**/.env*

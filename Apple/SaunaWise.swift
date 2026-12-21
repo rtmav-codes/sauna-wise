@@ -1,10 +1,13 @@
 import SwiftUI
+import WatchConnectivity
 #if os(iOS)
 import PhotosUI
 import UIKit
 #endif
 
 @main struct SaunaWise: App {
+    init() { GuestTransfer.shared.start() }
+
     var body: some Scene {
         WindowGroup { Welcome() }
     }
@@ -77,6 +80,122 @@ struct Journal: Codable {
     }
 }
 
+// The guest dashboard and background imports share one main-thread journal.
+// Signed-in dashboards always have their own store.
+@MainActor
+final class JournalStore: ObservableObject {
+    static let guest = JournalStore(account: "")
+    private let account: String
+    @Published var journal: Journal
+
+    init(account: String) {
+        self.account = account
+        journal = Journal.read(account)
+    }
+
+    @discardableResult
+    func save() -> Bool {
+        guard let data = try? JSONEncoder().encode(journal) else { return false }
+        UserDefaults.standard.set(data, forKey: Journal.key + account)
+        return true
+    }
+
+    func receive(_ record: Session) -> Bool {
+        guard account.isEmpty, record.start == nil, record.saved >= 0,
+              journal.current?.id != record.id else { return false }
+        if journal.history.contains(where: { $0.id == record.id }) { return true }
+        var updated = journal
+        updated.history.append(record)
+        updated.history.sort { $0.date > $1.date }
+        guard let data = try? JSONEncoder().encode(updated) else { return false }
+        UserDefaults.standard.set(data, forKey: Journal.key + account)
+        journal = updated
+        return true
+    }
+}
+
+final class GuestTransfer: NSObject, WCSessionDelegate {
+    static let shared = GuestTransfer()
+    private let payload = "guest.completed.v1"
+    private let identifier = "guest.id.v1"
+    private let receipt = "guest.received.v1"
+
+    @MainActor func start() {
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        session.delegate = self
+        if session.activationState != .activated {
+            session.activate()
+        } else {
+            #if os(watchOS)
+            flush(session)
+            #endif
+        }
+    }
+
+    func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState,
+                 error: Error?) {
+        #if os(watchOS)
+        if state == .activated {
+            DispatchQueue.main.async { self.flush(session) }
+        }
+        #endif
+    }
+
+    #if os(watchOS)
+    private let deliveredKey = "guest.delivered.v1"
+    private var delivered = Set(UserDefaults.standard.stringArray(forKey: "guest.delivered.v1") ?? [])
+
+    // History survives termination before enqueue. Only a phone receipt retires
+    // an entry, so a lost receipt results in a harmless replay on next launch.
+    @MainActor private func flush(_ session: WCSession) {
+        guard session.activationState == .activated, session.isCompanionAppInstalled else { return }
+        var queued = Set(session.outstandingUserInfoTransfers.compactMap {
+            $0.userInfo[identifier] as? String
+        })
+        for record in JournalStore.guest.journal.history where record.start == nil {
+            let id = record.id.uuidString
+            guard !delivered.contains(id), queued.insert(id).inserted,
+                  let data = try? JSONEncoder().encode(record) else { continue }
+            session.transferUserInfo([identifier: id, payload: data])
+        }
+    }
+
+    func sessionCompanionAppInstalledDidChange(_ session: WCSession) {
+        DispatchQueue.main.async { self.flush(session) }
+    }
+
+    func session(_ session: WCSession, didFinish userInfoTransfer: WCSessionUserInfoTransfer,
+                 error: Error?) {
+        if error != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self.flush(session) }
+        }
+    }
+
+    func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+        guard let id = userInfo[receipt] as? String, UUID(uuidString: id) != nil else { return }
+        DispatchQueue.main.async {
+            if self.delivered.insert(id).inserted {
+                UserDefaults.standard.set(Array(self.delivered), forKey: self.deliveredKey)
+            }
+        }
+    }
+    #else
+    func sessionDidBecomeInactive(_ session: WCSession) {}
+    func sessionDidDeactivate(_ session: WCSession) { session.activate() }
+
+    func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+        guard let data = userInfo[payload] as? Data,
+              let record = try? JSONDecoder().decode(Session.self, from: data),
+              userInfo[identifier] as? String == record.id.uuidString else { return }
+        DispatchQueue.main.async {
+            guard JournalStore.guest.receive(record), session.activationState == .activated else { return }
+            session.transferUserInfo([self.receipt: record.id.uuidString])
+        }
+    }
+    #endif
+}
+
 struct Dashboard: View {
     let account: String
     let logout: () -> Void
@@ -84,7 +203,11 @@ struct Dashboard: View {
     @AppStorage private var favorite: String
     @AppStorage private var goal: Int
     @AppStorage private var onboarded: Bool
-    @State private var journal: Journal
+    @StateObject private var store: JournalStore
+    private var journal: Journal {
+        get { store.journal }
+        nonmutating set { store.journal = newValue }
+    }
     @State private var recap: Session?
 
     init(account: String, logout: @escaping () -> Void) {
@@ -94,7 +217,7 @@ struct Dashboard: View {
         #if os(iOS)
         _community = State(initialValue: Community.read(account))
         #endif
-        _journal = State(initialValue: Journal.read(account))
+        _store = StateObject(wrappedValue: account.isEmpty ? JournalStore.guest : JournalStore(account: account))
         _unit = AppStorage(wrappedValue: "", "unit" + account)
         _goal = AppStorage(wrappedValue: 3, "goal" + account)
         _favorite = AppStorage(wrappedValue: Mode.sauna.rawValue, "favorite" + account)
@@ -113,7 +236,7 @@ struct Dashboard: View {
     @AppStorage private var rounds: Int
 
     func persist() {
-        UserDefaults.standard.set(try? JSONEncoder().encode(journal), forKey: Journal.key + account)
+        store.save()
     }
 
     func finish(_ session: Session) {
@@ -128,14 +251,22 @@ struct Dashboard: View {
         manual = false
         setup = false
         persist()
+        #if os(watchOS)
+        if account.isEmpty { GuestTransfer.shared.start() }
+        #endif
     }
 
     #if os(iOS)
-    enum Tab { case home, feed, start, insights, profile }
+    enum Tab { case home, feed, start, insights }
     @State private var tab = Tab.home
     @State private var community: Community
     @State private var detail: Session?
     @State private var composePost: Session?
+    private var needsOnboarding: Bool {
+        !onboarded && journal.current == nil && recap == nil
+    }
+
+    @State private var profileOpen = false
     @State private var notificationsOpen = false
     @State private var editing = false
     @State private var configuring = false
@@ -143,7 +274,7 @@ struct Dashboard: View {
 
     var body: some View {
         #if os(iOS)
-        if !onboarded && journal.current == nil && recap == nil {
+        if needsOnboarding {
             tracker.tint(.orange)
         } else {
             mainTabs
@@ -154,17 +285,25 @@ struct Dashboard: View {
     }
 
     #if os(iOS)
+    private var dashboardToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button("Notifications", systemImage: "bell") { notificationsOpen = true }
+            Button("Profile", systemImage: "person.crop.circle") { profileOpen = true }
+        }
+    }
+
     var mainTabs: some View {
         TabView(selection: $tab) {
             home.tabItem { Label("Home", systemImage: "house.fill") }.tag(Tab.home)
             feed.tabItem { Label("Feed", systemImage: "person.2.fill") }.tag(Tab.feed)
             tracker.tabItem { Label("Start", systemImage: "play.circle.fill") }.tag(Tab.start)
             insights.tabItem { Label("Insights", systemImage: "chart.bar.fill") }.tag(Tab.insights)
-            profile.tabItem { Label("Profile", systemImage: "person.crop.circle") }.tag(Tab.profile)
         }
         .tint(.orange)
         .onAppear { if journal.current != nil { tab = .start } }
         .onChange(of: community) { _, value in value.save(account) }
+        .sheet(isPresented: $profileOpen) { profile }
+        .sheet(isPresented: $notificationsOpen) { notifications }
         .sheet(item: $detail) { item in
             NavigationStack {
                 List {
@@ -275,6 +414,11 @@ struct Dashboard: View {
                 }
             }
             .navigationTitle(journal.current?.mode.rawValue ?? (setup ? mode.rawValue : "SaunaWise"))
+            #if os(iOS)
+            .toolbar {
+                if !needsOnboarding { dashboardToolbar }
+            }
+            #endif
             .alert("Leave your phone outside", isPresented: $warning) {
                 Button("Cancel", role: .cancel) {}
                 Button("I understand, start timer") {
@@ -403,6 +547,7 @@ extension Dashboard {
                 Section("Recent sessions") { historyRows(Array(journal.history.prefix(3))) }
                 Button("See all history") { tab = .insights }
             }.navigationTitle("SaunaWise")
+            .toolbar { dashboardToolbar }
         }
     }
 
@@ -445,6 +590,7 @@ extension Dashboard {
                 HealthPanel(unit: unit).id(unit)
                 Section("History") { historyRows(journal.history) }
             }.navigationTitle("Insights")
+            .toolbar { dashboardToolbar }
         }
     }
 
@@ -508,7 +654,21 @@ extension Dashboard {
                     }
                 }
             }.navigationTitle("Feed")
+            .toolbar { dashboardToolbar }
         }
+    }
+
+    private var notifications: some View {
+        NavigationStack {
+            List {
+                if let recent = journal.history.first {
+                    Label("Saved " + recent.mode.rawValue + " · " + clock(recent.saved), systemImage: "checkmark.circle")
+                }
+                Text("Posts shared locally · \(community.posts.filter { $0.author == nil }.count)")
+                Text("Following · \(community.following.count)")
+            }.navigationTitle("Notifications")
+                .toolbar { Button("Done") { notificationsOpen = false } }
+        }.presentationDetents([.medium, .large])
     }
 
     var profile: some View {
@@ -532,19 +692,6 @@ extension Dashboard {
                                     } }
                             }
                         }
-                    Button("Notifications") { notificationsOpen = true }
-                        .sheet(isPresented: $notificationsOpen) {
-                            NavigationStack {
-                                List {
-                                    if let recent = journal.history.first {
-                                        Label("Saved " + recent.mode.rawValue + " · " + clock(recent.saved), systemImage: "checkmark.circle")
-                                    }
-                                    Text("Posts shared locally · \(community.posts.filter { $0.author == nil }.count)")
-                                    Text("Following · \(community.following.count)")
-                                }.navigationTitle("Notifications")
-                                    .toolbar { Button("Done") { notificationsOpen = false } }
-                            }.presentationDetents([.medium,.large])
-                        }
                     Button("Settings") { configuring = true }
                     .sheet(isPresented: $configuring) {
                         NavigationStack {
@@ -567,6 +714,7 @@ extension Dashboard {
                 }
                 Button(account.isEmpty ? "Leave guest mode" : "Sign out", role: .destructive, action: logout)
             }.navigationTitle("Profile")
+            .toolbar { Button("Done") { profileOpen = false } }
         }
     }
 }

@@ -6,6 +6,7 @@ import CryptoKit
 
 struct Welcome: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("guest") private var guest = false
     @State private var account: String?
     @State private var ready = false
@@ -65,6 +66,9 @@ struct Welcome: View {
                 }
             }
         }.preferredColorScheme(.dark)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { GuestTransfer.shared.start() }
+        }
     }
 
     #if os(iOS)

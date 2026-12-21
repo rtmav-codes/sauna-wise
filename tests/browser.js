@@ -29,6 +29,11 @@ try {
       assert.equal(await p.innerText('#state'),'Ready to start')
       await click('← All sessions')
     }
+    await click('Profile')
+    assert.equal(await p.isVisible('#profileSheet'),true)
+    await click('Done')
+    await p.evaluate(()=>window.scrollTo(0,document.body.scrollHeight))
+    assert.ok(await p.evaluate(()=>document.querySelector('nav').getBoundingClientRect().bottom===innerHeight && document.querySelector('#profile').getBoundingClientRect().top<65 && document.querySelector('#bell').getBoundingClientRect().top<65))
     await click('Contrast')
     await click('Start timer')
     await click('I understand, start timer')

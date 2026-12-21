@@ -1,5 +1,13 @@
 name: SaunaWise
+configs:
+  Debug: debug
+  Release: release
+  TimerOnly: debug
 settings:
+  configs:
+    TimerOnly:
+      CODE_SIGN_ENTITLEMENTS: ""
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) TIMER_ONLY"
   base:
     SWIFT_VERSION: "5.0"
     GENERATE_INFOPLIST_FILE: YES
@@ -39,3 +47,16 @@ schemes:
     build:
       targets:
         SaunaWiseWatch: all
+
+  SaunaWiseWatchTimer:
+    build:
+      targets:
+        SaunaWiseWatch: all
+    run:
+      config: TimerOnly
+  SaunaWiseTimer:
+    build:
+      targets:
+        SaunaWise: all
+    run:
+      config: TimerOnly

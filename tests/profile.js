@@ -10,7 +10,7 @@ for (const width of [375, 1280]) {
     page.setDefaultTimeout(5000)
     const button = name => page.getByRole('button',{name,exact:true})
     const click = name => button(name).click()
-    const dialog = page.getByRole('dialog')
+    const dialog = page.locator('dialog[open]:not(#profileSheet)')
     const profile = page.locator('#account')
     const username = dialog.getByLabel('Username')
     const visibility = dialog.getByLabel('Profile visibility')

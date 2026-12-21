@@ -1,0 +1,13 @@
+@import './feed.css';
+
+.sw-feed.network .updates {
+  min-height:48px;
+  padding-inline:5px;
+}
+.sw-feed.network .updates button {margin-left:auto}
+.sw-feed.network .identity > div:last-child {min-width:0}
+.sw-feed.network .identity .note {margin-top:3px}
+.sw-feed.network .thread .caption {margin:0 0 10px}
+.sw-feed.network .thread b {color:var(--orange)}
+.sw-feed.network[aria-busy=true] button {cursor:progress;opacity:.7}
+.sw-feed.network dialog .danger {margin-top:12px}

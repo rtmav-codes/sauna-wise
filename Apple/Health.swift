@@ -1,3 +1,19 @@
+#if TIMER_ONLY
+import SwiftUI
+
+struct HealthPanel: View {
+    let unit: String
+    var body: some View { Text("Timer test build · Apple Health disabled").font(.caption) }
+}
+struct HeartReading: View {
+    let run: Session
+    var body: some View { EmptyView() }
+}
+struct SessionPulse: View {
+    let intervals: [DateInterval]
+    var body: some View { EmptyView() }
+}
+#else
 import HealthKit
 import SwiftUI
 
@@ -109,3 +125,5 @@ struct SessionPulse: View {
         }
     }
 }
+
+#endif
