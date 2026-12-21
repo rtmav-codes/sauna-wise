@@ -1,14 +1,25 @@
 import {modes,phases,elapsed,clock,week} from './model.js'
+import {enter,leave} from './auth.js'
+import {analytics,summarize} from './analytics.js'
 const $=id=>document.getElementById(id)
 const colors=['#ff7943','#bd9cff','#60cdff','#88e9be']
 const paths=['M5 22Q9 18 5 13T5 4M12 20Q16 16 12 11T12 2M19 22Q23 18 19 13T19 4','M2 8H16Q23 8 20 3Q17 1 16 4M2 12H20M2 16H13Q20 16 17 21Q14 23 13 20','M12 2V22M3 7L21 17M3 17L21 7M9 4L12 7L15 4M9 20L12 17L15 20','M3 12A9 9 0 0 1 20 8L20 3M20 8H15M21 12A9 9 0 0 1 4 16V21M4 16H9']
-const data=JSON.parse(localStorage.getItem('saunawise.v1'))??{mode:0,rounds:2,log:[],run:null}
-const save=()=>localStorage.setItem('saunawise.v1',JSON.stringify(data))
+let data,storageKey
+const save=()=>localStorage.setItem(storageKey,JSON.stringify(data))
+function openJournal(id){
+  storageKey='saunawise.v1'+(id?'.'+id:'')
+  data=JSON.parse(localStorage.getItem(storageKey))??{mode:0,rounds:2,log:[],run:null}
+  $('intro').hidden=true
+  $('app').hidden=false
+  render()
+  setInterval(tick,250)
+  if(!data.goal&&!data.run)settings()
+}
 let history=false, setup=false
 const saunaAdvice='Leave Apple Watch SE and standard models outside. Keep Ultra outside above 55°C (130°F) or if the temperature is unknown.'
 const iceAdvice='Check the water temperature and immersion limits for your exact model before an ice bath.'
 const guidance=[saunaAdvice,'Leave every Apple Watch outside the steam room, including Ultra.',iceAdvice,saunaAdvice+' '+iceAdvice]
-$('return').onclick=()=>{setup=false;render();$('modes').children[data.mode].focus()}
+$('return').onclick=()=>{setup=false;render();$('modes').querySelector('[aria-label="'+modes[data.mode]+'"]').focus()}
 $('cancel').onclick=()=>$('warning').close()
 $('confirm').onclick=()=>{
   $('warning').close()
@@ -20,12 +31,17 @@ $('confirm').onclick=()=>{
 $('waves').innerHTML=Array.from({length:45},(_,i)=>`<path d="M-5 ${70+i*5} C150 ${350-i*3} 490 ${i*8-100} 705 ${140+i*4}"/>`).join('')
 $('today').textContent=new Date().toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})
 function settings(){
-  $('form').innerHTML=`<h2>${data.unit?'My profile':'Welcome to SaunaWise'}</h2>
+  $('form').innerHTML=`<h2>${data.goal?'My profile':'Make SaunaWise yours'}</h2>
   <p>Sessions stay in this browser. Your profile is private.</p>
   <label>Display name<input name="nickname" maxlength="30" placeholder="Optional"></label>
   <label>Temperature<select name="unit" required><option value="">Choose a unit</option><option value="F">Fahrenheit °F</option><option value="C">Celsius °C</option></select></label>
-  <p>Keep devices outside steam rooms and high heat. Start and finish from outside or log afterward.</p>
-  <button class="primary">Save preferences</button>`
+  <label>Which session should appear first?<select name="favorite">${modes.map((name,i)=>`<option value="${i}">${name}</option>`).join('')}</select></label>
+  <label>Weekly goal in sessions<input name="goal" type="number" min="1" max="30" required></label>
+  <button class="primary">Save preferences</button>
+  ${data.goal?'<button id="logout" type="button">Sign out</button>':''}`
+  if($('logout'))$('logout').onclick=leave
+  $('form').elements.goal.value=data.goal??3
+  $('form').elements.favorite.value=data.favorite??0
   $('form').elements.nickname.value=data.name??''
   $('form').elements.unit.value=data.unit??''
   $('form').onsubmit=e=>{
@@ -33,12 +49,14 @@ function settings(){
     const values=new FormData(e.target)
     data.name=values.get('nickname').trim()
     data.unit=values.get('unit')
+    data.goal=Number(values.get('goal'))
+    data.favorite=Number(values.get('favorite'))
     $('modal').close()
     render()
   }
   $('modal').showModal()
 }
-$('modal').oncancel=e=>{if(!data.unit)e.preventDefault()}
+$('modal').oncancel=e=>{if(!data.goal&&!data.run)e.preventDefault()}
 $('profile').onclick=settings
 $('home').onclick=()=>{history=false;setup=false;render()}
 $('historyTab').onclick=$('all').onclick=()=>{history=true;render()}
@@ -61,6 +79,7 @@ function finish(manual=false){
     data.run=null
     $('modal').close()
     render()
+    showRecap(data.log[0])
   }
   $('modal').showModal()
 }
@@ -68,9 +87,19 @@ function tick(){
   const r=data.run
   const ms=r?elapsed(r):0
   const part=ms-(r?.splits.at(-1)??0)
+  if(r&&data.mode===3){
+    const values=[clock(part),String(r.splits.length+1)+' / '+phases(data.mode,data.rounds).length]
+    $('metrics').querySelectorAll('b').forEach((b,i)=>{if(i<2)b.textContent=values[i]})
+  }
   $('time').textContent=clock(ms)
   $('dial').style.setProperty('--progress',r?(part%60000/600)+'%':'100%')
   $('state').textContent=!r?'Ready to start':r.start==null?'Paused':data.mode===3?'Stage '+clock(part):'Elapsed time'
+}
+function weeklyCount(){
+  const monday=new Date()
+  monday.setHours(0,0,0,0)
+  monday.setDate(monday.getDate()-(monday.getDay()+6)%7)
+  return data.log.filter(item=>item.date>=monday).length
 }
 function render(){
   save()
@@ -83,6 +112,15 @@ function render(){
   const menu=!setup&&!r
   $('modes').hidden=!menu
   $('hero').hidden=menu
+  $('recent').hidden=!history&&!menu
+  $('tracking').hidden=!r
+  $('stats').hidden=!!r
+  if(r){
+    const previous=log.find(x=>x.mode===mode)
+    $('metrics').innerHTML=(mode===3?metric(0,'Stage time')+metric(2,'Stage'):'')+
+      metric(0,'Last session',previous?clock(previous.ms):'—')+
+      metric(2,'Weekly goal',weeklyCount()+' / '+(data.goal??3))
+  }
   $('return').hidden=!!r
   $('title').textContent=menu?'Choose a session':modes[mode]
   document.documentElement.style.setProperty('--accent',colors[menu?0:mode])
@@ -94,6 +132,7 @@ function render(){
     render()
     $('title').focus()
   })
+  $('modes').prepend($('modes').children[data.favorite??0])
   $('phase').textContent=(modes[sequence[index]]+(mode===3?' · '+(index+1)+'/'+sequence.length:'')).toUpperCase()
   $('actions').replaceChildren()
   function action(label,fn,primary=false){
@@ -123,7 +162,7 @@ function render(){
   const days=week(log)
   $('total').textContent=Math.floor(days.reduce((a,b)=>a+b,0)/60000)+' min'
   $('chart').innerHTML=days.map((n,i)=>`<div title="${clock(n)}"><i style="height:${Math.max(5,n/Math.max(...days,1)*120)}px;${n?'background:var(--accent)':''}"></i><span>${'MTWTFSS'[i]}</span></div>`).join('')
-  $('count').textContent=days.filter(Boolean).length+' active days this week'
+  $('count').textContent=weeklyCount()+' / '+(data.goal??3)+' sessions · Weekly goal'
   $('heading').textContent=history?'Session history':'Recent sessions'
   $('all').hidden=history
   $('log').replaceChildren()
@@ -139,6 +178,46 @@ function render(){
     $('log').append(row)
   }
 }
-render()
-setInterval(tick,250)
-if(!data.unit)settings()
+const icons=[
+  '<circle cx="12" cy="14" r="8"/><path d="M10 2h4M12 6V2M12 14l3-4"/>',
+  '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+  '<path d="M4 20v-6m8 6V4m8 16V9"/>',
+  '<path d="M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0M12 17v-7"/>'
+]
+function metric(icon,label,value=''){
+  return `<div class="metric"><svg aria-hidden="true" viewBox="0 0 24 24">${icons[icon]}</svg><span>${label}</span><b>${value}</b></div>`
+}
+async function showRecap(item){
+  const stats=analytics(item,data.log)
+  $('app').hidden=true
+  $('recap').hidden=false
+  $('result').textContent=modes[item.mode]+' complete'
+  $('cards').innerHTML=metric(0,'Duration',clock(item.ms))+metric(2,'Sessions in mode',stats.count)+metric(1,'Previous average',stats.mean===null?'—':clock(stats.mean))
+  $('breakdown').replaceChildren()
+  for(const line of [...item.temps,...(item.mode===3?stats.stages.map(x=>x.label+' · '+clock(x.ms)):[])]){
+    const el=document.createElement('div')
+    el.textContent=line
+    $('breakdown').append(el)
+  }
+  $('source').textContent='Session analysis · Calculated locally'
+  $('insight').textContent=stats.facts
+  $('result').focus()
+  window.scrollTo(0,0)
+  try{
+    const summary=await summarize(item,stats)
+    if(summary&&data.log[0]===item){
+      $('source').textContent='✦ AI summary · On device'
+      $('insight').textContent=summary
+    }
+  }catch{/* Keep the calculated comparison when the local model is unavailable. */}
+}
+$('done').onclick=()=>{
+  $('recap').hidden=true
+  $('app').hidden=false
+  history=false
+  render()
+  $('title').focus()
+  if(!data.goal)settings()
+}
+const restore=Object.keys(localStorage).some(k=>k.startsWith('saunawise.v1')&&localStorage[k].includes('"run":{'))
+setTimeout(()=>enter(openJournal),restore||matchMedia('(prefers-reduced-motion: reduce)').matches?0:1800)

@@ -2,7 +2,7 @@ import SwiftUI
 
 @main struct SaunaWise: App {
     var body: some Scene {
-        WindowGroup { Dashboard().preferredColorScheme(.dark) }
+        WindowGroup { Welcome() }
     }
 }
 
@@ -48,6 +48,13 @@ struct Session: Codable, Identifiable {
     var start: Date?
     var saved: TimeInterval = 0
     var splits: [TimeInterval] = []
+    var intervals: [DateInterval]?
+    mutating func pause(at now: Date) {
+        guard let start else { return }
+        saved = elapsed(now)
+        if now > start { intervals = (intervals ?? []) + [DateInterval(start: start, end: now)] }
+        self.start = nil
+    }
     var temperature = ""
     var stage: Mode { mode == .contrast ? (splits.count.isMultiple(of: 2) ? .sauna : .ice) : mode }
     func elapsed(_ now: Date) -> TimeInterval {
@@ -59,16 +66,36 @@ struct Journal: Codable {
     var current: Session?
     var history: [Session] = []
     static let key = "journal.v1"
-    static func read() -> Journal {
-        guard let data = UserDefaults.standard.data(forKey: key),
+    static func read(_ account: String) -> Journal {
+        guard let data = UserDefaults.standard.data(forKey: key + account),
               let journal = try? JSONDecoder().decode(Journal.self, from: data) else { return Journal() }
         return journal
     }
 }
 
 struct Dashboard: View {
-    @AppStorage("unit") private var unit = ""
-    @State private var journal = Journal.read()
+    let account: String
+    let logout: () -> Void
+    @AppStorage private var unit: String
+    @AppStorage private var favorite: String
+    @AppStorage private var goal: Int
+    @AppStorage private var onboarded: Bool
+    @State private var journal: Journal
+    @State private var recap: Session?
+
+    init(account: String, logout: @escaping () -> Void) {
+        self.account = account
+        self.logout = logout
+        _journal = State(initialValue: Journal.read(account))
+        _unit = AppStorage(wrappedValue: "", "unit" + account)
+        _goal = AppStorage(wrappedValue: 3, "goal" + account)
+        _favorite = AppStorage(wrappedValue: Mode.sauna.rawValue, "favorite" + account)
+        _onboarded = AppStorage(wrappedValue: false, "onboarded" + account)
+    }
+
+    var orderedModes: [Mode] {
+        Mode.allCases.filter { $0.rawValue == favorite } + Mode.allCases.filter { $0.rawValue != favorite }
+    }
     @State private var mode = Mode.sauna
     @State private var setup = false
     @State private var warning = false
@@ -78,17 +105,17 @@ struct Dashboard: View {
     @AppStorage("rounds") private var rounds = 2
 
     func persist() {
-        UserDefaults.standard.set(try? JSONEncoder().encode(journal), forKey: Journal.key)
+        UserDefaults.standard.set(try? JSONEncoder().encode(journal), forKey: Journal.key + account)
     }
 
     func finish(_ session: Session) {
         var record = session
-        record.saved = record.elapsed(Date())
-        record.start = nil
+        record.pause(at: Date())
         if record.mode == .contrast && !manual { record.splits.append(record.saved) }
         if !temperature.isEmpty && record.mode != .contrast { record.temperature = temperature + "°" + unit }
         journal.history.insert(record, at: 0)
         journal.current = nil
+        recap = record
         temperature = ""
         manual = false
         setup = false
@@ -98,10 +125,20 @@ struct Dashboard: View {
     var body: some View {
         NavigationStack {
             List {
-                if unit.isEmpty {
-                    Section("Choose temperature units") {
-                        Button("Fahrenheit °F") { unit = "F" }
-                        Button("Celsius °C") { unit = "C" }
+                if let recap {
+                    Recap(record: recap, history: journal.history) { self.recap = nil }
+                } else if !onboarded && journal.current == nil {
+                    Section("Make SaunaWise yours") {
+                        Picker("Temperature", selection: $unit) {
+                            Text("Choose").tag("")
+                            Text("°F").tag("F")
+                            Text("°C").tag("C")
+                        }
+                        Picker("First session on menu", selection: $favorite) {
+                            ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
+                        }
+                        Stepper("Weekly goal · \(goal) sessions", value: $goal, in: 1...30)
+                        Button("Save preferences") { onboarded = true }.disabled(unit.isEmpty)
                     }
                 } else {
                     if let run = journal.current {
@@ -130,7 +167,7 @@ struct Dashboard: View {
                         }
                     } else {
                         Section("Choose a session") {
-                            ForEach(Mode.allCases, id: \.self) { option in
+                            ForEach(orderedModes, id: \.self) { option in
                                 Button {
                                     mode = option
                                     temperature = ""
@@ -153,7 +190,7 @@ struct Dashboard: View {
                             let seconds = recent.reduce(0) { $0 + $1.saved }
                             VStack(alignment: .leading) {
                                 Text("\(Int(seconds / 60)) min").font(.title.bold()).foregroundStyle(.orange)
-                                Text("Sessions · \(recent.count)").font(.caption)
+                                Text("Weekly goal · \(recent.count) / \(goal) sessions").font(.caption)
                             }
                         }
                         Section("History") {
@@ -169,7 +206,11 @@ struct Dashboard: View {
                                 }
                             }
                         }
-                        HealthPanel().id(unit)
+                        HealthPanel(unit: unit).id(unit)
+                        Button("Edit preferences") { onboarded = false }
+                        #if os(iOS)
+                        Button("Sign out", action: logout)
+                        #endif
                         Picker("Temperature", selection: $unit) {
                             Text("°F").tag("F")
                             Text("°C").tag("C")
@@ -221,8 +262,8 @@ struct Dashboard: View {
                 }
             }
             Button(run.start == nil ? "Resume" : "Pause") {
-                journal.current?.saved = run.elapsed(Date())
-                journal.current?.start = run.start == nil ? Date() : nil
+                if run.start == nil { journal.current?.start = Date() }
+                else { journal.current?.pause(at: Date()) }
                 persist()
             }
             if run.mode == .contrast && run.splits.count + 1 < rounds * 2 {
@@ -231,6 +272,8 @@ struct Dashboard: View {
                     persist()
                 }
             }
+            Label("Stage \(run.splits.count + 1) of \(run.mode == .contrast ? rounds * 2 : 1)", systemImage: "chart.bar.fill")
+            HeartReading(run: run)
             temperatureField(run.mode)
             Button("Finish and save") { finish(run) }
         }

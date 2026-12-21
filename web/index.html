@@ -5,6 +5,16 @@
 <meta name="theme-color" content="#0b0c0e">
 <title>SaunaWise</title>
 <link rel="stylesheet" href="style.css">
+<section id="intro">
+<div id="splash"><div class="mark"><svg viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round"><path d="M28 72C45 50 14 52 29 29"/><path d="M50 82C74 49 27 51 51 18"/><path d="M72 72C89 50 58 52 73 29"/></svg></div>
+<h1>SaunaWise</h1><p>Track sauna, steam and ice bath sessions.<br>See how your routine changes over time.</p></div>
+<div id="signin" hidden><h2>Get started</h2>
+<button id="google">Continue with Google</button>
+<button id="apple">Continue with Apple</button>
+<button id="guest">Continue as guest</button>
+<p id="authInfo" role="status"></p></div>
+</section>
+<div id="app" hidden>
 <header><div class="brand"><svg viewBox="0 0 36 36" width="34" fill="none" stroke="#ff723d" stroke-width="4" stroke-linecap="round"><path d="M6 27Q10 22 6 17T6 7M17 31Q21 25 17 18T17 4M28 27Q32 22 28 17T28 7"/></svg>SaunaWise</div><nav><button id="home">Overview</button><button id="historyTab">History</button></nav><button id="profile">My profile</button></header>
 <main>
 <section id="overview">
@@ -17,12 +27,21 @@
 <div id="dial"><div><small id="phase"></small><strong id="time"></strong><span id="state"></span></div></div>
 <div id="actions"></div>
 </article>
+<article id="tracking" hidden><small>SESSION METRICS</small><div id="metrics"></div><p>Heart rate unavailable in this browser.</p></article>
 <article id="stats"><small>THIS WEEK</small><h2 id="total"></h2><div id="chart"></div><p id="count"></p></article>
 </div>
 
 </section>
-<div class="row"><h2 id="heading"></h2><button id="all">View all →</button></div>
+<section id="recent"><div class="row"><h2 id="heading"></h2><button id="all">View all →</button></div>
 <div id="log"></div>
+</section>
+</main></div>
+<main id="recap" hidden>
+<small>✓ SAVED TO THIS BROWSER</small>
+<h1 id="result" tabindex="-1"></h1>
+<div id="cards"></div>
+<article><small id="source"></small><h2 id="insight"></h2><div id="breakdown"></div></article>
+<button class="primary" id="done">Return to main menu</button>
 </main>
 <dialog id="warning" aria-labelledby="warningTitle" aria-describedby="guidance"><small>DEVICE SAFETY</small><h2 id="warningTitle">Leave your phone outside</h2><p id="guidance"></p><p>This timer runs on this device only.</p><button id="confirm" class="primary">I understand, start timer</button> <button id="cancel">Cancel</button></dialog>
 <dialog id="modal"><form id="form"></form></dialog>

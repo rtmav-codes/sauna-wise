@@ -4,3 +4,4 @@ DerivedData/
 xcuserdata/
 *.xcuserstate
 .env*
+web/dist/

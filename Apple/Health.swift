@@ -2,7 +2,7 @@ import HealthKit
 import SwiftUI
 
 struct HealthPanel: View {
-    @AppStorage("unit") private var unit = ""
+    let unit: String
     @State private var rows: [String] = []
     @State private var loading = false
     private let store = HKHealthStore()
@@ -50,6 +50,62 @@ struct HealthPanel: View {
             rows = values
         } catch {
             rows = [error.localizedDescription]
+        }
+    }
+}
+
+struct HeartReading: View {
+    let run: Session
+    @State private var reading: String?
+
+    var body: some View {
+        Label(run.start == nil ? "Heart rate paused" : reading ?? "No recent heart rate", systemImage: "heart.fill")
+            .font(.footnote)
+            .task(id: run.start) {
+                reading = nil
+                guard let start = run.start, HKHealthStore.isHealthDataAvailable() else { return }
+                let store = HKHealthStore()
+                while !Task.isCancelled {
+                    let since = max(start, Date().addingTimeInterval(-60))
+                    let predicate = HKQuery.predicateForSamples(withStart: since, end: Date(), options: .strictStartDate)
+                    let query = HKSampleQueryDescriptor(
+                        predicates: [.quantitySample(type: HKQuantityType(.heartRate), predicate: predicate)],
+                        sortDescriptors: [SortDescriptor(\HKQuantitySample.endDate, order: .reverse)], limit: 1)
+                    let sample = try? await query.result(for: store).first
+                    guard !Task.isCancelled else { return }
+                    reading = sample.map {
+                        let bpm = $0.quantity.doubleValue(for: .count().unitDivided(by: .minute()))
+                        return "\(Int(bpm.rounded())) bpm · \($0.endDate.formatted(date: .omitted, time: .standard))"
+                    }
+                    try? await Task.sleep(for: .seconds(10))
+                }
+            }
+    }
+}
+
+struct SessionPulse: View {
+    let intervals: [DateInterval]
+    @State private var values: [Double] = []
+    var body: some View {
+        VStack(alignment: .leading) {
+            if let peak = values.max() {
+                let average = values.reduce(0, +) / Double(values.count)
+                Label("Average · \(Int(average.rounded())) bpm", systemImage: "heart.fill")
+                Label("Peak · \(Int(peak.rounded())) bpm", systemImage: "waveform.path.ecg")
+                Text("Based on \(values.count) Apple Health samples").font(.caption)
+            } else {
+                Text("No session heart rate available").font(.caption)
+            }
+        }.task {
+            guard let first = intervals.first, let last = intervals.last, HKHealthStore.isHealthDataAvailable() else { return }
+            let predicate = HKQuery.predicateForSamples(withStart: first.start, end: last.end, options: [.strictStartDate, .strictEndDate])
+            let query = HKSampleQueryDescriptor(
+                predicates: [.quantitySample(type: HKQuantityType(.heartRate), predicate: predicate)],
+                sortDescriptors: [])
+            guard let samples = try? await query.result(for: HKHealthStore()) else { return }
+            values = samples.filter { sample in
+                intervals.contains { sample.startDate >= $0.start && sample.endDate <= $0.end }
+            }.map { $0.quantity.doubleValue(for: .count().unitDivided(by: .minute())) }
         }
     }
 }

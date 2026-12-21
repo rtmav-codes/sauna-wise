@@ -10,3 +10,33 @@ test('local Monday excludes Sunday',()=>{
   const date=new Date(2026,11,21)
   assert.deepEqual(week([{date,ms:3},{date:new Date(2026,11,20),ms:6}],date),[3,0,0,0,0,0,0])
 })
+import {analytics} from '../web/analytics.js'
+test('recap compares only prior sessions of this mode and measures each split',()=>{
+  const item={mode:3,ms:90000,splits:[70000,90000]}
+  const result=analytics(item,[item,{mode:1,ms:2000},{mode:3,ms:120000}])
+  assert.equal(result.mean,120000)
+  assert.deepEqual(result.stages.map(x=>x.ms),[70000,20000])
+  assert.match(result.facts,/00:30 shorter/)
+  assert.equal(analytics(item,[item]).mean,null)
+})
+import {summarize} from '../web/analytics.js'
+test('on-device recap excludes notes and destroys its model session',async()=>{
+  let destroyed=false
+  const item={mode:0,ms:65000,splits:[],notes:'personal information'}
+  globalThis.window=globalThis
+  globalThis.LanguageModel={
+    availability:async()=>'available',
+    create:async()=>({
+      prompt:async input=>{
+        assert.doesNotMatch(input,/personal information/)
+        assert.match(input,/01:05/)
+        return 'Example recap'
+      },
+      destroy:()=>{destroyed=true}
+    })
+  }
+  try{
+    assert.equal(await summarize(item,analytics(item,[item])),'Example recap')
+    assert.equal(destroyed,true)
+  }finally{delete globalThis.LanguageModel;delete globalThis.window}
+})

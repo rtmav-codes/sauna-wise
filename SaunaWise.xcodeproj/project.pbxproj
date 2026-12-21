@@ -8,10 +8,14 @@
 
 /* Begin PBXBuildFile section */
 		080C07A153D608B8034EAFD3 /* SaunaWiseWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 3E2885CBA9737BBDCFE7CD96 /* SaunaWiseWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		103E3357FDC9CD0867960A52 /* Recap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B4613EBE296A6549372E044 /* Recap.swift */; };
 		3176E1AAF5F6D45332D97236 /* SaunaWise.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6487257E10913BD536803A2C /* SaunaWise.swift */; };
+		336135C52168151C0351D5EC /* Welcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BD5F35B52B59B39B3EA06E4 /* Welcome.swift */; };
+		43182979509250C61119BCF3 /* Welcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BD5F35B52B59B39B3EA06E4 /* Welcome.swift */; };
 		55343966F2A8A8E5C210AF72 /* SaunaWise.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6487257E10913BD536803A2C /* SaunaWise.swift */; };
 		6EBE052720F9CCB9E74385DF /* Health.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3426BCB026D86D59267AF406 /* Health.swift */; };
 		70ABD07961D6D6B754643B8A /* Health.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3426BCB026D86D59267AF406 /* Health.swift */; };
+		A4097E82BF229FAC679359F6 /* Recap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B4613EBE296A6549372E044 /* Recap.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -39,9 +43,11 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		0BD5F35B52B59B39B3EA06E4 /* Welcome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Welcome.swift; sourceTree = "<group>"; };
 		3426BCB026D86D59267AF406 /* Health.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Health.swift; sourceTree = "<group>"; };
 		3E2885CBA9737BBDCFE7CD96 /* SaunaWiseWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SaunaWiseWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6487257E10913BD536803A2C /* SaunaWise.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaunaWise.swift; sourceTree = "<group>"; };
+		8B4613EBE296A6549372E044 /* Recap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recap.swift; sourceTree = "<group>"; };
 		BD3383E6888B235F995AE776 /* SaunaWise.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SaunaWise.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -58,7 +64,9 @@
 			isa = PBXGroup;
 			children = (
 				3426BCB026D86D59267AF406 /* Health.swift */,
+				8B4613EBE296A6549372E044 /* Recap.swift */,
 				6487257E10913BD536803A2C /* SaunaWise.swift */,
+				0BD5F35B52B59B39B3EA06E4 /* Welcome.swift */,
 			);
 			path = Apple;
 			sourceTree = "<group>";
@@ -148,7 +156,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				6EBE052720F9CCB9E74385DF /* Health.swift in Sources */,
+				A4097E82BF229FAC679359F6 /* Recap.swift in Sources */,
 				55343966F2A8A8E5C210AF72 /* SaunaWise.swift in Sources */,
+				43182979509250C61119BCF3 /* Welcome.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -157,7 +167,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				70ABD07961D6D6B754643B8A /* Health.swift in Sources */,
+				103E3357FDC9CD0867960A52 /* Recap.swift in Sources */,
 				3176E1AAF5F6D45332D97236 /* SaunaWise.swift in Sources */,
+				336135C52168151C0351D5EC /* Welcome.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
