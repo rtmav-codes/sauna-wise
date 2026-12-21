@@ -1,12 +1,12 @@
-// Run against the guest pnpm dev server with node tests/mobile.js.
+// Run against an isolated browser build with node tests/mobile.js.
 // Set MOBILE_SHOTS to a directory to save viewport screenshots.
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright-core'
+import { openTestSite } from './browser-site.js'
 
-const origin = 'http://127.0.0.1:4317'
 const shots = process.env.MOBILE_SHOTS
 let browser
 before(async () => {
@@ -68,15 +68,13 @@ function measure({ width, height, visible = [], atBottom, insets = { top: 0, bot
 }
 
 for (const [width, height] of [[390, 844], [320, 568]]) {
-  test(`Guest phone layout at ${width}x${height}`, async t => {
+  test(`Account phone layout at ${width}x${height}`, async t => {
     const page = await browser.newPage({
       viewport: { width, height }, isMobile: true, hasTouch: true, reducedMotion: 'reduce',
       locale: 'en-US', timezoneId: 'America/New_York'
     })
     t.after(() => page.close())
     page.setDefaultTimeout(5000)
-    await page.route('**/*', route => new URL(route.request().url()).origin === origin
-      ? route.continue() : route.abort())
     const cdp = await page.context().newCDPSession(page)
     const issues = []
     page.on('pageerror', e => issues.push(e.message))
@@ -94,31 +92,18 @@ for (const [width, height] of [[390, 844], [320, 568]]) {
     const bottom = (screen, last, insets) => check(screen, { visible: [last], atBottom: true, insets })
 
     await page.clock.setFixedTime(new Date('2026-12-19T14:00Z'))
-    await page.goto(origin)
-    await page.waitForSelector('#guest')
+    await openTestSite(page)
+    assert.deepEqual(await page.locator('#signin button:visible').allTextContents(),
+      ['Continue with Google', 'Continue with Apple'])
     const viewport = await page.locator('meta[name=viewport]').getAttribute('content')
     assert.doesNotMatch(viewport, /(?:minimum|maximum)-scale\s*=|user-scalable\s*=\s*(?:no|false|0)/i)
     await check('Sign in')
-    // Keep the guest choice and logo in the same shot on short screens.
-    await page.locator('#guest').evaluate(el => {
+    await page.locator('#apple').evaluate(el => {
       scrollBy({ top: Math.max(0, el.getBoundingClientRect().bottom + 8 - innerHeight), behavior: 'instant' })
     })
     await shot('sign-in')
 
-    // The guest build omits email. Mount the real component without a provider
-    // and exercise both form layouts without entering or submitting credentials.
-    await page.evaluate(async () => {
-      const { setupEmail } = await import('/email.js')
-      setupEmail(document.querySelector('#signin'), {}, () => {})
-    })
-    await page.locator('[data-email-auth] summary').tap()
-    await page.waitForSelector('#signin [name=email]')
-    await page.waitForSelector('#signin [name=password]')
-    await check('Email sign in')
-    await tap('Create an account')
-    await check('Email sign up')
-    await page.locator('[data-email-auth] summary').tap()
-    await tap('Continue as guest')
+    await tap('Continue with Google')
     await page.fill('[name=nickname]', 'Alex')
     await page.selectOption('[name=unit]', 'C')
     await page.fill('[name=goal]', '4')
@@ -143,7 +128,7 @@ for (const [width, height] of [[390, 844], [320, 568]]) {
     }
     await tap('Home')
     const weekly = ['#welcome', '#stats', '#total', '#chart', '#count']
-    await check('Home', { visible: [...weekly, '#modes'] })
+    await check('Home', { visible: ['#sync', ...weekly] })
     assert.equal(await page.locator('#chart i:visible').count(), 7)
     assert.equal(await page.innerText('#total'), '28 min')
     assert.ok(await page.locator('#chart').evaluate(chart => {
@@ -154,6 +139,10 @@ for (const [width, height] of [[390, 844], [320, 568]]) {
       })
     }), 'Weekly bars and labels fit inside the chart')
     await shot('weekly-chart')
+    // Signed-in accounts have a sync row above the chart. Small screens
+    // can require a scroll to reach the last mode.
+    await page.locator('#modes').evaluate(el => el.scrollIntoView({ block: 'nearest' }))
+    await check('Home modes', { visible: ['#stats', '#modes'] })
     await bottom('Home', '#log .row:last-child')
     await shot('home-bottom')
 
@@ -205,7 +194,7 @@ for (const [width, height] of [[390, 844], [320, 568]]) {
     await page.fill('[name=caption]', 'A quiet start to the weekend')
     await page.selectOption('[name=visibility]', 'followers')
     await check('Share workout')
-    assert.match(await page.innerText('#composeLabel'), /local/i)
+    assert.match(await page.innerText('#composeLabel'), /account/i)
     await tap('Share to feed')
 
     await bottom('Feed', '#social article:last-child .actions')

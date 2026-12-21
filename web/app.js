@@ -1,4 +1,3 @@
-import {renderFeed} from './feed.js'
 import {renderProfile,notifications} from './profile.js'
 import {compose} from './compose.js'
 import {insights} from './insights.js'
@@ -83,29 +82,24 @@ function save(){
   return true
 }
 async function openJournal(id){
-  storageKey='saunawise.v1'+(id?'.'+id:'')
-  data=JSON.parse(localStorage.getItem(storageKey))??{mode:0,rounds:2,log:[],run:null}
-  if(id){
-    userId=id
-    const remote=createCloud(client,id)
-    try{
-      data=await remote.load(data)
-    }catch{
-      $('signin').hidden=false
-      $('authInfo').textContent='You’re signed in, but your journal couldn’t load. Check the connection or Supabase database setup.'
-      $('retryAccount').hidden=false
-      $('retryAccount').onclick=()=>location.replace('/')
-      $('guest').textContent='Sign out'
-      $('guest').onclick=leave
-      return
-    }
-    cloud=remote
-    $('sync').hidden=false
-    $('composeLabel').textContent='ACCOUNT FEED'
-    $('postDisclosure').textContent='Sharing publishes mode, duration, date, caption and photo to the selected audience. Anyone who can follow you can see followers posts. Notes and readings stay private.'
+  if(!id||!client)return
+  // Never read, migrate or overwrite the unscoped legacy journal on sign-in.
+  storageKey='saunawise.v1.'+id
+  const remote=createCloud(client,id)
+  try{
+    data=await remote.load(JSON.parse(localStorage.getItem(storageKey))??{})
+  }catch{
+    $('signin').hidden=false
+    $('authInfo').textContent='You’re signed in, but your journal couldn’t load. Check the connection or Supabase database setup.'
+    $('retryAccount').hidden=false
+    $('retryAccount').onclick=()=>location.replace('/')
+    $('signOutAccount').hidden=false
+    $('signOutAccount').onclick=leave
+    return
   }
-  data.posts??=[]
-  data.following??=[]
+  userId=id
+  cloud=remote
+  $('sync').hidden=false
   if(data.run)tab='start'
   $('intro').hidden=true
   $('app').hidden=false
@@ -172,7 +166,7 @@ $('waves').innerHTML=Array.from({length:45},(_,i)=>`<path d="M-5 ${70+i*5} C150 
 $('calendar').textContent=new Date().toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})
 function settings(){
   $('form').innerHTML=`<h2>${data.goal?'Session preferences':'Make SaunaWise yours'}</h2>
-  <p>${cloud?'Your journal syncs to your account. Only workouts you explicitly share appear in the feed.':'Sessions stay in this browser. Your profile is private.'}</p>
+  <p>Your journal syncs to your account. Only workouts you explicitly share appear in the feed.</p>
   <label>Display name<input name="nickname" maxlength="30" placeholder="Optional"></label>
   <label>Temperature<select name="unit" required><option value="">Choose a unit</option><option value="F">Fahrenheit °F</option><option value="C">Celsius °C</option></select></label>
   <label>Which session should appear first?<select name="favorite">${modes.map((name,i)=>`<option value="${i}">${name}</option>`).join('')}</select></label>
@@ -282,8 +276,7 @@ function render(){
   renderZones($('zones'),{storageKey,run:r,mode})
   $('overview').classList.toggle('single',!dashboard&&!r)
   document.documentElement.style.setProperty('--accent',colors[0])
-  if(tab==='feed'&&cloud)return showNetwork()
-  if(tab==='feed')return renderFeed($('social'),data,save)
+  if(tab==='feed')return showNetwork()
   if(tab==='insights')insights($('analysis'),log,colors)
   const complete=weeklyCount(), goal=data.goal??3
   $('progress').textContent=complete+' / '+goal
@@ -439,5 +432,5 @@ $('done').onclick=()=>{
   $('title').focus()
   if(!data.goal)settings()
 }
-const restore=Object.keys(localStorage).some(k=>k.startsWith('saunawise.v1')&&localStorage[k].includes('"run":{'))
+const restore=Object.keys(localStorage).some(k=>k.startsWith('saunawise.v1.')&&localStorage[k].includes('"run":{'))
 setTimeout(()=>enter(openJournal),restore||matchMedia('(prefers-reduced-motion: reduce)').matches?0:1800)

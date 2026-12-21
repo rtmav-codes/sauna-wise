@@ -26,12 +26,12 @@ export function publicSettings(env) {
   }
   const raw = env.VITE_SUPABASE_URL?.trim()
   const key = env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim()
-  // Both absent is intentional guest mode. Partial setup must fail before
+  // Both absent disables web sign-in. Partial setup must fail before
   // Vite substitutes anything, including a private key pasted by mistake.
   if (raw === undefined && key === undefined) return null
   const origin = projectOrigin(raw, true)
   if (!origin || !validPublishableKey(key)) {
-    throw new Error('Set VITE_SUPABASE_URL to the project origin and VITE_SUPABASE_PUBLISHABLE_KEY to its publishable key, or remove both for guest mode.')
+    throw new Error('Set VITE_SUPABASE_URL to the project origin and VITE_SUPABASE_PUBLISHABLE_KEY to its publishable key, or remove both to disable web sign-in.')
   }
   return {origin, key}
 }

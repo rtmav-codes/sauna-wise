@@ -1,6 +1,6 @@
 # Testing the SaunaWise account feed
 
-Use a dedicated Supabase test project and **two browser profiles**. Start with the [migration](#one-time-migration) and [preflight](#read-only-hosted-preflight), verify the [Data API](#data-api-settings), then [test Google and Apple](#hosted-setup-for-a-separate-manual-run) before posting. Guest and iPhone feeds stay local.
+Use a dedicated Supabase test project and **two browser profiles**. Start with the [migration](#one-time-migration) and [preflight](#read-only-hosted-preflight), verify the [Data API](#data-api-settings), then [test Google and Apple](#hosted-setup-for-a-separate-manual-run) before posting. The iPhone feed stays local.
 
 ## Local checks without accounts
 
@@ -17,7 +17,7 @@ For the full test put [PostgREST](https://github.com/PostgREST/postgrest/release
 
 Two isolated Chrome sessions use the production web build and Supabase JS client. The test simulates provider settings, authorization redirects, token exchange and identity lookup. It checks both PKCE challenges. All database calls go to local PostgREST with short-lived synthetic identities. The test checks publish retry, profile and post visibility, follow and unfollow, likes, comments, reports, rejected deletion followed by reconnect, successful deletion, journal privacy and blocking. No real provider tokens or hosted database are used.
 
-The [database runner](../supabase/tests/run-local.sh) disables TCP, uses a private Unix socket on port 55432 and removes the temporary cluster on exit. The [preflight test](../tests/hosted-preflight.sh) runs a copy of that runner with the same [fixture](../supabase/tests/local.sql). It checks the query in a [read-only transaction](https://www.postgresql.org/docs/17/sql-set-transaction.html) as both administrator and `anon`, then checks exact failures for deliberate changes that roll back locally. **Keep everything under `supabase/tests` and the shell test local.** The guest feed uses sample people and local storage. Passing guest tests does not verify account sharing.
+The [database runner](../supabase/tests/run-local.sh) disables TCP, uses a private Unix socket on port 55432 and removes the temporary cluster on exit. The [preflight test](../tests/hosted-preflight.sh) runs a copy of that runner with the same [fixture](../supabase/tests/local.sql). It checks the query in a [read-only transaction](https://www.postgresql.org/docs/17/sql-set-transaction.html) as both administrator and `anon`, then checks exact failures for deliberate changes that roll back locally. **Keep everything under `supabase/tests` and the shell test local.** The browser UI tests use a sample feed. Account sharing needs separate verification.
 
 ## One-time migration
 
@@ -58,8 +58,6 @@ This run writes test data and checks project-wide totals. Keep it off production
 3. Complete the [Google](SIGN_IN.md#google) and [Apple](SIGN_IN.md#apple) console steps. Only the provider owner enters secrets in Supabase. Set [the web build's public values](SIGN_IN.md#supply-the-two-public-values) `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` from the test project.
 4. For local testing, restart `pnpm dev` and run [`pnpm check:oauth --local`](SIGN_IN.md#check-a-configured-build) in another terminal. It stops before consent.
 5. Choose **Continue with Google** in A and **Continue with Apple** in B. Use different verified emails because [Supabase can link providers with the same email](https://supabase.com/docs/guides/auth/auth-identity-linking). Complete consent in each original browser profile. Confirm the return to the original root and **two distinct users** under **Authentication → Users** before continuing.
-
-For a feed-only run, [web email](SIGN_IN.md#optional-web-email) also works. Use **Continue with email → Sign in with email** or **Create an account → Sign up with email** and confirm in the original browser profile. Record any skipped OAuth provider as untested.
 
 ## Two-account acceptance checklist
 

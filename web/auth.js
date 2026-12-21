@@ -1,5 +1,4 @@
 import {createClient} from '@supabase/supabase-js'
-import {setupEmail} from './email.js'
 import {projectOrigin,validPublishableKey} from './provider-config.js'
 
 const url=projectOrigin(import.meta.env.VITE_SUPABASE_URL?.trim(),true)
@@ -49,16 +48,15 @@ window.addEventListener('pageshow',event=>{if(event.persisted)location.reload()}
 
 export async function enter(open){
   const signin=document.getElementById('signin')
-  const setBusy=busy=>{
-    for(const field of signin.querySelectorAll('input,button'))field.disabled=busy
-  }
   const providers=['apple','google']
-  if(!callback&&localStorage.getItem('sw.guest')==='yes')return open()
+  const setBusy=busy=>{
+    for(const provider of providers)document.getElementById(provider).disabled=busy
+  }
   if(!auth){
-    for(const provider of providers)document.getElementById(provider).disabled=true
-    info.textContent='Sign-in is not configured yet. Guest sessions stay in this browser.'
+    setBusy(true)
+    info.textContent='Sign-in is not configured yet.'
   }else if(callback&&!callback.code){
-    info.textContent='Sign-in was canceled or unsuccessful. Try again or continue as guest.'
+    info.textContent='Sign-in was canceled or unsuccessful. Try again.'
   }else{
     try{
       const {data:{session},error}=callback
@@ -68,7 +66,6 @@ export async function enter(open){
       if(session){
         const {data:{user},error:invalid}=await auth.getUser()
         if(invalid||!user?.id||user.is_anonymous||user.id!==session.user?.id)throw invalid
-        localStorage.removeItem('sw.guest')
         auth.onAuthStateChange((event,current)=>{
           if(!leaving&&(event==='SIGNED_OUT'||current?.user?.id!==user.id))location.replace('/')
         })
@@ -82,12 +79,6 @@ export async function enter(open){
     }
   }
 
-  if(auth)setupEmail(signin,auth,setBusy)
-  document.getElementById('guest').onclick=()=>{
-    signin.querySelector('form')?.reset()
-    localStorage.setItem('sw.guest','yes')
-    return open()
-  }
   for(const provider of providers){
     const button=document.getElementById(provider)
     button.onclick=async()=>{
@@ -104,15 +95,14 @@ export async function enter(open){
         if(!response.ok)throw new Error()
         const {external}=await response.json()
         if(external?.[provider]!==true){
-          info.textContent=name+' sign-in is not enabled. Try another option or continue as guest.'
+          info.textContent=name+' sign-in is not enabled. Try the other provider.'
           setBusy(false)
           return
         }
-        signin.querySelector('form')?.reset()
         const {error}=await auth.signInWithOAuth({provider,options:{redirectTo}})
         if(error)throw error
       }catch{
-        info.textContent='Sign-in could not start. Check your connection or continue as guest.'
+        info.textContent='Sign-in could not start. Check your connection and try again.'
         setBusy(false)
       }
     }
@@ -124,7 +114,6 @@ export async function leave(){
   if(leaving)return
   leaving=true
   try{
-    localStorage.removeItem('sw.guest')
     if(auth){
       // SIGNED_OUT can fire before the server has received the logout request.
       const {error}=await auth.signOut({scope:'local'})

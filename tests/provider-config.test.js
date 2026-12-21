@@ -23,9 +23,10 @@ function run(env, status, ...args) {
   return output
 }
 
-test('no settings gives a guest checklist, explicit targets require their pairs', () => {
+test('absent settings disable web sign-in and allow iPhone guest mode, explicit targets require their pairs', () => {
   const checklist = run({}, 0)
-  assert.equal(checklist.match(/Guest mode only/g)?.length, 2)
+  assert.match(checklist, /Web settings absent\. Web sign-in disabled\./)
+  assert.match(checklist, /iPhone settings absent\. Guest mode only\./)
   for (const item of ['docs/SIGN_IN.md', 'Supabase', 'Google', 'Apple']) assert.ok(checklist.includes(item))
   assert.ok(run({}, 1, '--web').includes('VITE_SUPABASE_URL'))
   assert.ok(run(web, 1, '--both').includes('SUPABASE_PUBLISHABLE_KEY'))
@@ -92,7 +93,7 @@ test('flags likely provider secrets in Vite by name without printing names or va
   run({...web, UNRELATED_SECRET: 'canary', VITE_GOOGLE_CLIENT_ID: 'canary'}, 0)
 })
 
-test('the web build exposes only a validated public pair or guest mode', () => {
+test('the web build exposes only a validated public pair or disables sign-in', () => {
   assert.equal(publicSettings({}), null)
   assert.deepEqual(publicSettings({...web, VITE_UNRELATED: 'unrelated'}), {origin, key})
   for (const env of [

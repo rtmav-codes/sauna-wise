@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdtemp,rm} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright-core'
-import {build} from 'vite'
+import {buildSite} from './browser-site.js'
 import {checkProvider, hostedSite} from '../scripts/check-oauth.mjs'
 
 const temp=await mkdtemp(resolve('tests/auth-browser.'))
@@ -15,45 +15,33 @@ assert.equal(site,'https://sauna-wise.vercel.app/')
 const project='https://auth.example.test'
 const key='sb_publishable_'+crypto.randomUUID()
 const user={id:crypto.randomUUID()}
-const pageHTML=`<section id="signin" hidden>
-  <button id="google">Google</button><button id="apple">Apple</button>
-  <button id="guest">Guest</button><p id="authInfo"></p></section>
-  <button id="leave" hidden></button>
-  <script type="module">
-    import {enter,leave} from './auth.js'
-    const button=document.getElementById('leave')
-    button.onclick=leave
-    enter(id=>{button.hidden=false;button.textContent=id||'Guest';document.getElementById('signin').hidden=true})
-  </script>`
-
-async function bundle(url){
-  const [{output}]=await build({
-    configFile:false,envDir:false,envPrefix:[],cacheDir:temp,logLevel:'error',
-    define:{'import.meta.env.VITE_SUPABASE_URL':JSON.stringify(url),
-      'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY':JSON.stringify(key)},
-    build:{write:false,lib:{entry:'web/auth.js',formats:['es'],fileName:'auth'}}
-  })
-  return output[0].code
+const legacy={
+  'saunawise.v1':JSON.stringify({name:'Old journal',mode:2,log:[{notes:'Local only'}],run:{saved:1000}}),
+  'zones.saunawise.v1':'[85,110]'
 }
 
 let browser
 try{
-  let script=await bundle('malformed')
+  let serve=await buildSite('malformed',key)
   browser=await chromium.launch({channel:'chrome',env:{HOME:temp,TMPDIR:temp,PATH:process.env.PATH},
     args:['--host-resolver-rules=MAP * ~NOTFOUND']})
-  const page=await browser.newPage({serviceWorkers:'block'})
+  const page=await browser.newPage({serviceWorkers:'block',reducedMotion:'reduce'})
   page.setDefaultTimeout(5000)
   const errors=[],requests=[]
   page.on('pageerror',error=>errors.push(error.message))
-  let enabled=false,verified=true,settingsOffline=false
+  let enabled=false,verified=true,settingsOffline=false,journalOffline=true
   const fixture=async route=>{
     const req=route.request(),url=new URL(req.url())
-    if(url.origin+'/'===site){
-      if(url.pathname==='/auth.js')return route.fulfill({body:script,contentType:'text/javascript'})
-      if(url.pathname==='/')return route.fulfill({body:pageHTML,contentType:'text/html'})
-      return route.fulfill({status:404})
-    }
+    if(url.origin+'/'===site)return serve(route,url.pathname)
     const json=(payload,status=200)=>route.fulfill({status,json:payload,headers:{'access-control-allow-origin':site.slice(0,-1)}})
+    if(url.origin===project&&url.pathname.startsWith('/rest/v1/')){
+      if(req.method()!=='GET')errors.push('Unexpected account write')
+      if(url.pathname==='/rest/v1/profiles'){
+        if(journalOffline)return json({message:'Unavailable'},403)
+        return json([{id:user.id,unit:'C',goal:3}])
+      }
+      return json([])
+    }
     if(url.origin!==project||!url.pathname.startsWith('/auth/v1/')){
       errors.push('Unexpected origin or path')
       return route.abort()
@@ -66,17 +54,12 @@ try{
       if(settingsOffline)return json({},503)
       return json({external:{apple:enabled,google:enabled}})
     }
-    if(path==='signup'){
-      if(url.searchParams.get('redirect_to')!==site||req.postDataJSON().code_challenge_method!=='s256')errors.push('Bad signup redirect or PKCE')
-      return json(user)
-    }
     if(path==='token'){
-      if(url.searchParams.get('grant_type')==='pkce'){
-        const {auth_code,code_verifier}=req.postDataJSON()
-        if(!code_verifier)errors.push('Missing PKCE verifier')
-        if(auth_code==='expired')return json({message:'expired'},400)
-        if(auth_code!=='valid')errors.push('Unexpected code')
-      }
+      if(url.searchParams.get('grant_type')!=='pkce')errors.push('Expected PKCE')
+      const {auth_code,code_verifier}=req.postDataJSON()
+      if(!code_verifier)errors.push('Missing PKCE verifier')
+      if(auth_code==='expired')return json({message:'expired'},400)
+      if(auth_code!=='valid')errors.push('Unexpected code')
       return json({user,access_token:'test',refresh_token:'test',expires_in:3600,token_type:'bearer'})
     }
     if(path==='user')return json(verified?user:{id:crypto.randomUUID()})
@@ -86,25 +69,44 @@ try{
   }
   await page.route('**/*',fixture)
   async function probe(provider){
-    const target=await browser.newPage({serviceWorkers:'block'})
+    const target=await browser.newPage({serviceWorkers:'block',reducedMotion:'reduce'})
     target.setDefaultTimeout(5000)
     await target.route('**/*',fixture)
     try{return await checkProvider(target,site,provider)}
     finally{await target.close()}
   }
+  async function signedOut(){
+    // The journal recovery actions share #signin until logout finishes.
+    await page.waitForSelector('#google')
+    assert.deepEqual(await page.locator('#signin button:visible').allTextContents(),
+      ['Continue with Google','Continue with Apple'])
+    assert.equal(await page.locator('#guest,#signin form,#signin details').count(),0)
+    assert.doesNotMatch(await page.innerText('#signin'),/guest|email/i)
+    assert.equal(await page.isVisible('#app'),false)
+  }
+  async function journalIntact(){
+    for(const [name,value] of Object.entries(legacy)){
+      assert.equal(await page.evaluate(key=>localStorage.getItem(key),name),value)
+    }
+  }
   assert.match(await probe('google'),/VITE_SUPABASE_URL/)
   await page.goto(site)
-  await page.waitForSelector('#signin')
+  await signedOut()
   assert.ok(await page.isDisabled('#apple')&&await page.isDisabled('#google'))
   assert.match(await page.innerText('#authInfo'),/not configured/)
-  await page.click('#guest')
-  assert.equal(await page.innerText('#leave'),'Guest')
+  await page.evaluate(data=>{
+    localStorage.setItem('sw.guest','yes')
+    for(const [key,value] of Object.entries(data))localStorage.setItem(key,value)
+  },legacy)
   await page.reload()
-  await page.click('#leave')
-  await page.waitForSelector('#signin')
+  await signedOut()
+  await journalIntact()
   assert.deepEqual(requests,[])
 
-  script=await bundle(' '+project+'/ ')
+  serve=await buildSite(' '+project+'/ ',key)
+  await page.reload()
+  await signedOut()
+  assert.ok(await page.isEnabled('#apple')&&await page.isEnabled('#google'))
   for(const suffix of ['?code=a&code=b','?code=x#error=access_denied','?error_description=private',
     '#access_token=private','?code=valid&provider_token=private','?code=valid&id_token=private',
     '?code=valid&sb_flow_id=a&sb_flow_id=b','?code=valid#sb_flow_id=other','?provider_refresh_token=private']){
@@ -121,7 +123,7 @@ try{
   settingsOffline=true
   await page.click('#google')
   await page.getByText(/could not start/).waitFor()
-  assert.ok(await page.isEnabled('#apple')&&await page.isEnabled('#guest'))
+  assert.ok(await page.isEnabled('#apple')&&await page.isEnabled('#google'))
   settingsOffline=false
   enabled=true
   for(const name of ['google','apple'])assert.equal(await probe(name),null)
@@ -151,35 +153,48 @@ try{
     assert.equal(new URL(page.url()).searchParams.get('redirect_to'),site)
     const start=requests.length
     await page.goto(site+'?code=valid')
-    await page.waitForSelector('#leave')
-    assert.equal(await page.innerText('#leave'),user.id)
+    await page.waitForSelector('#retryAccount')
+    assert.deepEqual(await page.locator('#signin button:visible').allTextContents(),
+      ['Retry loading journal','Sign out'])
     assert.equal(page.url(),site)
-    await page.click('#leave')
-    await page.waitForSelector('#signin')
+    await page.click('#signOutAccount')
+    await signedOut()
     assert.deepEqual(requests.slice(start),['token','user','logout'])
+    await journalIntact()
   }
-  await page.click('summary')
-  await page.click('form button[type=button]')
-  await page.fill('[name=email]','test@example.test')
-  await page.fill('[name=password]',crypto.randomUUID())
-  await page.click('form button[type=submit]')
-  await page.getByText(/Check your inbox/).waitFor()
-  assert.equal(await page.inputValue('[name=password]'),'')
-  assert.ok(await page.isEnabled('#guest'))
-  await page.fill('[name=password]',crypto.randomUUID())
-  await page.click('form button[type=submit]')
-  await page.waitForSelector('#leave')
-  assert.equal(await page.innerText('#leave'),user.id)
+  await page.click('#google')
+  await page.waitForURL(project+'/auth/v1/authorize?**')
+  await page.goto(site+'?code=valid')
+  await page.waitForSelector('#retryAccount')
+  journalOffline=false
+  await page.click('#retryAccount')
+  await page.waitForSelector('#welcome')
+  const cache=await page.evaluate(id=>JSON.parse(localStorage.getItem('saunawise.v1.'+id)),user.id)
+  assert.deepEqual(cache.log,[])
+  assert.equal(cache.run,null)
+  assert.equal(cache.mode,0)
+  await journalIntact()
   verified=false
   await page.reload()
   await page.getByText(/Unable to restore/).waitFor()
+  await signedOut()
   verified=true
+  user.is_anonymous=true
   await page.reload()
-  await page.click('#leave')
-  await page.waitForSelector('#signin')
+  await page.getByText(/Unable to restore/).waitFor()
+  await signedOut()
+  user.is_anonymous=false
+  await page.reload()
+  await page.click('#profile')
+  await page.getByRole('button',{name:'Settings',exact:true}).click()
+  await page.getByRole('button',{name:'Sign out',exact:true}).click()
+  await signedOut()
+  await page.reload()
+  await signedOut()
+  await journalIntact()
   assert.equal(requests.at(-1),'logout')
   assert.deepEqual(errors,[])
-  console.log('Google and Apple checks passed at the intercepted production origin, including preflight, PKCE, cancellation, retry, sign-out and email.')
+  console.log('Google and Apple checks passed with intercepted consent, PKCE, cancellation, retry, both sign-out paths and legacy journal isolation.')
 }finally{
   await browser?.close()
   await rm(temp,{recursive:true,force:true})

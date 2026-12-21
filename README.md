@@ -1,6 +1,6 @@
 # SaunaWise
 
-Personal iPhone, Apple Watch and web prototype for sauna, steam room, ice bath and Contrast sessions. Guest mode works without credentials. Billing is disabled.
+Personal iPhone, Apple Watch and web prototype for sauna, steam room, ice bath and Contrast sessions. Web requires Google or Apple sign-in. Guest mode remains available on iPhone and Watch. Billing is disabled.
 
 Open [SaunaWise on the web](https://sauna-wise.vercel.app/). For account testing, start with the [Google and Apple setup guide](docs/SIGN_IN.md). The web build enables sign-in when both public Supabase settings are present. Run `pnpm check:oauth --google` or `pnpm check:oauth --apple` to check the deployed provider handoff up to the consent screen.
 
@@ -14,7 +14,7 @@ Start with the [iPhone and Watch SE walkthrough](docs/WATCH_TEST.md). It covers 
 
 ## Run the web app
 
-With Node 22.12+ and pnpm installed, run `pnpm install --frozen-lockfile` and `pnpm dev`. Open [the local web app](http://127.0.0.1:4317/). Choose **Continue as guest**, select a unit, favorite mode and weekly goal, then try both manual logging and a timed session. Pause and resume, reload mid-session and use **Next** to change Contrast stages.
+With Node 22.12+ and pnpm installed, run `pnpm install --frozen-lockfile`, [configure Supabase and a provider](docs/SIGN_IN.md) and run `pnpm dev`. Open [the local web app](http://127.0.0.1:4317/). Sign in with Google or Apple, select a unit, favorite mode and weekly goal, then try both manual logging and a timed session. Pause and resume, reload mid-session and use **Next** to change Contrast stages.
 
 Home shows weekly progress. Start opens the session menu. Insights contains history. The profile and notifications open from the top right. On the recap, **Share workout** opens a caption, optional photo and audience picker. Skipping this step keeps the entry private. Removing a post preserves the workout.
 
@@ -24,7 +24,7 @@ Home shows weekly progress. Start opens the session menu. Insights contains hist
 | --- | --- |
 | Watch | Local guest journal. Completed guest entries queue for the paired iPhone guest journal. Acknowledgements and session IDs protect against replay. |
 | iPhone | Local journals by guest or signed-in user. The feed is a local preview. A provider user signs in again after relaunch. |
-| Web guest | Journal, sample feed, profile, photos and interactions in this browser only. Guest records never upload automatically. |
+| Existing web guest data | The old journal and zone settings stay in browser storage. Signing in leaves them untouched and separate from the account. |
 | Signed-in web | Configured Supabase journal, profile and account feed. Explicitly shared posts appear for their audience on refresh. Active timers stay in the browser. |
 
 Use synthetic workouts and trusted devices. Public posts are visible to signed-in accounts. Follows take effect without approval. Visible profiles include unit, favorite and goal. Comments, photos and captions can identify you. Wait for **Account synced** before leaving a tab. Failed writes may be lost on reload. Browser storage has a size limit.
@@ -49,10 +49,10 @@ Run commands from the repository root. All use local or synthetic data.
 | Command | What to expect |
 | --- | --- |
 | `pnpm test` and `pnpm build` | JavaScript unit tests and production web build. |
-| `pnpm browser` and `pnpm test:social` | Mobile and desktop guest journeys. Keep `pnpm dev` running with provider variables unset. Requires Chrome. |
-| `pnpm test:mobile` | Touch layouts, safe areas, form text sizes and pinch zoom at 390×844 and 320×568. Use the guest dev server and Chrome. Set `MOBILE_SHOTS` to a directory to save screenshots. |
+| `pnpm browser` and `pnpm test:social` | Mobile and desktop journeys with simulated OAuth, local account data and a sample feed. Requires Chrome. |
+| `pnpm test:mobile` | Touch layouts, safe areas, form text sizes and pinch zoom at 390×844 and 320×568 in isolated Chrome. Set `MOBILE_SHOTS` to a directory to save screenshots. |
 | `pnpm test:auth`, `pnpm test:network`, `pnpm test:ai` | Isolated Chrome checks for auth, account feed and summary behavior. No dev server required. |
-| `pnpm test:zones` and `pnpm test:summary` | Isolated zone checks and a browser test of cloud consent, retry and display. The second command uses `pnpm dev` with a simulated API. |
+| `pnpm test:zones` and `pnpm test:summary` | Isolated zone checks and a browser test of cloud consent, retry and display with a simulated API. |
 | `pnpm test:go` | Server validation, session checks, rate limits, response filtering, credential isolation and a separate-module build like the Vercel function. |
 | `pnpm check:providers` and `pnpm test:preflight` | Offline provider settings check and local verification of the [read-only database preflight](supabase/checks/social_preflight.sql). |
 | `pnpm test:db` and `pnpm test:stack` | Disposable PostgreSQL policy checks. The second command adds two browsers, the Supabase client and PostgREST with simulated Auth. |
@@ -62,7 +62,7 @@ Run commands from the repository root. All use local or synthetic data.
 
 ### Mobile screenshots
 
-These guest sessions use synthetic data.
+These screenshots use synthetic data.
 
 | Viewport | Home | End of history |
 | --- | --- | --- |

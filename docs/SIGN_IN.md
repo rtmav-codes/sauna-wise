@@ -57,10 +57,6 @@ Web returns include the final `/`. Google origins and the iPhone return omit it.
 
 **Scopes** — [Supabase Auth](https://github.com/supabase/auth/blob/master/internal/api/provider/apple.go) requests `email` and `name` and handles Apple's required [`form_post` response](https://developer.apple.com/documentation/signinwithapple/incorporating-sign-in-with-apple-into-other-platforms). No manual scope entry is needed. Apple shares a name only on initial consent. For mail to Hide My Email users, [register outbound email sources](https://developer.apple.com/help/account/capabilities/configure-private-email-relay-service/).
 
-### Optional web email
-
-Enable [email and password](https://supabase.com/docs/guides/auth/passwords) in **Sign In / Providers → Email**. With **Confirm email** on, keep the [default confirmation link](https://supabase.com/docs/guides/auth/auth-email-templates) and open it in the initiating browser profile. [Built-in mail delivery](https://supabase.com/docs/guides/auth/auth-smtp) is restricted to team addresses. Use custom SMTP for outside testers.
-
 ## Supply the two public values
 
 | Client | Supabase Project URL | Supabase publishable key |
@@ -76,13 +72,13 @@ Use the same project's bare HTTPS origin, normally `https://<project-ref>.supaba
 
 ## Test without accounts
 
-**Continue as guest** works with all four settings unset. With neither web value set, Google and Apple are disabled on the sign-in screen. The [Vite configuration](../web/vite.config.js) rejects partial settings, invalid publishable keys and private provider variable names before building. Guest journals stay local. Watch sessions go to the paired iPhone guest journal. Signing in never imports guest sessions.
+Web offers only Google and Apple. With neither web value set, both are disabled and the journal stays closed. The [Vite configuration](../web/vite.config.js) rejects partial settings, invalid publishable keys and private provider variable names before building. Existing web guest journals stay local and separate from signed-in accounts. iPhone and Watch still support guest sessions.
 
 Run these checks from the repo root. All use local or simulated inputs. None proves live provider consent.
 
 | Command | What it verifies |
 | --- | --- |
-| `pnpm check:providers` | [Offline format check](../scripts/check-provider-config.mjs). Absent pairs pass in guest mode. Incomplete, blank or malformed pairs fail. |
+| `pnpm check:providers` | [Offline format check](../scripts/check-provider-config.mjs). Absent pairs report disabled web sign-in or iPhone guest mode. Incomplete, blank or malformed pairs fail. |
 | `node --test tests/provider-config.test.js` | [Synthetic settings and redaction tests](../tests/provider-config.test.js) with Node 22.12+. |
 | `pnpm test:auth` | Web SDK against intercepted responses in Chrome with dependencies installed. |
 | `pnpm test:swift auth` | iPhone requests and callback parsing with stubbed responses on a Mac with Xcode. |
@@ -95,9 +91,9 @@ Append `--web`, `--iphone` or `--both` to `pnpm check:providers` to require thos
 
 **Test each provider.** Try **Continue with Google** and **Continue with Apple** separately on local web, iPhone and the authorized production build. Use a Google test account and an [Apple Account with two-factor authentication](https://support.apple.com/en-us/102609). Use different verified emails for separate journals because [Supabase can link identities](https://supabase.com/docs/guides/auth/auth-identity-linking).
 
-1. Start signed out. Leave guest mode with **Profile → Settings → Sign out** on web or **Profile → Leave guest mode** on iPhone. Cancel once and verify you can retry. If a provider is disabled, check the project and provider toggle.
+1. Start signed out. Use **Profile → Settings → Sign out** on web or **Profile → Leave guest mode** on iPhone. Cancel once and verify you can retry. If a provider is disabled, check the project and provider toggle.
 2. Retry and finish consent in the same browser or iPhone sheet. Check the expected provider under **Supabase → Authentication → Users**. Start over for an expired or reused code.
-3. **Web** — Expect the original root with the code removed. Save test preferences, wait for **Account synced** and reload to verify persistence. If sign-in succeeds but the journal fails to load, check the preflight, Data API and connectivity, then choose **Retry loading journal**.
+3. **Web** — Expect the original root with the code removed. Save test preferences, wait for **Account synced** and reload to verify persistence. If sign-in succeeds but the journal fails to load, use **Sign out** or check the preflight, Data API and connectivity and choose **Retry loading journal**.
 4. **iPhone** — Expect the sheet to close and the account's local journal to open. The callback accepts one query code and no other parameters, paths or fragments. Relaunch from Xcode and sign in again. [Hosted summaries](SUMMARIES.md) use an in-memory access token until sign-out or exit. iPhone discards refresh tokens.
 5. Sign out and repeat for the other provider. Verify separate journals. Web uses [local sign-out](https://supabase.com/docs/guides/auth/signout). On iPhone use **Profile → Sign out**. Neither clears saved journals or signs you out of the provider.
 

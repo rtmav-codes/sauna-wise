@@ -25,7 +25,7 @@ Use Go 1.23 or later. Start the server separately from Vite. Use **one** of thes
 
 The development server accepts direct connections on `127.0.0.1:8787` only. Keep this listener local. It has no account requirement. Never expose it as a public proxy. Stop it with Control-C after testing.
 
-1. **Web** — In another terminal run `pnpm dev`. Open [the local app](http://127.0.0.1:4317/) in Chrome. Use guest mode, log a synthetic seven-minute sauna workout and open the OpenAI option. Verify the time shown before and after requesting a summary.
+1. **Web** — [Configure web sign-in](SIGN_IN.md) and run `pnpm dev`. Open [the local app](http://127.0.0.1:4317/) in Chrome. Sign in with Google or Apple, log a synthetic seven-minute sauna workout and open the OpenAI option. Verify the time shown before and after requesting a summary.
 2. **iPhone Simulator** — Run `SaunaWiseTimer` with the default simulator configuration. It calls the same listener on the Mac. Choose guest mode and open the recap of a manual workout.
 3. **Physical phone** — Use the hosted HTTPS endpoint below. Loopback on a phone points to the phone itself.
 
@@ -50,7 +50,7 @@ Keep public registration restricted during personal testing. For public distribu
 | `pnpm test:iphone` | Creates a fresh iPhone 16 Pro simulator, saves a synthetic zone cutoff, logs a session and opens the recap options. Removes that simulator on exit. |
 | `pnpm test:iphone --live` | With the local Go backend running, also sends one synthetic session to OpenAI and checks the label in the iPhone recap. The key stays on the server. |
 | `go test ./...` | Local file selection, Go request validation, auth, limits, upstream and response checks with fake transports. No live API access. |
-| `pnpm test:summary` | Requires `pnpm dev` in guest configuration. Simulates a failed server, retry and success. |
-| `pnpm test:summary --live` | Requires both local servers. Sends one synthetic session through Chrome and Go to OpenAI. |
+| `pnpm test:summary` | Simulates sign-in, a failed server, retry and success in an isolated browser. |
+| `pnpm test:summary --live` | Requires the local Go backend. Sends one synthetic session through Chrome and Go to OpenAI. |
 
 Chrome and the iPhone simulator each displayed a live OpenAI recap for a synthetic session through the local Go backend. The iOS Gemma runtime linked in device and simulator builds. The exact Gemma checkpoint still requires user acceptance, import and a device trial. Do not infer iPhone latency or available memory from a successful build.

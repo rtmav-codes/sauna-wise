@@ -1,6 +1,7 @@
-// Requires pnpm dev. Only --live sends a single synthetic seven-minute session.
+// Only --live sends a single synthetic seven-minute session to the local API.
 import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
+import {openTestSite} from './browser-site.js'
 
 const live=process.argv.includes('--live')
 const browser=await chromium.launch({channel:'chrome'})
@@ -19,8 +20,8 @@ try{
     return route.fulfill({headers,json:{summary:'Your first recorded sauna session lasted 07:00.'}})
   })
   const click=name=>page.getByRole('button',{name,exact:true}).click()
-  await page.goto('http://127.0.0.1:4317/')
-  await click('Continue as guest')
+  await openTestSite(page)
+  await click('Continue with Google')
   await page.selectOption('[name=unit]','C')
   await click('Save preferences')
   await click('Sauna')

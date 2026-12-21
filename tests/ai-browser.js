@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {chromium} from 'playwright-core'
+import {openTestSite} from './browser-site.js'
 
 const work=mkdtempSync(fileURLToPath(new URL('./ai-chrome.',import.meta.url)))
 process.env.TMPDIR=work
@@ -14,23 +15,16 @@ try{
   page.setDefaultTimeout(5000)
   const errors=[]
   page.on('pageerror',error=>errors.push(error.message))
-  // Serve the app in memory without a dev server, provider configuration or any outbound requests.
-  const origin='http://127.0.0.1'
-  await page.route('**/*',route=>{
-    const url=new URL(route.request().url())
-    if(url.origin!==origin)return route.abort()
-    const path=url.pathname
-    const script=body=>route.fulfill({contentType:'text/javascript',body})
-    if(path==='/auth.js')return script('export const client=null,leave=()=>{},enter=open=>open()')
-    if(path.endsWith('.css')&&route.request().resourceType()==='script')return script('')
-    if(path!=='/'&&!/^\/[a-z]+\.(js|css)$/.test(path))return route.abort()
-    const file=new URL('../web'+(path==='/'?'/index.html':path),import.meta.url)
-    return route.fulfill({path:fileURLToPath(file)})
-  })
-  await page.addInitScript(()=>localStorage.setItem('saunawise.v1',JSON.stringify({
-    goal:3,unit:'C',mode:0,rounds:2,log:[],run:null
-  })))
-  await page.goto(origin)
+  await openTestSite(page)
+  await page.click('#google')
+  await page.selectOption('[name=unit]','C')
+  await page.getByRole('button',{name:'Save preferences'}).click()
+  // The standalone capability probe imports these two modules outside the bundle.
+  for(const name of ['analytics','model']){
+    await page.route('**/'+name+'.js',route=>route.fulfill({
+      path:fileURLToPath(new URL('../web/'+name+'.js',import.meta.url))
+    }))
+  }
   const native=await page.evaluate(async()=>{
     const {analytics,summarize}=await import('./analytics.js')
     const item={mode:0,ms:300000,splits:[]}

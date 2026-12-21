@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { before, after, test } from 'node:test'
 import { chromium } from 'playwright-core'
+import { openTestSite } from './browser-site.js'
 
 let browser
 before(async () => { browser = await chromium.launch({ channel: 'chrome' }) })
@@ -12,7 +13,7 @@ const click = (root, name) => button(root, name).click()
 function scenario(name, check) {
   for (const width of [375, 1280]) {
     test(`${name} at ${width}px`, async t => {
-      // A fresh context gives each test its own guest and local storage.
+      // Each test gets an isolated account cache and sample feed.
       const page = await browser.newPage({ viewport: { width, height: 850 }, reducedMotion: 'reduce' })
       t.after(() => page.close())
       page.setDefaultTimeout(4000)
@@ -31,8 +32,8 @@ function scenario(name, check) {
         await openFeed()
       }
 
-      await page.goto('http://127.0.0.1:4317')
-      await click(page, 'Continue as guest')
+      await openTestSite(page)
+      await click(page, 'Continue with Google')
       await page.selectOption('[name=unit]', 'C')
       await click(page, 'Save preferences')
       await openFeed()
