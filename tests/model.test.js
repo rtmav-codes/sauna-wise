@@ -23,6 +23,7 @@ import {summarize} from '../web/analytics.js'
 test('on-device recap excludes notes and destroys its model session',async()=>{
   let destroyed=false
   const item={mode:0,ms:65000,splits:[],notes:'personal information'}
+  const recap='Your first recorded sauna session lasted 01:05.'
   globalThis.window=globalThis
   globalThis.LanguageModel={
     availability:async()=>'available',
@@ -30,13 +31,13 @@ test('on-device recap excludes notes and destroys its model session',async()=>{
       prompt:async input=>{
         assert.doesNotMatch(input,/personal information/)
         assert.match(input,/01:05/)
-        return 'Example recap'
+        return recap
       },
       destroy:()=>{destroyed=true}
     })
   }
   try{
-    assert.equal(await summarize(item,analytics(item,[item])),'Example recap')
+    assert.equal(await summarize(item,analytics(item,[item])),recap)
     assert.equal(destroyed,true)
   }finally{delete globalThis.LanguageModel;delete globalThis.window}
 })

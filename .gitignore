@@ -8,3 +8,8 @@ web/dist/
 
 .vercel/
 supabase/.temp/
+supabase/tests/.postgres.*/
+tests/network-tmp-*/
+tests/swift.*/
+tests/ai-chrome.*/
+tests/auth-browser.*/

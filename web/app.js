@@ -31,8 +31,14 @@ async function flushCloud(){
     return false
   }
 }
-$('retrySync').onclick=()=>{cloud.save(data);flushCloud()}
-window.addEventListener('online',()=>{if(cloud)flushCloud()})
+function retrySync(){
+  if(!cloud)return
+  // A failed publish can leave the feed waiting for its first successful sync.
+  if(tab==='feed'&&!$('social').querySelector('.network'))return showNetwork()
+  return flushCloud()
+}
+$('retrySync').onclick=()=>{cloud.save(data);return retrySync()}
+window.addEventListener('online',retrySync)
 async function signOut(){
   if(await flushCloud()||confirm('Leave without syncing your latest changes?'))await leave()
 }
@@ -44,20 +50,35 @@ async function showNetwork(){
     node.textContent='Retry sync before opening the feed.'
     return
   }
-  if(node.isConnected)renderNetwork(node,data,async()=>save()&&await flushCloud(),client,userId)
+  if(tab==='feed'&&node.isConnected)renderNetwork(node,data,saveFeedChange,client,userId)
 }
-function save(){
+async function saveFeedChange(restore){
+  if(!saveLocal())return false
+  cloud.save(data)
+  if(await flushCloud())return true
+  // Replace the pending deletion before reconnect can replay it. Keep other edits.
+  restore()
+  cloud.save(data)
+  saveLocal()
+  await flushCloud()
+  return false
+}
+function saveLocal(){
   try{
     localStorage.setItem(storageKey,JSON.stringify(data))
-    if(cloud){
-      cloud.save(data)
-      void flushCloud()
-    }
     return true
   }catch{
     alert('Your latest changes could not be saved. Check browser storage space.')
     return false
   }
+}
+function save(){
+  if(!saveLocal())return false
+  if(cloud){
+    cloud.save(data)
+    void flushCloud()
+  }
+  return true
 }
 async function openJournal(id){
   storageKey='saunawise.v1'+(id?'.'+id:'')
@@ -186,8 +207,10 @@ function finish(manual=false){
     e.preventDefault()
     const v=new FormData(e.target)
     if(!manual&&r.saved<=0){alert('Resume the timer before saving.');return}
+    const splits=r?[...r.splits]:[]
+    if(r&&r.saved>(splits.at(-1)??0))splits.push(r.saved)
     data.log.unshift({date:Date.now(),mode:data.mode,ms:manual?Number(v.get('minutes'))*60000:r.saved,
-      splits:r?[...r.splits,r.saved]:[],notes:v.get('notes'),temps:ids.filter(i=>v.get('t'+i)).map(i=>modes[i]+' '+v.get('t'+i)+'°'+data.unit)})
+      splits,notes:v.get('notes'),temps:ids.filter(i=>v.get('t'+i)).map(i=>modes[i]+' '+v.get('t'+i)+'°'+data.unit)})
     data.run=null
     if(!save()){
       data.run=r
@@ -291,6 +314,7 @@ function render(){
     if(primary)b.className='primary'
     b.onclick=()=>{fn();if(!$("modal").open&&!$("warning").open)render()}
     $('actions').append(b)
+    return b
   }
   if(!r){
     if(mode===3)action(rounds+(rounds===1?' round':' rounds'),()=>data.rounds=rounds%5+1)
@@ -305,7 +329,10 @@ function render(){
       if(r.start==null)r.start=Date.now()
       else{r.saved=elapsed(r);r.start=null}
     },true)
-    if(index+1<sequence.length)action('Next',()=>r.splits.push(elapsed(r)))
+    if(index+1<sequence.length)action('Next',()=>{
+      const total=elapsed(r)
+      if(total>(r.splits.at(-1)??0))r.splits.push(total)
+    }).disabled=r.start==null
     action('Finish',()=>finish())
   }
   tick()
@@ -364,7 +391,7 @@ async function showRecap(item){
   window.scrollTo(0,0)
   try{
     const summary=await summarize(item,stats)
-    if(summary&&data.log[0]===item){
+    if(summary&&!$('recap').hidden&&data.log[0]===item){
       $('source').textContent='✦ AI summary · On device'
       $('insight').textContent=summary
     }

@@ -13,7 +13,7 @@ function scenario(name, check) {
   for (const width of [375, 1280]) {
     test(`${name} at ${width}px`, async t => {
       // A fresh context gives each test its own guest and local storage.
-      const page = await browser.newPage({ viewport: { width, height: 850 } })
+      const page = await browser.newPage({ viewport: { width, height: 850 }, reducedMotion: 'reduce' })
       t.after(() => page.close())
       page.setDefaultTimeout(4000)
       const errors = []

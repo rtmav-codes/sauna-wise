@@ -13,9 +13,11 @@
 		336135C52168151C0351D5EC /* Welcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BD5F35B52B59B39B3EA06E4 /* Welcome.swift */; };
 		43182979509250C61119BCF3 /* Welcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BD5F35B52B59B39B3EA06E4 /* Welcome.swift */; };
 		55343966F2A8A8E5C210AF72 /* SaunaWise.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6487257E10913BD536803A2C /* SaunaWise.swift */; };
+		6CF38F7DAC67AE43D7DF7761 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6526F394585DC1110462643F /* Session.swift */; };
 		6EBE052720F9CCB9E74385DF /* Health.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3426BCB026D86D59267AF406 /* Health.swift */; };
 		70ABD07961D6D6B754643B8A /* Health.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3426BCB026D86D59267AF406 /* Health.swift */; };
 		A4097E82BF229FAC679359F6 /* Recap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B4613EBE296A6549372E044 /* Recap.swift */; };
+		EFC428E8199B06A2C6673181 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6526F394585DC1110462643F /* Session.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -47,6 +49,7 @@
 		3426BCB026D86D59267AF406 /* Health.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Health.swift; sourceTree = "<group>"; };
 		3E2885CBA9737BBDCFE7CD96 /* SaunaWiseWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SaunaWiseWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6487257E10913BD536803A2C /* SaunaWise.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaunaWise.swift; sourceTree = "<group>"; };
+		6526F394585DC1110462643F /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
 		8B4613EBE296A6549372E044 /* Recap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recap.swift; sourceTree = "<group>"; };
 		BD3383E6888B235F995AE776 /* SaunaWise.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SaunaWise.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -66,6 +69,7 @@
 				3426BCB026D86D59267AF406 /* Health.swift */,
 				8B4613EBE296A6549372E044 /* Recap.swift */,
 				6487257E10913BD536803A2C /* SaunaWise.swift */,
+				6526F394585DC1110462643F /* Session.swift */,
 				0BD5F35B52B59B39B3EA06E4 /* Welcome.swift */,
 			);
 			path = Apple;
@@ -158,6 +162,7 @@
 				6EBE052720F9CCB9E74385DF /* Health.swift in Sources */,
 				A4097E82BF229FAC679359F6 /* Recap.swift in Sources */,
 				55343966F2A8A8E5C210AF72 /* SaunaWise.swift in Sources */,
+				6CF38F7DAC67AE43D7DF7761 /* Session.swift in Sources */,
 				43182979509250C61119BCF3 /* Welcome.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -169,6 +174,7 @@
 				70ABD07961D6D6B754643B8A /* Health.swift in Sources */,
 				103E3357FDC9CD0867960A52 /* Recap.swift in Sources */,
 				3176E1AAF5F6D45332D97236 /* SaunaWise.swift in Sources */,
+				EFC428E8199B06A2C6673181 /* Session.swift in Sources */,
 				336135C52168151C0351D5EC /* Welcome.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -233,6 +239,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_ENTITLEMENTS = SaunaWise.entitlements;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -253,6 +260,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = SaunaWise;
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "View your latest heart rate, heart rate variability, cardio fitness and sleeping wrist temperature in SaunaWise.";
+				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -362,6 +370,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_ENTITLEMENTS = "";
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -382,6 +391,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = SaunaWise;
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "View your latest heart rate, heart rate variability, cardio fitness and sleeping wrist temperature in SaunaWise.";
+				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -445,6 +455,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_ENTITLEMENTS = SaunaWise.entitlements;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -459,6 +470,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = SaunaWise;
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "View your latest heart rate, heart rate variability, cardio fitness and sleeping wrist temperature in SaunaWise.";
+				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

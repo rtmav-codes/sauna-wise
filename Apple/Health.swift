@@ -1,6 +1,79 @@
-#if TIMER_ONLY
+import Foundation
+
+/// Caller-supplied bpm boundaries. Each boundary starts the next zone.
+struct HeartRateZones {
+    let boundaries: [Double]
+
+    init?(boundaries: [Double]) {
+        guard !boundaries.isEmpty else { return nil }
+        var previous = 0.0
+        for boundary in boundaries {
+            guard boundary.isFinite, boundary > previous else { return nil }
+            previous = boundary
+        }
+        self.boundaries = boundaries
+    }
+
+    /// Zero-based index into both arrays in Summary. Classify before rounding.
+    func zoneIndex(for bpm: Double) -> Int? {
+        guard bpm.isFinite, bpm > 0 else { return nil }
+        return boundaries.firstIndex { bpm < $0 } ?? boundaries.count
+    }
+
+    struct Sample {
+        let time: Date
+        let bpm: Double
+        // Leave nil for point readings. Only supply an end for verified coverage
+        // in one zone. Neither the next timestamp nor an aggregate implies this.
+        var coveredUntil: Date?
+    }
+
+    struct Summary {
+        let samplesByZone: [Int]
+        let secondsByZone: [TimeInterval]
+        let gaps: [DateInterval]
+    }
+
+    /// Use deduplicated samples from one source and half-open active intervals.
+    /// Reject overlapping coverage instead of assigning the same time twice.
+    func summary(samples: [Sample], during intervals: [DateInterval]) -> Summary? {
+        guard intervals.allSatisfy({
+            $0.start.timeIntervalSinceReferenceDate.isFinite && $0.end.timeIntervalSinceReferenceDate.isFinite
+                && $0.duration.isFinite && $0.duration > 0
+        }) else { return nil }
+        let active = intervals.sorted { $0.start < $1.start }
+        guard zip(active, active.dropFirst()).allSatisfy({ $0.end <= $1.start }) else { return nil }
+
+        let ordered = samples.filter { $0.time.timeIntervalSinceReferenceDate.isFinite }
+            .sorted { $0.time < $1.time }
+        var remaining = ordered[...]
+        var counts = Array(repeating: 0, count: boundaries.count + 1)
+        var seconds = Array(repeating: 0.0, count: counts.count)
+        var gaps: [DateInterval] = []
+        for interval in active {
+            var cursor = interval.start
+            while let sample = remaining.first, sample.time < interval.end {
+                remaining.removeFirst()
+                let end = sample.coveredUntil ?? sample.time
+                guard sample.time >= interval.start, end >= sample.time, end <= interval.end,
+                      let zone = zoneIndex(for: sample.bpm) else { continue }
+                counts[zone] += 1
+                guard end > sample.time else { continue }
+                guard sample.time >= cursor else { return nil }
+                if sample.time > cursor { gaps.append(DateInterval(start: cursor, end: sample.time)) }
+                seconds[zone] += end.timeIntervalSince(sample.time)
+                cursor = end
+            }
+            if cursor < interval.end { gaps.append(DateInterval(start: cursor, end: interval.end)) }
+        }
+        return Summary(samplesByZone: counts, secondsByZone: seconds, gaps: gaps)
+    }
+}
+
+#if os(iOS) || os(watchOS)
 import SwiftUI
 
+#if TIMER_ONLY
 struct HealthPanel: View {
     let unit: String
     var body: some View { Text("Timer test build · Apple Health disabled").font(.caption) }
@@ -15,7 +88,6 @@ struct SessionPulse: View {
 }
 #else
 import HealthKit
-import SwiftUI
 
 struct HealthPanel: View {
     let unit: String
@@ -126,4 +198,5 @@ struct SessionPulse: View {
     }
 }
 
+#endif
 #endif

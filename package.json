@@ -7,7 +7,14 @@
     "test": "node --test tests/*.test.js",
     "build": "vite build web",
     "browser": "node tests/browser.js",
-    "test:social": "node --test tests/feed.js tests/profile.js"
+    "test:social": "node --test tests/feed.js tests/profile.js",
+    "test:network": "node --test tests/network.js",
+    "test:db": "sh supabase/tests/run-local.sh",
+    "test:stack": "sh supabase/tests/run-local.sh --with-api",
+    "test:watch": "bash scripts/check-watch.sh",
+    "test:swift": "sh scripts/test-swift.sh",
+    "test:auth": "node tests/auth.js",
+    "test:ai": "node tests/ai-browser.js"
   },
   "devDependencies": {
     "playwright-core": "^1.66.1",

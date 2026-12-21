@@ -1,0 +1,41 @@
+#!/bin/sh
+# Compile the same non-UI sources as the app, sharing one disposable module cache.
+set -eu
+cd "$(dirname "$0")/.."
+suite=${1:-all}
+case "$suite" in
+    all|auth|health|transfer|ai) ;;
+    *) echo 'Usage: sh scripts/test-swift.sh [all|auth|health|transfer|ai] [--live]' >&2; exit 2 ;;
+esac
+if [ "$#" -gt 0 ]; then shift; fi
+
+work=$(mktemp -d "$PWD/tests/swift.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+compiler=swiftc
+if command -v xcrun >/dev/null 2>&1; then
+    compiler=$(xcrun --find swiftc)
+    SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+    export SDKROOT
+fi
+export TMPDIR="$work"
+compile() {
+    "$compiler" -parse-as-library -swift-version 5 -warnings-as-errors \
+        -module-cache-path "$work/modules" "$@" -o "$work/check"
+}
+if [ "$suite" = all ] || [ "$suite" = health ]; then
+    compile Apple/Health.swift tests/health-zones.swift
+    "$work/check"
+fi
+if [ "$suite" = all ] || [ "$suite" = transfer ]; then
+    compile Apple/Session.swift tests/transfer.swift
+    "$work/check"
+fi
+if [ "$suite" = all ] || [ "$suite" = auth ]; then
+    compile Apple/Welcome.swift tests/auth.swift
+    "$work/check"
+fi
+if [ "$suite" = all ] || [ "$suite" = ai ]; then
+    compile Apple/Session.swift Apple/Recap.swift tests/ai.swift
+    "$work/check" "$@"
+fi

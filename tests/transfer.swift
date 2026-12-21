@@ -1,0 +1,145 @@
+import Foundation
+
+@main
+enum TransferTests {
+    static let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    static let watchID = UUID(uuidString: "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA")!
+
+    static func main() throws {
+        var watch = Session(id: watchID, date: start, mode: .contrast, start: start, plannedRounds: 1)
+        precondition(GuestCompletion(watch) == nil, "A running session cannot be sent")
+        precondition(watch.stageCount(defaultRounds: 5) == 2)
+        watch.advanceStage(at: start, defaultRounds: 5)
+        precondition(watch.splits.isEmpty, "A zero-length stage cannot advance")
+        watch.advanceStage(at: start.addingTimeInterval(60), defaultRounds: 5)
+        precondition(watch.stage == .ice)
+        watch.advanceStage(at: start.addingTimeInterval(60.1), defaultRounds: 5)
+        precondition(watch.splits == [60], "A local setting cannot add rounds to a running timer")
+        watch.pause(at: start.addingTimeInterval(60.25))
+        var legacyTimer = watch
+        legacyTimer.plannedRounds = nil
+        precondition(legacyTimer.stageCount(defaultRounds: 2) == 4)
+        legacyTimer.advanceStage(at: start.addingTimeInterval(75), defaultRounds: 2)
+        precondition(legacyTimer.splits == [60], "Paused timers cannot advance")
+        watch.start = start.addingTimeInterval(90)
+        watch.pause(at: start.addingTimeInterval(120.5))
+        watch.splits.append(watch.saved)
+        precondition(watch.saved == 90.75 && watch.intervals?.map(\.duration) == [60.25, 30.5])
+
+        guard let message = GuestCompletion(watch)?.userInfo,
+              let received = GuestCompletion(userInfo: message) else { fatalError("Watch round trip") }
+        precondition(received.record == watch)
+        precondition(received.receipt["guest.received.v1"] as? String == watchID.uuidString)
+        precondition(GuestCompletion.receiptID(from: received.receipt) == watchID)
+        precondition(Journal(history: [watch]).acceptsReceipt(for: watchID))
+        precondition(!Journal().acceptsReceipt(for: watchID))
+        try testMerge(received)
+        testIsolation(received)
+        try testInvalidMessages(message)
+        print("Passed Watch guest transfer tests (v1, replay, ordering, timers, isolation, invalid messages)")
+    }
+
+    static func testMerge(_ completion: GuestCompletion) throws {
+        // Existing v1 data with an active phone timer and manual records without intervals.
+        let fixture = Data("""
+        {
+          "current": {"id":"BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB","date":800000500,
+                      "start":800000500,"mode":"Steam room","saved":0,"splits":[],"temperature":""},
+          "history": [
+            {"id":"CCCCCCCC-CCCC-4CCC-8CCC-CCCCCCCCCCCC","date":800000200,
+             "mode":"Ice bath","saved":120,"splits":[],"temperature":"10°C"},
+            {"id":"DDDDDDDD-DDDD-4DDD-8DDD-DDDDDDDDDDDD","date":799999000,
+             "mode":"Sauna","saved":600,"splits":[],"temperature":""}
+          ]
+        }
+        """.utf8)
+        let original = try JSONDecoder().decode(Journal.self, from: fixture)
+        let encoded = try JSONEncoder().encode(original)
+        let oldJSON = try JSONSerialization.jsonObject(with: fixture) as! NSDictionary
+        let newJSON = try JSONSerialization.jsonObject(with: encoded) as! NSDictionary
+        precondition(oldJSON == newJSON, "Journal must retain the v1 schema")
+        var phone = original
+        precondition(phone.merge(completion, account: "") == .inserted)
+        precondition(phone.current == original.current)
+        precondition(phone.history == [original.history[0], completion.record, original.history[1]])
+
+        // Simulate a restart after persistence but before the Watch gets its receipt.
+        let stored = try JSONEncoder().encode(phone)
+        var reloaded = try JSONDecoder().decode(Journal.self, from: stored)
+        precondition(reloaded.merge(completion, account: "") == .duplicate)
+        var changed = completion.record
+        changed.date = start.addingTimeInterval(999)
+        precondition(reloaded.merge(GuestCompletion(changed)!, account: "") == .duplicate)
+        precondition(reloaded == phone, "Retry must preserve the first copy and the running timer")
+
+        // A distinct ID at the same timestamp is a different session.
+        var manual = original.history[0]
+        manual.date = start
+        var empty = Journal()
+        let data = try JSONEncoder().encode(manual)
+        let message: [String: Any] = ["guest.id.v1": manual.id.uuidString, "guest.completed.v1": data]
+        let legacy = GuestCompletion(userInfo: message)!
+        precondition(empty.merge(legacy, account: "") == .inserted)
+        precondition(empty.merge(completion, account: "") == .inserted)
+        precondition(empty.history.count == 2 && empty.history.contains(manual) && empty.current == nil)
+    }
+
+    static func testIsolation(_ completion: GuestCompletion) {
+        var running = completion.record
+        running.start = start
+        for timer in [running, completion.record] {
+            var phone = Journal(current: timer)
+            let before = phone
+            precondition(!phone.acceptsReceipt(for: timer.id))
+            precondition(phone.merge(completion, account: "") == .rejected)
+            precondition(phone == before, "A running or paused timer owns its ID")
+        }
+        var paused = Session(id: UUID(uuidString: "EEEEEEEE-EEEE-4EEE-8EEE-EEEEEEEEEEEE")!,
+                             date: start, mode: .sauna, start: start)
+        paused.pause(at: start.addingTimeInterval(5))
+        var phone = Journal(current: paused)
+        precondition(phone.merge(completion, account: "") == .inserted && phone.current == paused)
+        for before in [Journal(), phone] {
+            var localProfile = before
+            precondition(localProfile.merge(completion, account: "profile") == .rejected)
+            precondition(localProfile == before, "Profiles must reject even duplicate guest records")
+        }
+    }
+
+    static func testInvalidMessages(_ message: [String: Any]) throws {
+        let id = "guest.id.v1", payload = "guest.completed.v1", receipt = "guest.received.v1"
+        let data = message[payload] as! Data
+        let uuid = watchID.uuidString
+        let invalid: [[String: Any]] = [
+            [:], [id: uuid], [payload: data], [id: 42, payload: data], [id: uuid, payload: "text"],
+            [id: uuid, payload: Data("{".utf8)], [id: "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB", payload: data],
+            [id: uuid, payload: data, receipt: uuid], [id: uuid, payload: data, "account": "profile"],
+            [receipt: "broken"], [receipt: 42]
+        ]
+        for envelope in invalid {
+            precondition(GuestCompletion(userInfo: envelope) == nil)
+            precondition(GuestCompletion.receiptID(from: envelope) == nil)
+        }
+
+        let fields = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        let invalidFields: [(String, Any)] = [
+            ("start", 800_000_000), ("mode", "Unknown"), ("mode", "Sauna"),
+            ("date", 1e100), ("saved", -1), ("saved", 1e100), ("plannedRounds", 0),
+            ("plannedRounds", 6), ("splits", [10, 20, 30]),
+            ("splits", [-1, 90]), ("splits", [70, 30]), ("splits", [100]),
+            ("intervals", [["start": 800_000_000, "duration": -1]]),
+            ("intervals", [["start": 800_000_000, "duration": 91]]),
+            ("intervals", [["start": 800_000_000, "duration": 30], ["start": 800_000_010, "duration": 5]])
+        ]
+        for (field, value) in invalidFields {
+            var malformed = fields
+            malformed[field] = value
+            let bytes = try JSONSerialization.data(withJSONObject: malformed)
+            precondition(GuestCompletion(userInfo: [id: uuid, payload: bytes]) == nil, "Invalid \(field): \(value)")
+        }
+        for duration in [Double.nan, .infinity, -.infinity, -1] {
+            let manual = Session(id: watchID, date: start, mode: .sauna, saved: duration)
+            precondition(GuestCompletion(manual) == nil)
+        }
+    }
+}

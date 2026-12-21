@@ -1,4 +1,4 @@
-export function setupEmail(container,auth){
+export function setupEmail(container,auth,setBusy){
   if(!container || container.querySelector('[data-email-auth]'))return
 
   const panel=document.createElement('details')
@@ -49,7 +49,8 @@ export function setupEmail(container,auth){
     event.preventDefault()
     if(submit.disabled)return
     const credentials={email:email.value.trim(),password:password.value}
-    for(const field of form.elements)field.disabled=true
+    setBusy(true)
+    container.querySelector('#authInfo').textContent=''
     status.textContent=signup?'Creating account…':'Signing in…'
     try{
       const {data,error}=signup
@@ -57,8 +58,8 @@ export function setupEmail(container,auth){
         :await auth.signInWithPassword(credentials)
       if(error)throw error
       if(data?.session){
-        try{localStorage.removeItem('sw.guest')}catch{}
-        location.reload()
+        localStorage.removeItem('sw.guest')
+        location.replace('/')
         return
       }
       if(signup){
@@ -70,6 +71,10 @@ export function setupEmail(container,auth){
     }catch(error){
       if(error?.code==='email_not_confirmed'){
         status.textContent='Verify your email using the link in your inbox, then sign in.'
+      }else if(error?.code==='email_provider_disabled'){
+        status.textContent='Email sign-in is not enabled. Try another option or continue as guest.'
+      }else if(error?.code==='signup_disabled'){
+        status.textContent='New accounts are disabled. Sign in with an existing account or continue as guest.'
       }else if(error?.status===429){
         status.textContent='Too many attempts. Please wait and try again.'
       }else if(error?.code==='weak_password'){
@@ -79,7 +84,7 @@ export function setupEmail(container,auth){
       }
     }finally{
       password.value=''
-      for(const field of form.elements)field.disabled=false
+      setBusy(false)
     }
   }
 }

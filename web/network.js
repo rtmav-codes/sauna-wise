@@ -105,6 +105,8 @@ export function renderNetwork(root,data,save,client,userId) {
   }
 
   function syncFollowing() {
+    // The app replaces the feed's entire container when reopening this tab.
+    if (!view.isConnected) return
     data.following = [...follows].map(id=>people.get(id)?.username).filter(Boolean)
   }
 
@@ -171,11 +173,19 @@ export function renderNetwork(root,data,save,client,userId) {
       const link = {user_id:userId,target_id:id}
       await checked(client.from('blocks').insert(link))
       blocked.add(id)
+      // RLS removes these posts from the next range, including on Discover.
+      offset -= posts.filter(p=>p.user_id===id).length
       const linked = follows.delete(id)
       syncFollowing()
       dialog.close()
       draw()
-      if (linked) await checked(client.from('follows').delete().match(link))
+      if (linked) {
+        try {
+          await checked(client.from('follows').delete().match(link))
+        } catch {
+          return 'Author blocked. Couldn’t confirm removal of the follow.'
+        }
+      }
       return 'Author blocked.'
     }),'danger')
   }
@@ -185,7 +195,8 @@ export function renderNetwork(root,data,save,client,userId) {
     const name = id===userId && !person ? 'You' : displayName(person)
     const face = avatar({name,avatar:person?.avatar})
     const detail = [person?.username && '@'+person.username,meta].filter(Boolean).join(' · ')
-    const node = person ? button(face,()=>run(()=>profile(person)),'identity') : el('div','identity',face)
+    // The profile's read-only workout list can load while Follow or Block runs.
+    const node = person ? button(face,()=>{if (!busy) profile(person)},'identity') : el('div','identity',face)
     node.append(el('div','',name,el('div','note',detail)))
     return node
   }
@@ -195,7 +206,9 @@ export function renderNetwork(root,data,save,client,userId) {
     const info = el('div','line',identity(id))
     if (id!==userId) info.append(follow(id))
     const workouts = el('div')
-    open('Public profile',info,el('p','caption',person.bio || ''),el('h3','','Public workouts'),workouts)
+    const title = person.visibility==='public' ? 'Public profile' :
+      person.visibility==='followers' ? 'Followers-only profile' : 'Private profile'
+    open(title,info,el('p','caption',person.bio || ''),el('h3','','Public workouts'),workouts)
     if (id!==userId) dialog.append(block(id))
     workouts.textContent = 'Loading workouts…'
     try {
@@ -212,13 +225,23 @@ export function renderNetwork(root,data,save,client,userId) {
   function options(post) {
     if (post.user_id===userId) {
       open('Delete post?',el('p','','Your workout stays in your journal.'),button('Delete post',()=>run(async()=>{
-        const previous = data.posts
-        if (!previous?.some(p=>p.id===post.id)) throw new Error('Post missing from journal')
-        data.posts = previous.filter(p=>p.id!==post.id)
+        const index = data.posts?.findIndex(p=>p.id===post.id) ?? -1
+        if (index<0) {
+          open('Reload needed',el('p','','Reload the page to sync this post before deleting it.'))
+          return
+        }
+        const [removed] = data.posts.splice(index,1)
+        const next = data.posts[index]?.id
+        // A pending save can outlive the dialog. Preserve edits made in the meantime.
+        function restore() {
+          if (data.posts.some(p=>p.id===post.id)) return
+          const position = data.posts.findIndex(p=>p.id===next)
+          data.posts.splice(position<0 ? data.posts.length : position,0,removed)
+        }
         try {
-          if (await save()===false) throw new Error('Save failed')
+          if (await save(restore)===false) throw new Error('Save failed')
         } catch (error) {
-          data.posts = previous
+          restore()
           throw error
         }
         posts = posts.filter(p=>p.id!==post.id)

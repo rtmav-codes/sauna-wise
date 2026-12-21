@@ -1,24 +1,91 @@
-import SwiftUI
-#if os(iOS)
+import Foundation
+#if (os(iOS) || os(macOS)) && canImport(FoundationModels)
 import FoundationModels
 #endif
+
+struct RecapAnalysis: Equatable {
+    let count: Int
+    let mode: String
+    let duration: String
+    let comparison: String
+
+    init(record: Session, history: [Session], format: (TimeInterval) -> String) {
+        let previous = history.filter { $0.mode == record.mode && $0.id != record.id && $0.date < record.date }
+        count = previous.count + 1
+        mode = record.mode.rawValue.lowercased()
+        duration = format(record.saved)
+        guard !previous.isEmpty else {
+            comparison = "was your first recorded session in this mode."
+            return
+        }
+        let mean = previous.reduce(0) { $0 + $1.saved } / Double(previous.count)
+        // Use the same whole seconds as the displayed clocks, even across minute boundaries.
+        let difference = Int(record.saved) - Int(mean)
+        if difference == 0 {
+            comparison = "matched your previous average."
+        } else {
+            let direction = difference > 0 ? "longer" : "shorter"
+            comparison = "was \(format(Double(abs(difference)))) \(direction) than your previous average of \(format(mean))."
+        }
+    }
+
+    var facts: String {
+        count == 1 ? "This is your first recorded \(mode) session." : "Your session " + comparison
+    }
+
+    private static func onDevice(_ input: String) async throws -> String? {
+        #if (os(iOS) || os(macOS)) && canImport(FoundationModels)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            let model = SystemLanguageModel.default
+            guard model.availability == .available else { return nil }
+            let instructions = """
+            Combine the two facts into one short English sentence addressed to the user as “you”. Keep the mode name, all mm:ss times in order and the comparison as written. Return just the sentence without adding advice or health claims.
+            """
+            let session = LanguageModelSession(model: model, instructions: instructions)
+            return try await session.respond(to: input, options: GenerationOptions(temperature: 0)).content
+        }
+        #endif
+        return nil
+    }
+
+    func summary(using respond: (String) async throws -> String? = Self.onDevice) async -> String? {
+        let input = "Your \(mode) session lasted \(duration). It \(comparison)"
+        guard !Task.isCancelled, let raw = try? await respond(input), !Task.isCancelled else { return nil }
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count <= 200, text.wholeMatch(of: #/[A-Za-z][A-Za-z0-9 ,:]*\.?/#) != nil else { return nil }
+
+        // The model may join the facts, but it must preserve the times and comparison.
+        func timing(_ value: String) -> [Substring] {
+            value.lowercased().matches(of: #/[0-9:]+|\b(?:longer|shorter|average)\b/#).map(\.output)
+        }
+        func words(_ value: String) -> Set<Substring> {
+            Set(value.lowercased().matches(of: #/[a-z]+/#).map(\.output))
+        }
+        let allowed = words(input + " a an the and as at for with in which you completed lasting marking making")
+        let output = words(text)
+        guard text.lowercased().contains(mode), timing(text) == timing(input),
+              !output.isDisjoint(with: ["first", "matched", "longer", "shorter"]),
+              output.isSubset(of: allowed) else { return nil }
+        return text
+    }
+}
+
+#if os(iOS) || os(watchOS)
+import SwiftUI
 
 struct Recap: View {
     let record: Session
     let history: [Session]
     let done: () -> Void
-    @State private var summary: String?
+    @State private var generated: (analysis: RecapAnalysis, text: String)?
 
     var body: some View {
-        let prior = history.filter { $0.mode == record.mode && $0.id != record.id }
-        let mean = prior.reduce(0) { $0 + $1.saved } / Double(max(1, prior.count))
-        let facts = prior.isEmpty ? "Your first recorded session in this mode." :
-            "Compared with your previous average of " + clock(mean) + ", this session was " +
-            (Int(mean) == Int(record.saved) ? "the same length." : clock(abs(record.saved - mean)) + (record.saved > mean ? " longer." : " shorter."))
+        let analysis = RecapAnalysis(record: record, history: history, format: clock)
+        let summary = generated?.analysis == analysis ? generated?.text : nil
         Section("Session complete") {
             Label(record.mode.rawValue, systemImage: record.mode.icon).foregroundStyle(record.mode.color)
             Label(clock(record.saved), systemImage: "timer").font(.title2.monospacedDigit())
-            Label("\(prior.count + 1) sessions in this mode", systemImage: "chart.bar.fill")
+            Label("Session \(analysis.count) in this mode", systemImage: "chart.bar.fill")
             if let intervals = record.intervals { SessionPulse(intervals: intervals) }
             if !record.temperature.isEmpty { Label(record.temperature, systemImage: "thermometer.medium") }
             ForEach(record.splits.indices, id: \.self) { i in
@@ -27,19 +94,16 @@ struct Recap: View {
             }
         }
         Section(summary == nil ? "Session analysis · Calculated" : "AI summary · On device") {
-            Text(summary ?? facts)
-                .task {
-                    #if os(iOS)
-                    if #available(iOS 26.0, *), SystemLanguageModel.default.availability == .available {
-                        let prompt = "Give a neutral one-sentence recap using only these facts. Times are minutes:seconds. No advice or medical claims. \(record.mode.rawValue) lasted \(clock(record.saved)). \(facts)"
-                        summary = try? await LanguageModelSession().respond(to: prompt).content
-                    }
-                    #endif
+            Text(summary ?? analysis.facts)
+                .task(id: analysis) {
+                    guard summary == nil, let text = await analysis.summary(), !Task.isCancelled else { return }
+                    generated = (analysis, text)
                 }
             Button("Return to main menu", action: done)
         }
     }
 }
+#endif
 
 #if os(iOS)
 import PhotosUI

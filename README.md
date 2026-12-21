@@ -1,57 +1,54 @@
 # SaunaWise
 
-Personal prototype for iPhone, Apple Watch and the web. Guest mode works without credentials. Completed Watch sessions queue for the paired iPhone guest journal. The authenticated web client can sync to a configured Supabase project. Native accounts remain local. Billing is not enabled.
+Personal iPhone, Apple Watch and web prototype for sauna, steam room, ice bath and Contrast sessions. Guest mode works without credentials. Billing is disabled.
 
-## Run locally
+## First Apple Watch test
 
-- Open SaunaWise.xcodeproj and run SaunaWise on an iPhone simulator or SaunaWiseWatch on a Watch simulator. Regenerate with `xcodegen generate` after editing project.yml. Physical devices need signing and HealthKit provisioning.
-- Run `pnpm install` and `pnpm dev` with Node 22.12+. Open http://127.0.0.1:4317. The web app stores data in browser local storage.
-- Run `pnpm test` for timer and calendar checks. With the web server running and Chrome installed, run `pnpm browser` for the workout journey and `pnpm test:social` for mobile and desktop feed and profile flows. Use a local build without provider credentials for the guest tests.
+Start with the [iPhone and Watch SE walkthrough](docs/WATCH_TEST.md). It covers pairing, Developer Mode, signing, installation, a dry Contrast session and troubleshooting. Test at room temperature. [Apple advises against wearing the SE in a sauna or any Apple Watch in a steam room](https://support.apple.com/en-us/109522).
 
-## Social preview
+1. Open `SaunaWise.xcodeproj` in Xcode. Use the same signing team for both targets. Regenerate the project with `xcodegen generate` after changing `project.yml`.
+2. Run **SaunaWiseTimer** on the paired iPhone, choose **Continue as guest**, then run **SaunaWiseWatchTimer** on the Watch. These schemes omit HealthKit. Save preferences on each device.
+3. Finish one two-stage Contrast timer on the Watch. After background delivery, check **Insights → History** on iPhone. Reopen both apps and look for one matching entry on each. Active timers run independently.
 
-Home shows weekly progress. Start opens session selection and Insights contains history. After saving a workout, choose Share workout to add a caption, optional photo and audience. Leaving the recap keeps the session private. Deleting a post leaves the journal entry intact.
+## Run the web app
 
-In guest mode, Feed uses sample people. Likes, follows, comments, avatar changes and audience choices remain on the current device. No other users receive posts or notifications. Public and Followers demonstrate the interface only. Web reports and blocks are local simulations. Profile settings let you change preferences and sign out. Browser data and photos count toward local storage limits. The navigation bar stays at the bottom. Open the profile and notifications from the top right.
+With Node 22.12+ and pnpm installed, run `pnpm install --frozen-lockfile` and `pnpm dev`. Open [the local web app](http://127.0.0.1:4317/). Choose **Continue as guest**, select a unit, favorite mode and weekly goal, then try both manual logging and a timed session. Pause and resume, reload mid-session and use **Next** to change Contrast stages.
 
-## First physical Watch test
+Home shows weekly progress. Start opens the session menu. Insights contains history. The profile and notifications open from the top right. On the recap, **Share workout** opens a caption, optional photo and audience picker. Skipping this step keeps the entry private. Removing a post preserves the workout.
 
-1. Connect the paired iPhone to the Mac, unlock both devices, trust the Mac and enable [Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) on both when prompted. Sign into Xcode with your [Apple Account](https://developer.apple.com/help/account/basics/about-your-developer-account).
-2. In SaunaWise.xcodeproj choose automatic signing and the same team for SaunaWise and SaunaWiseWatch. Keep the companion bundle identifier in sync if Xcode needs unique bundle IDs.
-3. Run SaunaWiseTimer on the phone and SaunaWiseWatchTimer on the paired Watch for a timer-only build without HealthKit. Choose guest on iPhone. Use the normal SaunaWise and SaunaWiseWatch schemes for Apple Health when provisioned.
-4. At room temperature, start a contrast timer on Watch, advance a stage, pause, resume and finish. Check the iPhone guest history after delivery. Reopen both apps and check that the entry appears only once. Transfers use WatchConnectivity background delivery and may be delayed. The web app does not receive these records.
-5. Never use the SE in a sauna or any Apple Watch in a steam room. Run a dry test away from heat and water.
+## Accounts and privacy
 
-## Hosted web development
+| Where | What persists |
+| --- | --- |
+| Watch | Local guest journal. Completed guest entries queue for the paired iPhone guest journal. Acknowledgements and session IDs protect against replay. |
+| iPhone | Local journals by guest or signed-in user. The feed is a local preview. A provider user signs in again after relaunch. |
+| Web guest | Journal, sample feed, profile, photos and interactions in this browser only. Guest records never upload automatically. |
+| Signed-in web | Configured Supabase journal, profile and account feed. Explicitly shared posts appear for their audience on refresh. Active timers stay in the browser. |
 
-Apply `supabase/migrations/20261221000000_social.sql` once to a new Supabase project. The files under `supabase/tests/` are for a disposable local PostgreSQL cluster only. Set the two public Vite variables described below for the preview environment and redeploy with `vercel deploy --target preview`. Allow the exact HTTPS callback URL in Supabase. The app uses email/password when configured and optional provider sign-in. Vercel deployment protection is separate from SaunaWise sign-in.
+Use synthetic workouts and trusted devices. Public posts are visible to signed-in accounts. Follows take effect without approval. Visible profiles include unit, favorite and goal. Comments, photos and captions can identify you. Wait for **Account synced** before leaving a tab. Failed writes may be lost on reload. Browser storage has a size limit.
 
-Use two test accounts in separate browser profiles. Set a unique username and public profile, post a captioned workout, refresh Feed from the other account, follow and comment. Check that journal notes remain private. Followers are self-selected, without approval. Public profiles expose profile preferences, including unit, favorite and goal. Keep real sensitive data out of this prototype. Wait for Account synced before closing a tab. Failed writes may be lost if the page reloads. Guest records are never automatically uploaded.
+- [Google and Apple sign-in](docs/SIGN_IN.md) covers the two public client settings, dashboard credentials, exact return URLs and live callback checks. Keep secrets out of the client and repository.
+- [Supabase feed tests](docs/SOCIAL_TEST.md) cover local verification and the hosted two-account checklist. Apply [the migration](supabase/migrations/20261221000000_social.sql) once to a fresh test project. Keep `supabase/tests` local. A hosted web build needs the public Vite variables at build time. Vercel deployment protection is separate from app sign-in.
 
-## Testing
+## Health and session summaries
 
-Choose Continue as guest on iPhone or web. Watch keeps its own journal and forwards completed sessions to the paired guest journal. Choose a preferred mode, weekly goal and units, log a manual session, start a contrast session, pause and resume, tap Next to change stages, then save. The ring tracks seconds within each minute. Contrast starts with sauna and alternates with ice bath. Try closing and reopening during an active session.
+Use **SaunaWise** and **SaunaWiseWatch** with HealthKit provisioning for read-only Health access. Tap **Read Apple Health** in iPhone Insights or the Watch menu. Test access granted and denied separately. The timer looks for recent readings within the current active interval. The recap can show average and peak across unpaused intervals. Heart readings stay out of the journal. The app provides no safety monitoring.
 
-Test SE and Ultra separately under normal conditions. Keep devices outside steam rooms and excessive heat. Use manual logging when a device stays outside. See [Apple water resistance guidance](https://support.apple.com/en-us/109522) and [temperature limits](https://support.apple.com/en-us/108766).
+[Session summaries](docs/SUMMARIES.md) start with calculated facts. Compatible Apple devices and browsers can generate a short on-device recap when a model is available. The Watch keeps calculated results. The prompt contains mode, timing and comparison only.
 
-Apple Health access is optional and read-only. Verify both denied and granted permissions. Tap Read Apple Health in iPhone Insights or the Watch menu before testing. The active timer checks for authorized readings from the last minute of the current interval. The recap reports average and peak from available samples during unpaused intervals. The app does not start continuous sensor recording. Heart readings are not stored in the session journal. The app provides no safety monitoring.
+## Reproduce the checks
 
-## Provider sign-in for development
+Run commands from the repository root. All use local or synthetic data.
 
-Guest mode retains the original local journal. For OAuth, enable Google and Apple in a Supabase project, register the project callback with each provider and allow the two exact redirects below in Supabase. See [PKCE](https://supabase.com/docs/guides/auth/sessions/pkce-flow), [Google](https://supabase.com/docs/guides/auth/social-login/auth-google) and [Apple](https://supabase.com/docs/guides/auth/social-login/auth-apple).
+| Command | What to expect |
+| --- | --- |
+| `pnpm test` and `pnpm build` | JavaScript unit tests and production web build. |
+| `pnpm browser` and `pnpm test:social` | Mobile and desktop guest journeys. Keep `pnpm dev` running with provider variables unset. Requires Chrome. |
+| `pnpm test:auth`, `pnpm test:network`, `pnpm test:ai` | Isolated Chrome checks for auth, account feed and summary behavior. No dev server required. |
+| `pnpm test:db` and `pnpm test:stack` | Disposable PostgreSQL policy checks. The second command adds two browsers, the Supabase client and PostgREST with simulated Auth. |
+| `pnpm test:swift` | Swift tests on Mac for zones, guest transfer, authentication and summaries. Append `ai --live` to probe the installed Apple model. |
+| `pnpm test:watch` | Unsigned generic iPhone and Watch timer builds, embedded app, identifiers, versions and linkage. Requires full Xcode with both SDKs. |
 
-- Web redirect is `http://127.0.0.1:4317/`. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in `web/.env.local`, then restart Vite. Use a dedicated test project. Only public client configuration belongs in these variables.
-- iPhone redirect is `codes.rtmav.saunawise://login`. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in the local Xcode Run scheme environment. Use the project origin without a trailing slash. The iPhone prototype uses the returned user ID to select a local journal and discards tokens, so provider users sign in again after relaunch.
-- Keep provider secrets and service-role keys out of the app and repository. Test cancellation, sign-out, callback handling and switching accounts before distribution. Browser local storage and native preferences are for personal testing on a trusted device.
+## Later work
 
-## Session recaps
-
-The web app uses the [Chrome Prompt API](https://developer.chrome.com/docs/ai/prompt-api) when its model is already available. Compatible iPhones use [Apple Foundation Models](https://developer.apple.com/documentation/foundationmodels/languagemodelsession). Only mode, timing and session statistics go into the prompt. The Watch and devices without a ready model show calculated analysis. No remote AI service receives session data.
-
-## Planned before public release
-
-- Pair sessions across devices, validate live heart rate and add zones where supported, and test on SE and Ultra.
-- Keep core tracking free. Validate hosted multiuser access and add moderation workflows. Add consistency challenges. Keep health metrics private by default.
-- Gate premium features with explicit consent and reviewable data selection. Plan App Store enrollment and distribution after personal testing.
-
-See the [wearable integration plan](WEARABLES.md) for platforms, implementation order and device verification.
+The [wearable plan](WEARABLES.md) covers continuous recording, live timer handoff, signed-in synchronization, zone configuration and display, and testing on SE and Ultra. The current zone helper has synthetic tests only. Before release, validate multiuser access and moderation, plan App Store distribution and review consent before adding paid features. Keep core tracking free.

@@ -13,8 +13,7 @@ import UIKit
     }
 }
 
-enum Mode: String, Codable, CaseIterable {
-    case sauna = "Sauna", steam = "Steam room", ice = "Ice bath", contrast = "Contrast"
+extension Mode {
     var color: Color {
         switch self {
         case .sauna: .orange
@@ -48,30 +47,7 @@ func clock(_ seconds: TimeInterval) -> String {
     return String(format: "%02d:%02d", n / 60, n % 60)
 }
 
-struct Session: Codable, Identifiable {
-    var id = UUID()
-    var date = Date()
-    var mode: Mode
-    var start: Date?
-    var saved: TimeInterval = 0
-    var splits: [TimeInterval] = []
-    var intervals: [DateInterval]?
-    mutating func pause(at now: Date) {
-        guard let start else { return }
-        saved = elapsed(now)
-        if now > start { intervals = (intervals ?? []) + [DateInterval(start: start, end: now)] }
-        self.start = nil
-    }
-    var temperature = ""
-    var stage: Mode { mode == .contrast ? (splits.count.isMultiple(of: 2) ? .sauna : .ice) : mode }
-    func elapsed(_ now: Date) -> TimeInterval {
-        saved + (start.map { max(0, now.timeIntervalSince($0)) } ?? 0)
-    }
-}
-
-struct Journal: Codable {
-    var current: Session?
-    var history: [Session] = []
+extension Journal {
     static let key = "journal.v1"
     static func read(_ account: String) -> Journal {
         guard let data = UserDefaults.standard.data(forKey: key + account),
@@ -95,30 +71,30 @@ final class JournalStore: ObservableObject {
 
     @discardableResult
     func save() -> Bool {
-        guard let data = try? JSONEncoder().encode(journal) else { return false }
+        persist(journal)
+    }
+
+    private func persist(_ value: Journal) -> Bool {
+        guard let data = try? JSONEncoder().encode(value) else { return false }
         UserDefaults.standard.set(data, forKey: Journal.key + account)
         return true
     }
 
-    func receive(_ record: Session) -> Bool {
-        guard account.isEmpty, record.start == nil, record.saved >= 0,
-              journal.current?.id != record.id else { return false }
-        if journal.history.contains(where: { $0.id == record.id }) { return true }
+    func receive(_ completion: GuestCompletion) -> Bool {
         var updated = journal
-        updated.history.append(record)
-        updated.history.sort { $0.date > $1.date }
-        guard let data = try? JSONEncoder().encode(updated) else { return false }
-        UserDefaults.standard.set(data, forKey: Journal.key + account)
-        journal = updated
-        return true
+        switch updated.merge(completion, account: account) {
+        case .rejected: return false
+        case .duplicate: return true
+        case .inserted:
+            guard persist(updated) else { return false }
+            journal = updated
+            return true
+        }
     }
 }
 
 final class GuestTransfer: NSObject, WCSessionDelegate {
     static let shared = GuestTransfer()
-    private let payload = "guest.completed.v1"
-    private let identifier = "guest.id.v1"
-    private let receipt = "guest.received.v1"
 
     @MainActor func start() {
         guard WCSession.isSupported() else { return }
@@ -151,13 +127,14 @@ final class GuestTransfer: NSObject, WCSessionDelegate {
     @MainActor private func flush(_ session: WCSession) {
         guard session.activationState == .activated, session.isCompanionAppInstalled else { return }
         var queued = Set(session.outstandingUserInfoTransfers.compactMap {
-            $0.userInfo[identifier] as? String
+            $0.userInfo[GuestCompletion.identifier] as? String
         })
-        for record in JournalStore.guest.journal.history where record.start == nil {
+        for record in JournalStore.guest.journal.history {
             let id = record.id.uuidString
-            guard !delivered.contains(id), queued.insert(id).inserted,
-                  let data = try? JSONEncoder().encode(record) else { continue }
-            session.transferUserInfo([identifier: id, payload: data])
+            guard !delivered.contains(id), !queued.contains(id),
+                  let message = GuestCompletion(record)?.userInfo else { continue }
+            queued.insert(id)
+            session.transferUserInfo(message)
         }
     }
 
@@ -173,9 +150,9 @@ final class GuestTransfer: NSObject, WCSessionDelegate {
     }
 
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
-        guard let id = userInfo[receipt] as? String, UUID(uuidString: id) != nil else { return }
+        guard let id = GuestCompletion.receiptID(from: userInfo) else { return }
         DispatchQueue.main.async {
-            if self.delivered.insert(id).inserted {
+            if JournalStore.guest.journal.acceptsReceipt(for: id), self.delivered.insert(id.uuidString).inserted {
                 UserDefaults.standard.set(Array(self.delivered), forKey: self.deliveredKey)
             }
         }
@@ -185,12 +162,10 @@ final class GuestTransfer: NSObject, WCSessionDelegate {
     func sessionDidDeactivate(_ session: WCSession) { session.activate() }
 
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
-        guard let data = userInfo[payload] as? Data,
-              let record = try? JSONDecoder().decode(Session.self, from: data),
-              userInfo[identifier] as? String == record.id.uuidString else { return }
+        guard let completion = GuestCompletion(userInfo: userInfo) else { return }
         DispatchQueue.main.async {
-            guard JournalStore.guest.receive(record), session.activationState == .activated else { return }
-            session.transferUserInfo([self.receipt: record.id.uuidString])
+            guard JournalStore.guest.receive(completion), session.activationState == .activated else { return }
+            session.transferUserInfo(completion.receipt)
         }
     }
     #endif
@@ -242,7 +217,9 @@ struct Dashboard: View {
     func finish(_ session: Session) {
         var record = session
         record.pause(at: Date())
-        if record.mode == .contrast && !manual { record.splits.append(record.saved) }
+        if record.mode == .contrast && !manual && record.saved > (record.splits.last ?? 0) {
+            record.splits.append(record.saved)
+        }
         if !temperature.isEmpty && record.mode != .contrast { record.temperature = temperature + "°" + unit }
         journal.history.insert(record, at: 0)
         journal.current = nil
@@ -422,7 +399,7 @@ struct Dashboard: View {
             .alert("Leave your phone outside", isPresented: $warning) {
                 Button("Cancel", role: .cancel) {}
                 Button("I understand, start timer") {
-                    journal.current = Session(mode: mode, start: Date())
+                    journal.current = Session(mode: mode, start: Date(), plannedRounds: mode == .contrast ? rounds : nil)
                     setup = false
                     persist()
                 }
@@ -466,13 +443,14 @@ struct Dashboard: View {
                 else { journal.current?.pause(at: Date()) }
                 persist()
             }
-            if run.mode == .contrast && run.splits.count + 1 < rounds * 2 {
+            let stages = run.stageCount(defaultRounds: rounds)
+            if run.splits.count + 1 < stages {
                 Button("Next stage") {
-                    journal.current?.splits.append(run.elapsed(Date()))
+                    journal.current?.advanceStage(at: Date(), defaultRounds: rounds)
                     persist()
-                }
+                }.disabled(run.start == nil)
             }
-            Label("Stage \(run.splits.count + 1) of \(run.mode == .contrast ? rounds * 2 : 1)", systemImage: "chart.bar.fill")
+            Label("Stage \(run.splits.count + 1) of \(stages)", systemImage: "chart.bar.fill")
             HeartReading(run: run)
             temperatureField(run.mode)
             Button("Finish and save") { finish(run) }
