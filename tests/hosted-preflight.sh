@@ -18,6 +18,49 @@ cat > "$work/local.sql" <<'SQL'
 set client_min_messages = warning;
 \ir ../../supabase/tests/local.sql
 \o results
+-- A completed install must never be offered the first-run migration again.
+begin read only;
+\ir ../../supabase/checks/social_install.sql
+rollback;
+
+-- Simulate an empty project and exercise individual preconditions in isolation.
+begin;
+alter schema public rename to installed;
+create schema public;
+grant usage on schema public to authenticated;
+\ir ../../supabase/checks/social_install.sql
+alter schema sauna_private rename to installed_private;
+\ir ../../supabase/checks/social_install.sql
+savepoint fresh;
+create view public.reports as select 1 as placeholder;
+\ir ../../supabase/checks/social_install.sql
+rollback to fresh;
+create table public.unrelated (id integer);
+create index posts_feed on public.unrelated(id);
+\ir ../../supabase/checks/social_install.sql
+rollback to fresh;
+create type public.posts as enum ('unrelated');
+\ir ../../supabase/checks/social_install.sql
+rollback to fresh;
+grant authenticated to anon;
+\ir ../../supabase/checks/social_install.sql
+rollback to fresh;
+revoke usage on schema public from authenticated;
+\ir ../../supabase/checks/social_install.sql
+rollback to fresh;
+revoke execute on function auth.uid() from public;
+\ir ../../supabase/checks/social_install.sql
+rollback to fresh;
+alter table auth.users rename to original_users;
+create table auth.users (id uuid);
+\ir ../../supabase/checks/social_install.sql
+rollback to fresh;
+alter schema auth rename to missing_auth;
+alter role anon bypassrls;
+set local role authenticated;
+\ir ../../supabase/checks/social_install.sql
+rollback;
+
 begin read only;
 \ir ../../supabase/checks/social_preflight.sql
 -- The fixture denies anon all app table access and use of the blocking helper.
@@ -71,6 +114,17 @@ rollback;
 SQL
 sh "$work/run-local.sh" >/dev/null
 diff -u - "$work/results" <<'EXPECTED'
+STOP|existing_app_objects
+STOP|existing_app_objects
+READY|none
+STOP|existing_app_objects
+STOP|existing_app_objects
+STOP|existing_app_objects
+STOP|api_roles
+STOP|authenticated.access
+STOP|authenticated.access
+STOP|auth.users
+STOP|api_roles, auth.uid, auth.users, authenticated.access, create_access
 PASS|none
 PASS|none
 PASS|none
@@ -80,4 +134,4 @@ FAIL|reports.policies, reports.schema
 FAIL|api_roles, comments.authenticated, comments.defaults, posts.authenticated, profiles.defaults
 PASS|none
 EXPECTED
-echo 'PASS hosted feed preflight on disposable PostgreSQL, including schema, grants and policy drift'
+echo 'PASS install readiness and hosted feed preflight on disposable PostgreSQL, including schema, grants and policy drift'
