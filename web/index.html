@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0b0c0e">
 <meta name="description" content="Time sauna, steam room, ice bath and contrast sessions. Track your rounds and weekly progress with SaunaWise.">
@@ -8,9 +9,21 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="icon" href="/steam.svg" type="image/svg+xml">
-<style>html{background:#0b0c0e;color-scheme:dark}</style>
-<body hidden>
-<section id="intro">
+<style>
+html{background:#0b0c0e;color-scheme:dark}
+#recovery{max-width:24rem;margin:18svh auto;padding:1.5rem;font:1rem/1.6 system-ui;text-align:center;animation:wait 2s step-end}
+#recovery button{padding:.75rem 1.25rem;margin:.5rem;border-radius:2rem;border:0;background:#ff7943;color:#111;font:inherit;cursor:pointer}
+#recovery a{color:#ffab7f}
+@keyframes wait{from{visibility:hidden}}
+</style>
+<body>
+<!-- Keep recovery in the document even if the entry script itself is unavailable. -->
+<section id="recovery" role="status">
+<p>Having trouble loading SaunaWise? Check your connection and browser storage, then try again.</p>
+<button type="button" onclick="location.reload()">Try again</button>
+<a href="/landing/">About SaunaWise</a>
+</section>
+<section id="intro" hidden>
 <div id="splash"><div class="mark"><svg viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round"><path d="M28 72C45 50 14 52 29 29"/><path d="M50 82C74 49 27 51 51 18"/><path d="M72 72C89 50 58 52 73 29"/></svg></div>
 <h1>SaunaWise</h1><p>Track sauna, steam and ice bath sessions.<br>See how your routine changes over time.</p></div>
 <div id="signin" hidden><h2>Get started</h2>

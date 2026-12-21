@@ -441,4 +441,5 @@ $('done').onclick=()=>{
   if(!data.goal)settings()
 }
 const restore=Object.keys(localStorage).some(k=>k.startsWith('saunawise.v1')&&localStorage[k].includes('"run":{'))
-setTimeout(()=>enter(openJournal),restore||matchMedia('(prefers-reduced-motion: reduce)').matches?0:1800)
+const delay=restore||matchMedia('(prefers-reduced-motion: reduce)').matches?0:1800
+export const ready=new Promise(resolve=>setTimeout(resolve,delay)).then(()=>enter(openJournal))

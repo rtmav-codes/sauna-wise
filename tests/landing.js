@@ -93,6 +93,13 @@ test('A new visitor can open the app and return directly to their guest journal'
   await page.getByRole('button', { name: 'Save preferences' }).click()
   await page.locator('#modal').waitFor({ state: 'hidden' })
 
+  // Going back to the page the visitor opened is different from a fresh visit.
+  await page.goBack()
+  await openApp(page.locator('.hero')).waitFor()
+  assert.equal(page.url(), origin + '/')
+  await page.goForward()
+  await page.locator('#welcome').waitFor()
+
   // A new tab shares the journal but has no app query or session storage.
   const returning = await page.context().newPage()
   await returning.goto('/')
@@ -107,14 +114,63 @@ test('A new visitor can open the app and return directly to their guest journal'
   await returning.locator('#welcome').waitFor()
 })
 
-test('A failed app download leaves a working retry and landing link', async t => {
+test('A failed sign-in stays on sign-in through reload and history traversal', async t => {
   const page = await newPage(t)
-  // A production build may preload the chunk before importing it.
-  const chunk = /\/(assets\/)?app(-[^/]+)?\.js(\?.*)?$/
-  await page.route(chunk, route => route.abort('aborted'))
+  await landing(page, '/')
+  await page.locator('.explore').click()
+  await page.waitForURL('/#modes')
+  await page.evaluate(() => localStorage.setItem('sw.guest', 'yes'))
+  await directSignIn(page, '?error=access_denied&state=private&code=unused#access_token=private')
+  assert.deepEqual(await page.evaluate(() => history.state), { swCallback: true })
+  await page.reload()
+  await signIn(page)
+  await page.goBack()
+  await openApp(page.locator('#modes')).waitFor()
+  assert.equal(page.url(), origin + '/#modes')
+  await page.waitForFunction(() => document.getElementById('modes').getBoundingClientRect().top < innerHeight)
+  await page.goForward()
+  await signIn(page)
+  assert.equal(page.url(), origin + '/')
+})
+
+for (const [name, chunk, path] of [
+  ['entry', /\/(entry|assets\/index-[^/]+)\.js(\?.*)?$/, '/?error=access_denied&state=private'],
+  ['app', /\/(assets\/)?app(-[^/]+)?\.js(\?.*)?$/, '/?app=1'],
+  ['landing', /\/(landing\/landing|assets\/landing-[^/]+)\.js(\?.*)?$/, '/']
+]) {
+  test(`A failed ${name} download leaves a working retry and landing link`, async t => {
+    const page = await newPage(t)
+    let leaked = false
+    page.on('request', request => {
+      if (request.headers().referer?.includes('private')) leaked = true
+    })
+    // A production build may preload the chunk before importing it.
+    await page.route(chunk, route => route.abort('aborted'))
+    await page.goto(path)
+    const about = page.getByRole('link', { name: 'About SaunaWise' })
+    await about.waitFor()
+    assert.equal(await about.getAttribute('href'), '/landing/')
+    await page.unroute(chunk)
+    await page.getByRole('button', { name: 'Try again' }).click()
+    if (name === 'landing') await openApp(page.locator('.hero')).waitFor()
+    else await signIn(page)
+    if (name === 'entry') assert.equal(page.url(), origin + '/')
+    assert.equal(leaked, false)
+  })
+}
+
+test('A browser storage error after the splash leaves a working retry', async t => {
+  const page = await newPage(t)
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('simulatedFailure')) return
+    sessionStorage.setItem('simulatedFailure', 'yes')
+    const read = Storage.prototype.getItem
+    Storage.prototype.getItem = function (key) {
+      if (key === 'sw.guest') throw new Error('Storage temporarily unavailable')
+      return read.call(this, key)
+    }
+  })
   await page.goto('/?app=1')
-  await page.getByRole('link', { name: 'About SaunaWise' }).waitFor()
-  await page.unroute(chunk)
   await page.getByRole('button', { name: 'Try again' }).click()
   await signIn(page)
 })
