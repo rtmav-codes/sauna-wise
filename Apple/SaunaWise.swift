@@ -16,6 +16,16 @@ enum Mode: String, Codable, CaseIterable {
         case .contrast: .mint
         }
     }
+    var guidance: String {
+        let saunaRule = "Leave SE and standard Apple Watches outside. Keep Ultra outside above 55°C (130°F) or if the temperature is unknown."
+        let iceRule = "Check your model’s water temperature and immersion limits before an ice bath."
+        switch self {
+        case .sauna: return saunaRule
+        case .steam: return "Leave every Apple Watch outside the steam room, including Ultra."
+        case .ice: return iceRule
+        case .contrast: return saunaRule + " " + iceRule
+        }
+    }
     var icon: String {
         switch self {
         case .sauna: "flame.fill"
@@ -60,6 +70,8 @@ struct Dashboard: View {
     @AppStorage("unit") private var unit = ""
     @State private var journal = Journal.read()
     @State private var mode = Mode.sauna
+    @State private var setup = false
+    @State private var warning = false
     @State private var manual = false
     @State private var minutes = 10
     @State private var temperature = ""
@@ -79,6 +91,7 @@ struct Dashboard: View {
         journal.current = nil
         temperature = ""
         manual = false
+        setup = false
         persist()
     }
 
@@ -93,67 +106,88 @@ struct Dashboard: View {
                 } else {
                     if let run = journal.current {
                         controls(run)
-                    } else {
-                        Section("Start a session") {
-                            ForEach(Mode.allCases, id: \.self) { option in
-                                Button {
-                                    mode = option
-                                    temperature = ""
-                                } label: {
-                                    HStack {
-                                        Label(option.rawValue, systemImage: option.icon)
-                                        Spacer()
-                                        if option == mode { Image(systemName: "checkmark.circle.fill") }
-                                    }.foregroundStyle(option.color)
-                                }
-                            }
-                        }
+                    } else if setup {
                         Section {
-                            Text("Leave devices outside steam rooms and high heat. Never wear SE in a sauna. Ultra sauna limit is 55°C (130°F).")
-                                .font(.caption).foregroundStyle(.secondary)
-                            Toggle("Log manually", isOn: $manual)
+                            Button { setup = false } label: {
+                                Label("All sessions", systemImage: "chevron.left")
+                            }
                             if manual {
                                 Stepper("\(minutes) min", value: $minutes, in: 1...240)
                                 temperatureField(mode)
                                 Button("Save session") { finish(Session(mode: mode, saved: Double(minutes * 60))) }
+                                Button("Back to timer") { manual = false; temperature = "" }
                             } else {
-                                if mode == .contrast { Stepper("\(rounds) rounds", value: $rounds, in: 1...5) }
-                                Button("Start " + mode.rawValue) {
-                                    journal.current = Session(mode: mode, start: Date())
-                                    persist()
-                                }.tint(mode.color)
+                                if mode == .contrast {
+                                    Stepper("\(rounds) rounds", value: $rounds, in: 1...5)
+                                    Text("Switch from sauna to ice bath with Next stage.").font(.caption)
+                                }
+                                Button { warning = true } label: {
+                                    Label("Start timer", systemImage: "play.fill")
+                                        .frame(maxWidth: .infinity)
+                                }.buttonStyle(.borderedProminent).tint(mode.color).foregroundStyle(.black)
+                                Button("Log manually") { manual = true }
                             }
                         }
-                    }
-                    Section("This week") {
-                        let interval = Calendar.current.dateInterval(of: .weekOfYear, for: Date())
-                        let recent = journal.history.filter { interval?.contains($0.date) == true }
-                        let seconds = recent.reduce(0) { $0 + $1.saved }
-                        VStack(alignment: .leading) {
-                            Text("\(Int(seconds / 60)) min").font(.title.bold()).foregroundStyle(.orange)
-                            Text("Sessions · \(recent.count)").font(.caption)
-                        }
-                    }
-                    Section("History") {
-                        if journal.history.isEmpty { Text("No saved sessions yet").foregroundStyle(.secondary) }
-                        ForEach(journal.history) { item in
-                            VStack(alignment: .leading) {
-                                Text(item.mode.rawValue + " · " + clock(item.saved)).foregroundStyle(item.mode.color)
-                                Text(item.date.formatted() + " " + item.temperature).font(.caption)
-                                ForEach(item.splits.indices, id: \.self) { i in
-                                    let duration = item.splits[i] - (i == 0 ? 0 : item.splits[i - 1])
-                                    Text((i.isMultiple(of: 2) ? "Sauna " : "Ice bath ") + clock(duration)).font(.caption)
+                    } else {
+                        Section("Choose a session") {
+                            ForEach(Mode.allCases, id: \.self) { option in
+                                Button {
+                                    mode = option
+                                    temperature = ""
+                                    manual = false
+                                    setup = true
+                                } label: {
+                                    HStack {
+                                        Label(option.rawValue, systemImage: option.icon)
+                                        Spacer()
+                                        Image(systemName: "chevron.right").font(.caption)
+                                    }.foregroundStyle(option.color).padding(.vertical, 8)
                                 }
                             }
                         }
                     }
-                    HealthPanel().id(unit)
-                    Picker("Temperature", selection: $unit) {
-                        Text("°F").tag("F")
-                        Text("°C").tag("C")
-                    }.disabled(!temperature.isEmpty)
+                    if !setup && journal.current == nil {
+                        Section("This week") {
+                            let interval = Calendar.current.dateInterval(of: .weekOfYear, for: Date())
+                            let recent = journal.history.filter { interval?.contains($0.date) == true }
+                            let seconds = recent.reduce(0) { $0 + $1.saved }
+                            VStack(alignment: .leading) {
+                                Text("\(Int(seconds / 60)) min").font(.title.bold()).foregroundStyle(.orange)
+                                Text("Sessions · \(recent.count)").font(.caption)
+                            }
+                        }
+                        Section("History") {
+                            if journal.history.isEmpty { Text("No saved sessions yet").foregroundStyle(.secondary) }
+                            ForEach(journal.history) { item in
+                                VStack(alignment: .leading) {
+                                    Text(item.mode.rawValue + " · " + clock(item.saved)).foregroundStyle(item.mode.color)
+                                    Text(item.date.formatted() + " " + item.temperature).font(.caption)
+                                    ForEach(item.splits.indices, id: \.self) { i in
+                                        let duration = item.splits[i] - (i == 0 ? 0 : item.splits[i - 1])
+                                        Text((i.isMultiple(of: 2) ? "Sauna " : "Ice bath ") + clock(duration)).font(.caption)
+                                    }
+                                }
+                            }
+                        }
+                        HealthPanel().id(unit)
+                        Picker("Temperature", selection: $unit) {
+                            Text("°F").tag("F")
+                            Text("°C").tag("C")
+                        }.disabled(!temperature.isEmpty)
+                    }
                 }
-            }.navigationTitle("SaunaWise")
+            }
+            .navigationTitle(journal.current?.mode.rawValue ?? (setup ? mode.rawValue : "SaunaWise"))
+            .alert("Leave your phone outside", isPresented: $warning) {
+                Button("Cancel", role: .cancel) {}
+                Button("I understand, start timer") {
+                    journal.current = Session(mode: mode, start: Date())
+                    setup = false
+                    persist()
+                }
+            } message: {
+                Text("Only bring a wearable if its manufacturer permits these conditions. " + mode.guidance + " This timer runs on this device only.")
+            }
         }
     }
 

@@ -21,3 +21,5 @@ Apple Health access is optional and read-only. Verify both denied and granted pe
 - Pair sessions across devices, add session-specific heart rate and zones where supported, and test on SE and Ultra.
 - Keep core tracking free. Add opt-in public profiles, a friends feed and consistency challenges. Keep health metrics private by default.
 - Add paid AI summaries with explicit consent and reviewable data selection. Plan App Store enrollment and distribution after personal testing.
+
+See the [wearable integration plan](WEARABLES.md) for platforms, implementation order and device verification.

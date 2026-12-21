@@ -14,11 +14,21 @@ main{width:min(90%,1100px);margin:42px auto}
 h1,h2{letter-spacing:-.045em}
 h1{font-size:clamp(28px,4vw,42px)}
 span,p,label{color:#a8aab3;font-size:14px;line-height:1.55}
-#modes,.grid{display:grid;gap:16px;grid-template-columns:repeat(4,1fr);margin-bottom:18px}
+.grid{display:grid;gap:18px;margin-bottom:18px}
+#modes{display:grid;gap:12px}
+[hidden]{display:none!important}
 #modes button,article,dialog,#log{border-radius:22px;background:#16171b;border:1px solid var(--line)}
 #modes button{display:flex;align-items:center;gap:14px;font-size:17px;padding:20px}
 #modes svg{width:28px;color:var(--c)}
-#modes button.active{border-color:var(--c);background:color-mix(in srgb,var(--c) 10%,#16171b)}
+#modes button:hover,#modes button:focus-visible{border-color:var(--c)}
+#modes button{text-align:left;padding:16px 22px;gap:20px}
+#modes svg{width:50px;padding:12px;border-radius:16px;background:color-mix(in srgb,var(--c) 12%,transparent)}
+#modes span{display:block;font-weight:400;margin-top:3px}
+#modes b{margin-left:auto;color:var(--c);font-size:26px}
+#return{margin-bottom:12px}
+#warning p{color:#d6d7dc;font-size:16px}
+#warning button{width:100%;margin-top:8px}
+#title:focus{outline:none}
 .grid{grid-template-columns:2fr 1fr}
 article,dialog{padding:28px}
 #hero{position:relative;isolation:isolate;overflow:hidden;background:radial-gradient(ellipse at 50% 100%,color-mix(in srgb,var(--accent) 18%,#101013),#141518 80%)}
@@ -34,7 +44,7 @@ strong{font-size:62px;letter-spacing:-4px;font-variant-numeric:tabular-nums}
 #chart div{text-align:center;width:10%}
 i{display:block;border-radius:12px;background:#303137;margin-bottom:10px}
 #count{border-top:1px solid var(--line);padding-top:16px;margin-bottom:0}
-#notice{font-size:13px}
+
 #log{padding:8px 22px}
 #log .row{padding:14px 0}
 #log .row+.row{border-top:1px solid var(--line)}
@@ -45,7 +55,7 @@ input,select{border-radius:10px}
 @media(max-width:760px){
 header{flex-wrap:wrap;gap:6px}nav{order:3;width:100%;justify-content:center}
 main{margin:10px auto}.grid{grid-template-columns:1fr}#today{display:none}
-#modes{grid-template-columns:1fr 1fr;gap:8px}#modes button{font-size:14px;padding:12px;gap:8px;border-radius:16px}
+#modes button{padding:14px;gap:14px;border-radius:16px}
 article{padding:20px 12px}#actions button{padding:14px}#log{padding:6px 12px}
 }
 #log,.brand,button{overflow-wrap:anywhere}#actions{flex-wrap:wrap}
