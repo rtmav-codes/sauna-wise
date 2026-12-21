@@ -1,3 +1,4 @@
+import {callback,clearCallback} from './callback.js'
 import {createClient} from '@supabase/supabase-js'
 import {setupEmail} from './email.js'
 import {projectOrigin,validPublishableKey} from './provider-config.js'
@@ -18,30 +19,6 @@ function configuredClient(){
 const info=document.getElementById('authInfo')
 let leaving=false
 
-// Own the PKCE exchange so a failed callback cannot silently open an older account.
-function takeCallback(){
-  const page=new URL(location.href)
-  const query=page.searchParams
-  const hash=new URLSearchParams(page.hash.slice(1))
-  const has=name=>query.has(name)||hash.has(name)
-  const rejected=['error','error_code','error_description','error_uri','access_token','refresh_token',
-    'provider_token','provider_refresh_token','id_token','token_type','expires_in','expires_at']
-  const failed=rejected.some(has)
-  if(!failed&&!has('code')&&!has('sb_flow_id'))return null
-  const codes=query.getAll('code')
-  const flows=query.getAll('sb_flow_id')
-  const valid=!failed&&!hash.has('code')&&!hash.has('sb_flow_id')&&
-    codes.length===1&&/^\S+$/.test(codes[0])&&flows.length<=1
-  for(const field of ['code','state','sb_flow_id',...rejected]){
-    query.delete(field)
-  }
-  page.hash=''
-  history.replaceState(history.state,'',page)
-  return {code:valid?codes[0]:null,flowId:flows[0]}
-}
-
-// Clear callback parameters before the SDK initializes or the splash plays.
-const callback=takeCallback()
 export const client=configuredClient()
 const auth=client?.auth
 // Going Back from a provider can restore a frozen page with disabled buttons.
@@ -68,9 +45,10 @@ export async function enter(open){
       if(session){
         const {data:{user},error:invalid}=await auth.getUser()
         if(invalid||!user?.id||user.is_anonymous||user.id!==session.user?.id)throw invalid
+        clearCallback()
         localStorage.removeItem('sw.guest')
         auth.onAuthStateChange((event,current)=>{
-          if(!leaving&&(event==='SIGNED_OUT'||current?.user?.id!==user.id))location.replace('/')
+          if(!leaving&&(event==='SIGNED_OUT'||current?.user?.id!==user.id))location.replace('/?app=1')
         })
         // If loading the journal fails, the app exposes a sign-out and retry button.
         for(const provider of providers)document.getElementById(provider).hidden=true
@@ -85,6 +63,7 @@ export async function enter(open){
   if(auth)setupEmail(signin,auth,setBusy)
   document.getElementById('guest').onclick=()=>{
     signin.querySelector('form')?.reset()
+    clearCallback()
     localStorage.setItem('sw.guest','yes')
     return open()
   }
@@ -134,7 +113,7 @@ export async function leave(){
         alert('Signed out in this browser. Server sign-out could not be confirmed.')
       }
     }
-    location.replace('/')
+    location.replace('/?app=1')
   }catch{
     leaving=false
     alert('Could not sign out. Please retry before leaving this browser.')

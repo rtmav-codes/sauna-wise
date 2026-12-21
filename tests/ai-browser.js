@@ -30,7 +30,7 @@ try{
   await page.addInitScript(()=>localStorage.setItem('saunawise.v1',JSON.stringify({
     goal:3,unit:'C',mode:0,rounds:2,log:[],run:null
   })))
-  await page.goto(origin)
+  await page.goto(origin+'/?app=1')
   const native=await page.evaluate(async()=>{
     const {analytics,summarize}=await import('./analytics.js')
     const item={mode:0,ms:300000,splits:[]}

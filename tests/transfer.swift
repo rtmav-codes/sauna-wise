@@ -33,10 +33,32 @@ enum TransferTests {
         precondition(GuestCompletion.receiptID(from: received.receipt) == watchID)
         precondition(Journal(history: [watch]).acceptsReceipt(for: watchID))
         precondition(!Journal().acceptsReceipt(for: watchID))
+        try testRestoredTimer()
         try testMerge(received)
         testIsolation(received)
         try testInvalidMessages(message)
         print("Passed Watch guest transfer tests (v1, replay, ordering, timers, isolation, invalid messages)")
+    }
+
+    static func testRestoredTimer() throws {
+        var timer = Session(id: watchID, date: start, mode: .contrast, start: start, plannedRounds: 2)
+        timer.advanceStage(at: start.addingTimeInterval(45), defaultRounds: 2)
+        timer.pause(at: start.addingTimeInterval(55))
+        let data = try JSONEncoder().encode(Journal(current: timer))
+        guard var restored = try JSONDecoder().decode(Journal.self, from: data).current else {
+            fatalError("Missing current timer after reopening the journal")
+        }
+
+        let resume = start.addingTimeInterval(115)
+        precondition(restored.start == nil && restored.elapsed(resume) == 55 && restored.stage == .ice,
+                     "A minute spent paused must leave the clock and stage unchanged")
+        restored.start = resume
+        let next = resume.addingTimeInterval(5)
+        restored.advanceStage(at: next, defaultRounds: 1)
+        precondition(restored.splits == [45, 60] && restored.stage == .sauna,
+                     "The second round must follow the saved plan and use cumulative active time")
+        precondition(restored.start == resume && restored.elapsed(next.addingTimeInterval(2)) == 62,
+                     "Changing stages must preserve the active interval and total")
     }
 
     static func testMerge(_ completion: GuestCompletion) throws {

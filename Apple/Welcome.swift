@@ -15,6 +15,11 @@ struct WelcomeProfile {
 import SwiftUI
 
 struct Welcome: View {
+    #if os(watchOS)
+    private let accent = Color.watchIce
+    #else
+    private let accent = Color.orange
+    #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("guest") private var guest = false
@@ -42,9 +47,9 @@ struct Welcome: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         Image(systemName: "water.waves")
-                            .font(.largeTitle.bold()).foregroundStyle(.orange)
-                            .padding(20).background(.orange.opacity(0.13), in: RoundedRectangle(cornerRadius: 24))
-                            .overlay { Circle().stroke(.orange.opacity(animate ? 0 : 0.7)).scaleEffect(animate ? 2 : 1) }
+                            .font(.largeTitle.bold()).foregroundStyle(accent)
+                            .padding(20).background(accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 24))
+                            .overlay { Circle().stroke(accent.opacity(animate ? 0 : 0.7)).scaleEffect(animate ? 2 : 1) }
                             .scaleEffect(animate ? 1 : 0.7)
                         Text("SaunaWise").font(.title.bold())
                         #if os(iOS)
@@ -69,7 +74,7 @@ struct Welcome: View {
                     .padding(.top, 100).padding(26)
                     #endif
                 }
-                .background(RadialGradient(colors: [.orange.opacity(0.15), .black], center: .top, startRadius: 0, endRadius: 480))
+                .background(RadialGradient(colors: [accent.opacity(0.15), .black], center: .top, startRadius: 0, endRadius: 480))
                 .task {
                     guard !ready else { return }
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 1.3)) { animate = true }

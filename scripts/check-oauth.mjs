@@ -28,6 +28,9 @@ export async function checkProvider(page, site, provider) {
   const response = await page.goto(site, {waitUntil:'domcontentloaded'})
   if (!response?.ok() || page.url() !== site) return 'Check that the site loads without a redirect.'
   const button = page.locator('#'+provider)
+  const openApp = page.locator('a[href="/?app=1"]').first()
+  await button.or(openApp).waitFor()
+  if (await openApp.isVisible()) await openApp.click()
   await button.waitFor()
   if (await button.isDisabled() || /not configured/i.test(await page.innerText('#authInfo'))) {
     return 'Set both VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY and rebuild the site.'

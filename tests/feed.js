@@ -31,7 +31,7 @@ function scenario(name, check) {
         await openFeed()
       }
 
-      await page.goto('http://127.0.0.1:4317')
+      await page.goto('http://127.0.0.1:4317/?app=1')
       await click(page, 'Continue as guest')
       await page.selectOption('[name=unit]', 'C')
       await click(page, 'Save preferences')

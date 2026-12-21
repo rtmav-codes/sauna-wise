@@ -94,7 +94,7 @@ for (const [width, height] of [[390, 844], [320, 568]]) {
     const bottom = (screen, last, insets) => check(screen, { visible: [last], atBottom: true, insets })
 
     await page.clock.setFixedTime(new Date('2026-12-19T14:00Z'))
-    await page.goto(origin)
+    await page.goto(origin+'/?app=1')
     await page.waitForSelector('#guest')
     const viewport = await page.locator('meta[name=viewport]').getAttribute('content')
     assert.doesNotMatch(viewport, /(?:minimum|maximum)-scale\s*=|user-scalable\s*=\s*(?:no|false|0)/i)

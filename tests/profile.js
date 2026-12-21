@@ -20,7 +20,7 @@ for (const width of [375, 1280]) {
       await click('Profile')
     }
 
-    await page.goto('http://127.0.0.1:4317')
+    await page.goto('http://127.0.0.1:4317/?app=1')
     await click('Continue as guest')
     await dialog.locator('[name=unit]').selectOption('C')
     await click('Save preferences')

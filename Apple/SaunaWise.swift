@@ -15,12 +15,16 @@ import UIKit
 
 extension Mode {
     var color: Color {
+        #if os(watchOS)
+        .watchIce
+        #else
         switch self {
         case .sauna: .orange
         case .steam: .purple
         case .ice: .cyan
         case .contrast: .mint
         }
+        #endif
     }
     var guidance: String {
         let saunaRule = "Leave SE and standard Apple Watches outside. Keep Ultra outside above 55°C (130°F) or if the temperature is unknown."
@@ -268,7 +272,20 @@ struct Dashboard: View {
             mainTabs
         }
         #else
-        tracker
+        if let run = journal.current {
+            NavigationStack {
+                SessionPulseReader(run: run) { reading in
+                    WatchTracking(run: run, rounds: rounds, reading: reading) {
+                        controls(run, reading: reading)
+                        Section { ZoneSettingsLink() }
+                    }
+                }
+            }
+            .id(run.id)
+            .tint(.watchIce)
+        } else {
+            tracker.tint(.watchIce)
+        }
         #endif
     }
 
@@ -326,7 +343,9 @@ struct Dashboard: View {
                     }
                 } else {
                     if let run = journal.current {
-                        controls(run)
+                        SessionPulseReader(run: run) { reading in
+                            controls(run, reading: reading)
+                        }
                     } else if setup {
                         Section {
                             Button { setup = false } label: {
@@ -377,7 +396,7 @@ struct Dashboard: View {
                             let recent = journal.history.filter { interval?.contains($0.date) == true }
                             let seconds = recent.reduce(0) { $0 + $1.saved }
                             VStack(alignment: .leading) {
-                                Text("\(Int(seconds / 60)) min").font(.title.bold()).foregroundStyle(.orange)
+                                Text("\(Int(seconds / 60)) min").font(.title.bold()).foregroundStyle(Color.watchIce)
                                 Text("Weekly goal · \(recent.count) / \(goal) sessions").font(.caption)
                             }
                         }
@@ -431,8 +450,21 @@ struct Dashboard: View {
         }
     }
 
-    @ViewBuilder func controls(_ run: Session) -> some View {
+    @ViewBuilder private func sessionAction(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        #if os(watchOS)
+        Button(action: action) {
+            Label { Text(title) } icon: {
+                Image(systemName: symbol).foregroundStyle(Color.watchIce)
+            }
+        }
+        #else
+        Button(title, action: action)
+        #endif
+    }
+
+    @ViewBuilder func controls(_ run: Session, reading: PulseReading?) -> some View {
         Section(run.stage.rawValue) {
+            #if os(iOS)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let total = run.elapsed(context.date)
                 VStack {
@@ -442,11 +474,7 @@ struct Dashboard: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                #if os(iOS)
                 .frame(height: 210)
-                #else
-                .frame(height: 134)
-                #endif
                 .background {
                     Circle().stroke(run.stage.color.opacity(0.15), lineWidth: 5)
                     Circle().trim(from: 0, to: total.truncatingRemainder(dividingBy: 60) / 60)
@@ -454,22 +482,24 @@ struct Dashboard: View {
                         .rotationEffect(.degrees(-90))
                 }
             }
-            Button(run.start == nil ? "Resume" : "Pause") {
+            #endif
+            sessionAction(run.start == nil ? "Resume" : "Pause",
+                          symbol: run.start == nil ? "play.fill" : "pause.fill") {
                 if run.start == nil { journal.current?.start = Date() }
                 else { journal.current?.pause(at: Date()) }
                 persist()
             }
             let stages = run.stageCount(defaultRounds: rounds)
             if run.splits.count + 1 < stages {
-                Button("Next stage") {
+                sessionAction("Next stage", symbol: "forward.end.fill") {
                     journal.current?.advanceStage(at: Date(), defaultRounds: rounds)
                     persist()
                 }.disabled(run.start == nil)
             }
             Label("Stage \(run.splits.count + 1) of \(stages)", systemImage: "chart.bar.fill")
-            HeartReading(run: run)
+            HeartReading(run: run, reading: reading)
             temperatureField(run.mode)
-            Button("Finish and save") { finish(run) }
+            sessionAction("Finish and save", symbol: "checkmark.circle.fill") { finish(run) }
         }
     }
 }

@@ -1,6 +1,6 @@
 # SaunaWise dry test on Apple Watch SE and Ultra
 
-Save one **Contrast** session per available Watch. A run passes when the timer checks succeed and **exactly one** matching guest entry remains on each device after reopening both apps. The total and both stage times must match across devices.
+Save one **Contrast** session per available Watch in **TimerOnly**. A run passes when the dial and controls work and **exactly one** matching guest entry remains on each device after reopening both apps. The total and both stage times must match across devices. Check Apple Health separately in a regular build.
 
 **Stay dry at room temperature on both models.** Sauna and Ice bath are screen labels. Keep the iPhone and Watch away from heat, steam and water. [Apple advises against](https://support.apple.com/en-us/109522) any Watch in a steam room, an SE in a sauna and an Ultra in a sauna above 55°C (130°F). Never test these limits. This timer provides no safety monitoring.
 
@@ -11,7 +11,8 @@ Run from the repository root on a Mac. If disk space is tight, use only the firs
 | Check | What it verifies |
 | --- | --- |
 | `./scripts/watch-preflight.sh` | Read-only, offline. Checks both Run schemes for `TimerOnly`, the `TIMER_ONLY` flag, empty or absent `CODE_SIGN_ENTITLEMENTS`, deployment targets and companion IDs. Reports free space. Uses macOS tools without launching Xcode, listing devices or querying accounts or Keychain. |
-| `sh scripts/test-swift.sh transfer` | Optional Swift test with synthetic sessions. Covers timer state, message validation, replay and guest journal isolation. |
+| `sh scripts/test-swift.sh transfer` | Offline Swift test with synthetic sessions. Covers a paused timer restored mid-round, cumulative stage splits after resume, message validation, replay and guest journal isolation. |
+| `sh scripts/test-swift.sh health` | Offline Swift test of sample eligibility, expiry at 60 seconds, pause and resume boundaries, and zones. Uses synthetic data only. |
 | `./scripts/check-watch.sh` | Separate unsigned builds with full Xcode and both SDKs. Checks the phone app, embedded Watch app and standalone Watch build for matching versions and IDs, WatchConnectivity linkage and absence of HealthKit. Uses temporary build space. |
 
 The preflight cannot resolve Xcode build settings or verify SDK installation, signing or pairing. The iOS build uses [Google’s runtime](GEMMA.md). SwiftPM can download it, or run `sh scripts/prepare-gemma-runtime.sh` before opening Xcode for a local checksum-verified copy. Model files and API settings are optional. To exercise zone editing and recap choices on an installed iOS simulator run `pnpm test:iphone`. Only paired hardware can test delivery through [`transferUserInfo`](https://developer.apple.com/documentation/watchconnectivity/wcsession/transferuserinfo%28_%3A%29).
@@ -48,18 +49,37 @@ Check [Apple’s pairing chart](https://support.apple.com/en-us/118490) alongsid
 
 **Optional zone preview.** Open **Heart rate zones** on the Watch menu or in iPhone **Insights**. If the editor is empty, try a single cutoff of `84` in the draft. Under **Local preview · Synthetic**, expect Zone 1 to show 1 of 8 and Zone 2 to show 7 of 8. The last example, 84, belongs to Zone 2. Go back without saving. This uses made-up samples and checks neither sensors nor transfer.
 
-## Run one dry session per Watch
+## Run one dry TimerOnly session per Watch
 
 1. Start with both timers idle. Note recent Contrast rows on the Watch and in **Insights → History** on iPhone. Use a distinct start minute for each run. Leave the iPhone timer idle throughout.
-2. On Watch choose **Contrast**, set **1** round and tap **Start timer**. Read **Leave your phone outside** and tap **I understand, start timer**. Verify **Sauna** and **Stage 1 of 2**.
-3. After about 10 seconds tap **Pause**. Both clocks should hold for five seconds and **Next stage** should be disabled. Tap **Resume** and check that both advance again.
-4. Tap **Next stage**. Verify **Ice bath**, **Stage 2 of 2**, a fresh stage clock and a continuing total. There should be no further **Next stage** button. After another 10 seconds tap **Finish and save** once. Note the save time.
-5. Record the Watch recap total and stage durations in order (flame, snowflake). Tap **Return to main menu**. Find the new row under **History** and note its start time.
-6. Allow time for background delivery. In **Insights → History** on iPhone, find **Contrast** at that start time. Tap it and compare all three clocks with the Watch. Leave and reopen both apps, then count matching rows again. Record this run before switching Watches. Restore **Auto Switch** when done if you changed it.
+2. On Watch choose **Contrast**, set **1** round and tap **Start timer**. Read **Leave your phone outside** and tap **I understand, start timer**. The black dial with ice-blue markings should appear at the top without scrolling. Check the centered total, **Sauna**, stage 1 of 2 and the stage clock. The TimerOnly session screen must never show a numeric pulse or a **Read heart rate** button.
+3. Tap the dial or turn the Digital Crown to reach the controls. Tap the blue elapsed time to return to the dial. Try both directions, then open **Heart rate zones**, wait a few seconds and go back. The same timer should have advanced by the time away. Check that no synthetic reading appears on the dial.
+4. Tap **Pause** and confirm **Next stage** is disabled. Tap the blue elapsed time to return to the dial. Check that the total and stage clocks hold for five seconds. Tap the dial again, choose **Resume** and check both clocks continue from the held times, excluding the pause.
+5. Tap **Next stage**. Verify **Ice bath**, stage 2 of 2 and a stage clock starting near zero. The center total keeps counting. There should be no further **Next stage** button. Let the total cross a minute boundary and check that neither clock resets. Lower and raise your wrist, then return to the app if needed. The clocks should reflect the time away.
+6. Tap **Finish and save** once. Note the save time. Record the Watch recap total and stage durations in order (flame, snowflake). Tap **Return to main menu**. Find the new row under **History** and note its start time.
+7. Allow time for background delivery. In **Insights → History** on iPhone, find **Contrast** at that start time. Tap it and compare all three clocks with the Watch. Leave and reopen both apps, then count matching rows again. Record this run before switching Watches. Restore **Auto Switch** when done if you changed it.
 
-Compare corresponding clocks across devices. Each clock drops fractional seconds independently, so the two displayed stages can add up to one second less than the total. Minute summaries can stay at zero. Older pending entries can arrive too.
+Compare corresponding clocks across devices. Each clock drops fractional seconds independently, so the two displayed stages can add up to one second less than the total. Older pending entries can arrive too.
 
 Only completed Watch guest records queue for the iPhone guest journal. Timers run independently. There is no live control, reverse history sync, signed-in import or web delivery. The phone acknowledges new and duplicate records by session ID. The UI shows no receipt status, so a single matching row verifies the visible result only.
+
+## Check the layout on both Watch sizes
+
+Compare the TimerOnly simulator screenshots for the [40 mm SE](design/watch-se.png), [49 mm Ultra](design/watch-ultra.png) and [paused Ice bath stage](design/watch-paused.png). These use synthetic local sessions. The center shows total elapsed time. The inner marks count through each minute. The lower left shows the stage timer in Contrast and total seconds in a single-mode session. The dash means no recent heart reading is available.
+
+Use a small SE and an Ultra layout at default and larger text sizes. A simulator can help spot clipping. Check the dial against the screen edges and system time, and verify that digits, stage labels and controls stay legible. With VoiceOver, check the elapsed time, stage, pulse availability and button names. Decorative marks should be skipped.
+
+In a separate dry **Sauna** timer, verify a single stage, no **Next stage**, and access to the optional temperature field. Pause and finish while paused. The recap should match the frozen total. Keep additional saves separate from the Contrast delivery check.
+
+## Check Apple Health separately on hardware
+
+Use the regular **SaunaWise** and **SaunaWiseWatch** schemes with HealthKit provisioning. Stay dry at room temperature. [SaunaWise reads Apple Health snapshots](../WEARABLES.md) while the timer is visible and the app is active. It starts no workout, so a short run may yield no samples. Offline tests and simulator layouts cannot establish sensor behavior or paired delivery.
+
+1. Start a dry timer after a fresh launch. Before requesting access, check the dial and controls with no numeric pulse. Try **Read heart rate** with access declined and allowed in separate runs. A completed request alone does not establish read access. With no eligible reading, expect a blank or unavailable state. Never accept zero, a preview value, an old menu reading or a claim that permission was denied based on missing data.
+2. With access enabled, leave the dial visible for several polls (about ten seconds apart). If a reading appears, compare it with the heart rate details. Check the source and time because consecutive samples can have the same bpm. Scroll to the controls and back. The timer should keep running. A stage switch alone leaves the active interval open.
+3. Pause while a reading is visible. The number must disappear immediately. Resume and check that a reading from before resume cannot return.
+4. Separately, leave the timer running. During a gap in readings, check that an expired value disappears and stays gone on return from the background. The details show the sample’s **end** time. The offline health test checks the exact rule using its **start** time. A sample must start at or after the latest start or resume, be less than 60 seconds old and have ended by now.
+5. Record which cases you observed without recording bpm or other health data. Mark any unobserved fresh reading or expiry case **untested**. Health readings stay out of the guest transfer, so compare only the clocks across devices.
 
 ## Record the result
 
@@ -73,12 +93,16 @@ Copy this sheet locally. Identify hardware by model and generation only. Omit de
 | Both guests, Health disabled on both | | |
 | Optional synthetic preview result or skipped | | |
 | Start and save times | | |
-| Warning, pause, disabled Next stage, resume and switch passed | | |
+| Dial at top, readable total and stage, no numeric pulse in TimerOnly | | |
+| Warning, reachable controls, pause, disabled Next stage, resume and switch | | |
+| Time after navigation, minute rollover and wrist wake | | |
 | Watch total / Sauna / Ice bath | | |
 | iPhone total / Sauna / Ice bath | | |
 | Wait from save until seen on iPhone or last check | | |
 | Matching rows after reopen, Watch / iPhone (expect 1 / 1) | | |
-| Result and any redacted issue | | |
+| TimerOnly result and any redacted issue | | |
+| Separate layout, VoiceOver and single-stage checks | | |
+| Regular build only · missing, fresh, paused, resumed and expired pulse | | |
 
 Use **untested** for an unavailable pair, **pending** for a saved entry still awaiting delivery and **fail** for a broken timer, lost entry, mismatch or duplicate. Record **pass** only after the reopen check.
 

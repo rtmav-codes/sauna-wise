@@ -19,7 +19,7 @@ try{
     return route.fulfill({headers,json:{summary:'Your first recorded sauna session lasted 07:00.'}})
   })
   const click=name=>page.getByRole('button',{name,exact:true}).click()
-  await page.goto('http://127.0.0.1:4317/')
+  await page.goto('http://127.0.0.1:4317/?app=1')
   await click('Continue as guest')
   await page.selectOption('[name=unit]','C')
   await click('Save preferences')

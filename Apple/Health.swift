@@ -174,6 +174,17 @@ struct PulseReading {
 
     static let freshness: TimeInterval = 60
 
+    // Normally a tenth is enough on the dial. Preserve precision if rounding
+    // would place the displayed rate on the other side of a saved boundary.
+    static func dialValue(_ bpm: Double, cutoffs: ZoneCutoffs?) -> Double {
+        let rounded = (bpm * 10).rounded() / 10
+        guard rounded > 0, rounded.isFinite else { return bpm }
+        if let zones = cutoffs?.zones, zones.zoneIndex(for: rounded) != zones.zoneIndex(for: bpm) {
+            return bpm
+        }
+        return rounded
+    }
+
     func isFresh(since resumed: Date?, now: Date) -> Bool {
         guard let resumed else { return false }
         return start >= resumed && end <= now && now.timeIntervalSince(start) < Self.freshness
@@ -254,6 +265,7 @@ struct HealthPanel: View {
 }
 struct HeartReading: View {
     let run: Session
+    let reading: PulseReading?
     var body: some View { EmptyView() }
 }
 struct SessionPulse: View {
@@ -336,19 +348,21 @@ private struct PulseAccess<Content: View>: View {
         if !HKHealthStore.isHealthDataAvailable() {
             Text("Apple Health unavailable").font(.caption)
         } else if !settings.requestedHealth {
-            Button(requesting ? "Requesting…" : "Read heart rate") { requesting = true }
-                .disabled(requesting)
-                .task(id: requesting) {
-                    guard requesting else { return }
+            Button(requesting ? "Requesting…" : "Read heart rate") {
+                requesting = true
+                // Finish this explicit request for the same dashboard even if
+                // the user returns to the Watch dial during the system prompt.
+                Task { [settings] in
                     defer { requesting = false }
                     do {
                         try await HKHealthStore().requestAuthorization(toShare: [], read: [HKQuantityType(.heartRate)])
-                        guard !Task.isCancelled else { return }
                         settings.requestedHealth = true
                     } catch {
-                        if !Task.isCancelled { failed = true }
+                        failed = true
                     }
                 }
+            }
+            .disabled(requesting)
             Text(failed ? "Couldn’t request Apple Health. Try again." :
                     "Use this device’s Apple Health readings for timers and recaps.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -380,10 +394,11 @@ private func heartReadings(in intervals: [DateInterval], store: HKHealthStore) a
 
 struct HeartReading: View {
     let run: Session
+    let reading: PulseReading?
 
     var body: some View {
         if let start = run.start {
-            PulseAccess { ActivePulse(start: start).id(start) }
+            PulseAccess { ActivePulse(start: start, reading: reading) }
         } else {
             Label("Heart rate paused", systemImage: "heart.fill").font(.footnote)
         }
@@ -392,8 +407,8 @@ struct HeartReading: View {
 
 private struct ActivePulse: View {
     let start: Date
+    let reading: PulseReading?
     @EnvironmentObject private var settings: PulseSettings
-    @State private var reading: PulseReading?
 
     var body: some View {
         // Expire the label between polls, including while a query is pending.
@@ -411,20 +426,6 @@ private struct ActivePulse: View {
                 }
             }
             .font(.footnote)
-        }
-        .task {
-            reading = nil
-            let store = HKHealthStore()
-            while !Task.isCancelled {
-                let now = Date()
-                let since = max(start, now.addingTimeInterval(-PulseReading.freshness))
-                if since < now {
-                    let readings = await heartReadings(in: [.init(start: since, end: now)], store: store)
-                    guard !Task.isCancelled else { return }
-                    reading = PulseReading.latest(in: readings, since: start, now: Date())
-                }
-                try? await Task.sleep(for: .seconds(10))
-            }
         }
     }
 }
@@ -473,4 +474,41 @@ private struct CompletedPulse: View {
 }
 
 #endif
+
+// One poller per visible session. On Watch both pages use the same snapshot,
+// even when the heart rate details have scrolled off the screen.
+struct SessionPulseReader<Content: View>: View {
+    let run: Session
+    @ViewBuilder let content: (PulseReading?) -> Content
+    #if !TIMER_ONLY
+    @EnvironmentObject private var settings: PulseSettings
+    @Environment(\.scenePhase) private var phase
+    @State private var reading: PulseReading?
+    #endif
+
+    var body: some View {
+        #if TIMER_ONLY
+        content(nil)
+        #else
+        let active = phase == .active && settings.requestedHealth
+        let start = active ? run.start : nil
+        content(start == nil ? nil : reading)
+            .task(id: start) {
+                reading = nil
+                guard let start, HKHealthStore.isHealthDataAvailable() else { return }
+                let store = HKHealthStore()
+                while !Task.isCancelled {
+                    let now = Date()
+                    let since = max(start, now.addingTimeInterval(-PulseReading.freshness))
+                    if since < now {
+                        let readings = await heartReadings(in: [.init(start: since, end: now)], store: store)
+                        guard !Task.isCancelled else { return }
+                        reading = PulseReading.latest(in: readings, since: start, now: Date())
+                    }
+                    try? await Task.sleep(for: .seconds(10))
+                }
+            }
+        #endif
+    }
+}
 #endif

@@ -110,6 +110,9 @@ enum HealthZoneTests {
         let latest = PulseReading.latest(in: recent, since: time(10), now: time(30))
         check(latest?.id == fresh.id, "Latest usable reading regardless of query order")
         check(latest.flatMap { draft.zones.zoneIndex(for: $0.bpm) } == 1, "Classify before display rounding")
+        check(PulseReading.dialValue(20.49, cutoffs: draft) == 20.49, "Dial rounding must not cross a cutoff")
+        check(PulseReading.dialValue(20.49, cutoffs: nil) == 20.5, "Compact dial without zones")
+        check(PulseReading.dialValue(110.31, cutoffs: draft) == 110.3, "Compact rate within a zone")
         check(PulseReading.latest(in: recent, since: time(23), now: time(30)) == nil, "Empty after resume")
 
         let first = reading(9.51, at: 0)!

@@ -124,7 +124,7 @@ async function openAccount(browser,assets,index,provider){
     if(url.pathname.startsWith('/rest/v1/'))return route.fulfill({headers,...await rest(req,url)})
     return route.abort()
   })
-  await page.goto(origin)
+  await page.goto(origin+'/?app=1')
   await click(page,'Continue with '+provider)
   if(index===0){
     await page.locator('#retryAccount').waitFor()

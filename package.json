@@ -8,6 +8,7 @@
     "test": "node --test tests/*.test.js",
     "build": "vite build web",
     "browser": "node tests/browser.js",
+    "test:landing": "node --test tests/landing.js",
     "test:mobile": "node --test tests/mobile.js",
     "test:social": "node --test tests/feed.js tests/profile.js",
     "test:network": "node --test tests/network.js",

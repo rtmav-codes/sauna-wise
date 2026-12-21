@@ -1,3 +1,4 @@
+import './style.css'
 import {renderFeed} from './feed.js'
 import {renderProfile,notifications} from './profile.js'
 import {compose} from './compose.js'

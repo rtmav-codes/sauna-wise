@@ -2,7 +2,11 @@
 
 Personal iPhone, Apple Watch and web prototype for sauna, steam room, ice bath and Contrast sessions. Guest mode works without credentials. Billing is disabled.
 
-Open [SaunaWise on the web](https://sauna-wise.vercel.app/). For account testing, start with the [Google and Apple setup guide](docs/SIGN_IN.md). The web build enables sign-in when both public Supabase settings are present. Run `pnpm check:oauth --google` or `pnpm check:oauth --apple` to check the deployed provider handoff up to the consent screen.
+[SaunaWise](https://sauna-wise.vercel.app/) shows the landing page on your first visit. Choose **Open app** to sign in or continue as a guest. Returning guests, signed-in browsers and Home Screen launches go straight to the app. You can always [view the landing page](https://sauna-wise.vercel.app/landing/) or [open the app directly](https://sauna-wise.vercel.app/?app=1).
+
+The landing page lives in `web/landing/`. Its three room images are original GPT-generated artwork. The Watch illustration uses the actual SwiftUI dial with an example session and synthetic heart rate. [Desktop](docs/design/landing-desktop.jpg) · [Phone](docs/design/landing-phone.jpg) · [Watch SE](docs/design/watch-se.png) · [Watch Ultra](docs/design/watch-ultra.png)
+
+For account testing, start with the [Google and Apple setup guide](docs/SIGN_IN.md). The web build enables sign-in when both public Supabase settings are present. Run `pnpm check:oauth --google` or `pnpm check:oauth --apple` to check the deployed provider handoff up to the consent screen.
 
 ## First Apple Watch test
 
@@ -14,7 +18,7 @@ Start with the [iPhone and Watch SE walkthrough](docs/WATCH_TEST.md). It covers 
 
 ## Run the web app
 
-With Node 22.12+ and pnpm installed, run `pnpm install --frozen-lockfile` and `pnpm dev`. Open [the local web app](http://127.0.0.1:4317/). Choose **Continue as guest**, select a unit, favorite mode and weekly goal, then try both manual logging and a timed session. Pause and resume, reload mid-session and use **Next** to change Contrast stages.
+With Node 22.12+ and pnpm installed, run `pnpm install --frozen-lockfile` and `pnpm dev`. Open [the local landing page](http://127.0.0.1:4317/landing/) or [the local app](http://127.0.0.1:4317/?app=1). Choose **Continue as guest**, select a unit, favorite mode and weekly goal, then try both manual logging and a timed session. Pause and resume, reload mid-session and use **Next** to change Contrast stages.
 
 Home shows weekly progress. Start opens the session menu. Insights contains history. The profile and notifications open from the top right. On the recap, **Share workout** opens a caption, optional photo and audience picker. Skipping this step keeps the entry private. Removing a post preserves the workout.
 
@@ -49,6 +53,7 @@ Run commands from the repository root. All use local or synthetic data.
 | Command | What to expect |
 | --- | --- |
 | `pnpm test` and `pnpm build` | JavaScript unit tests and production web build. |
+| `pnpm test:landing` | With Chrome and `pnpm dev`, check the first visit, app links, returning journals, callback cleanup, motion preferences and four session modes at 320, 390 and 1440 px. External traffic is blocked. Set `LANDING_SHOTS` to a directory to save screenshots. |
 | `pnpm browser` and `pnpm test:social` | Mobile and desktop guest journeys. Keep `pnpm dev` running with provider variables unset. Requires Chrome. |
 | `pnpm test:mobile` | Touch layouts, safe areas, form text sizes and pinch zoom at 390×844 and 320×568. Use the guest dev server and Chrome. Set `MOBILE_SHOTS` to a directory to save screenshots. |
 | `pnpm test:auth`, `pnpm test:network`, `pnpm test:ai` | Isolated Chrome checks for auth, account feed and summary behavior. No dev server required. |
