@@ -9,7 +9,22 @@ import {renderNetwork} from './network.js'
 import {analytics,summarize,localSummaryServer,openAIRecap} from './analytics.js'
 import {renderZones} from './zones.js'
 import './zones.css'
+// A reload reopens Home or a running timer, even if another tab was scrolled.
+history.scrollRestoration='manual'
 const $=id=>document.getElementById(id)
+// iOS can pan the visible area independently of the page when browser
+// controls or the keyboard move. Leave pinch zoom and panning to the browser.
+const viewport=window.visualViewport
+function fitPhoneViewport(){
+  if(!viewport||viewport.scale!==1||!viewport.height)return
+  const style=$('app').style
+  // Let 100dvh respond immediately to rotation when the two viewports agree.
+  style.setProperty('--app-top',viewport.offsetTop>0?viewport.offsetTop+'px':'')
+  style.setProperty('--app-height',viewport.height===innerHeight?'':viewport.height+'px')
+}
+viewport?.addEventListener('resize',fitPhoneViewport)
+viewport?.addEventListener('scroll',fitPhoneViewport)
+
 const colors=['#ff7943','#bd9cff','#60cdff','#88e9be']
 const paths=['M5 22Q9 18 5 13T5 4M12 20Q16 16 12 11T12 2M19 22Q23 18 19 13T19 4','M2 8H16Q23 8 20 3Q17 1 16 4M2 12H20M2 16H13Q20 16 17 21Q14 23 13 20','M12 2V22M3 7L21 17M3 17L21 7M9 4L12 7L15 4M9 20L12 17L15 20','M3 12A9 9 0 0 1 20 8L20 3M20 8H15M21 12A9 9 0 0 1 4 16V21M4 16H9']
 let data,storageKey,cloud,userId
@@ -106,10 +121,8 @@ async function openJournal(id){
   }
   data.posts??=[]
   data.following??=[]
-  if(data.run)tab='start'
   $('intro').hidden=true
-  $('app').hidden=false
-  render()
+  navigate(data.run?'start':'home')
   setInterval(tick,250)
   if(!data.goal&&!data.run)settings()
 }
@@ -128,14 +141,17 @@ for(const [id,path] of Object.entries(tabs)){
   button.onclick=()=>navigate(id)
   document.querySelector('nav').append(button)
 }
-function navigate(next){
+function navigate(next,{showSetup=false}={}){
   summaryRequest?.abort()
   tab=next
-  setup=false
+  setup=showSetup
   $('recap').hidden=true
   $('app').hidden=false
   render()
+  // Phone layouts scroll main independently of the header and tabs.
+  document.querySelector('#app>main').scrollTop=0
   window.scrollTo(0,0)
+  fitPhoneViewport()
 }
 $('activeRun').onclick=()=>navigate('start')
 $('bell').onclick=()=>notifications(data,save)
@@ -162,16 +178,15 @@ $('return').onclick=()=>{setup=false;render();$('modes').querySelector('[aria-la
 $('cancel').onclick=()=>$('warning').close()
 $('confirm').onclick=()=>{
   $('warning').close()
-  tab='start'
   data.run={start:Date.now(),saved:0,splits:[]}
-  setup=false
-  render()
-  $('title').focus()
+  navigate('start')
+  $('title').focus({preventScroll:true})
 }
 $('waves').innerHTML=Array.from({length:45},(_,i)=>`<path d="M-5 ${70+i*5} C150 ${350-i*3} 490 ${i*8-100} 705 ${140+i*4}"/>`).join('')
 $('calendar').textContent=new Date().toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})
 function settings(){
-  $('form').innerHTML=`<h2>${data.goal?'Session preferences':'Make SaunaWise yours'}</h2>
+  const onboarding=!data.goal
+  $('form').innerHTML=`<h2 tabindex="-1" autofocus>${onboarding?'Make SaunaWise yours':'Session preferences'}</h2>
   <p>${cloud?'Your journal syncs to your account. Only workouts you explicitly share appear in the feed.':'Sessions stay in this browser. Your profile is private.'}</p>
   <label>Display name<input name="nickname" maxlength="30" placeholder="Optional"></label>
   <label>Temperature<select name="unit" required><option value="">Choose a unit</option><option value="F">Fahrenheit °F</option><option value="C">Celsius °C</option></select></label>
@@ -192,7 +207,8 @@ function settings(){
     data.goal=Number(values.get('goal'))
     data.favorite=Number(values.get('favorite'))
     $('modal').close()
-    render()
+    if(onboarding)navigate('home')
+    else render()
   }
   $('modal').showModal()
 }
@@ -305,11 +321,9 @@ function render(){
   const descriptions=['Dry heat','Humid heat','Cold immersion','Alternate sauna and ice bath']
   $('modes').innerHTML=modes.map((name,i)=>`<button aria-label="${name}" style="--c:${colors[i]}"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"><path d="${paths[i]}"/></svg><div>${name}<span>${descriptions[i]}</span></div><b aria-hidden="true">›</b></button>`).join('')
   Array.from($('modes').children).forEach((b,i)=>b.onclick=()=>{
-    tab='start'
     data.mode=i
-    setup=true
-    render()
-    $('title').focus()
+    navigate('start',{showSetup:true})
+    $('title').focus({preventScroll:true})
   })
   $('modes').prepend($('modes').children[data.favorite??0])
   $('phase').textContent=(modes[sequence[index]]+(mode===3?' · '+(index+1)+'/'+sequence.length:'')).toUpperCase()
@@ -422,7 +436,7 @@ async function showRecap(item){
       send.disabled=false
     }
   }
-  $('result').focus()
+  $('result').focus({preventScroll:true})
   window.scrollTo(0,0)
   try{
     const summary=await summarize(item,stats)
@@ -433,10 +447,8 @@ async function showRecap(item){
   }catch{/* Keep the calculated comparison when the local model is unavailable. */}
 }
 $('done').onclick=()=>{
-  $('recap').hidden=true
-  $('app').hidden=false
   navigate('home')
-  $('title').focus()
+  $('greeting').focus({preventScroll:true})
   if(!data.goal)settings()
 }
 const restore=Object.keys(localStorage).some(k=>k.startsWith('saunawise.v1')&&localStorage[k].includes('"run":{'))

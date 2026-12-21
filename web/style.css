@@ -65,7 +65,7 @@ input,select{border-radius:10px}
 @keyframes draw{from{stroke-dashoffset:100;transform:translateY(10px);opacity:0}}
 @keyframes ripple{from{opacity:.5}to{transform:scale(2.4);opacity:0}}
 @keyframes appear{from{opacity:0;transform:translateY(15px)}}
-#signin,#recap,#app{animation:appear .45s ease-out}
+#signin,#recap{animation:appear .45s ease-out}
 #signin{width:min(350px,90vw);margin-top:22px}
 #signin h2{font-size:17px}
 #signin button,#recap button{display:block;width:100%;margin:12px auto;padding:16px}
@@ -151,12 +151,21 @@ nav #start svg{margin-top:-10px}
 @media(max-width:760px),(max-width:1024px) and (max-height:520px){
   html{
     --gutter:max(16px,env(safe-area-inset-left),env(safe-area-inset-right));
-    --tabs-space:calc(84px + env(safe-area-inset-bottom));
-    scroll-padding-top:calc(78px + env(safe-area-inset-top))
+    --tabs-space:0px;
+    scroll-padding:0
   }
-  #app>header{gap:6px;padding:calc(9px + env(safe-area-inset-top)) var(--gutter) 9px}
-  #app>nav{padding-inline:env(safe-area-inset-left) env(safe-area-inset-right)}
+  /* Keep both bars in the visible viewport. Only the content between them scrolls. */
+  html:has(#app:not([hidden])){overflow:hidden}
+  #app{
+    position:relative;top:var(--app-top,0px);height:var(--app-height,100dvh);
+    display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto
+  }
+  #app>header{position:static;gap:6px;padding:calc(9px + env(safe-area-inset-top)) var(--gutter) 9px}
+  #app>nav{position:static;grid-row:3;gap:0;padding-inline:env(safe-area-inset-left) env(safe-area-inset-right)}
+  #app>nav button{max-width:none}
   main{width:calc(100% - 2 * var(--gutter));margin:10px auto}
+  #app>main{width:100%;margin:0;padding:10px var(--gutter);overflow-y:auto;overscroll-behavior-y:contain}
+  body:has(dialog[open]) #app>main{overflow-y:hidden}
   /* Scrolling a long sign-in form must not leave Home scrolled down. */
   #intro{
     height:100dvh;overflow-y:auto;align-content:safe center;grid-template-columns:minmax(0,1fr);
@@ -177,11 +186,11 @@ nav #start svg{margin-top:-10px}
   #welcome{gap:10px;margin:0;padding:6px 0}
   #welcome h1{font-size:clamp(20px,6vw,25px);margin:5px 0}
   #welcome p{font-size:13px;text-wrap:pretty}
-  #goalRing{width:clamp(80px,22vw,104px);padding:6px}
+  #goalRing{--ring-size:clamp(80px,22vw,104px);width:var(--ring-size);height:var(--ring-size);padding:6px}
   #goalRing b{font-size:clamp(17px,5vw,21px)}
   #goalRing span{font-size:10px}
   #calendar{font-size:10px;letter-spacing:.7px}
-  #overview>.row,#recent>.row{gap:8px;min-height:52px}
+  #overview>.row,#recent>.row{gap:8px;min-height:44px}
   #title,#heading{font-size:21px;margin:10px 0}
   #historyTab,#all{padding:10px 4px;min-height:44px;flex:none}
   .grid,#modes{grid-template-columns:minmax(0,1fr)}
@@ -194,16 +203,16 @@ nav #start svg{margin-top:-10px}
   /* Group the weekly chart with the goal above the session list on phones. */
   #overview:has(#stats:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr);margin-bottom:8px}
   #overview:has(#stats:not([hidden])) .grid{display:contents}
-  #stats{grid-row:1;display:grid;grid-template-columns:minmax(106px,36%) minmax(0,1fr);column-gap:12px;align-items:center;padding:14px;margin:8px 0}
-  #total{font-size:clamp(24px,7vw,32px);margin:6px 0 10px;overflow-wrap:anywhere}
+  #stats{grid-row:1;display:grid;grid-template-columns:minmax(106px,36%) minmax(0,1fr);column-gap:12px;align-items:center;padding:12px 14px;margin:8px 0}
+  #total{font-size:clamp(24px,7vw,32px);margin:4px 0 6px;overflow-wrap:anywhere}
   #count{font-size:13px;margin:0;padding-top:8px}
-  #chart{grid-area:1 / 2 / 4;height:116px}
+  #chart{grid-area:1 / 2 / 4;height:108px}
   #chart div{position:relative}
   /* Scale the 120px bars together and leave the weekday labels at full size. */
-  #chart i{position:absolute;bottom:100%;width:100%;margin-bottom:6px;transform:scaleY(.72);transform-origin:bottom}
+  #chart i{position:absolute;bottom:100%;width:100%;margin-bottom:6px;transform:scaleY(.65);transform-origin:bottom}
   #chart span{font-size:12px}
 
-  #dial{width:min(238px,100%)}
+  #dial{--dial-size:238px;width:min(var(--dial-size),100%);height:var(--dial-size)}
   #actions{gap:8px}
   #actions button{padding:13px 12px;min-height:44px}
   #metrics .metric{padding:12px;gap:8px}
@@ -212,14 +221,15 @@ nav #start svg{margin-top:-10px}
   .numbers article{padding:14px 10px}
   .numbers b{font-size:clamp(22px,7vw,30px)}
   #log{padding:4px 12px}
+  #log>p{margin-block:6px}
   #log .row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 10px;padding:10px 0}
   #log .row>div{display:contents}
   #log br{display:none}
-  #log span{grid-area:2 / 1 / auto / -1}
-  #log .row button{padding:8px 10px;font-size:13px;min-height:38px}
+  #log span{grid-area:2 / 1 / auto / 3}
+  #log .row button{grid-area:1 / 3 / 3;padding:8px 10px;font-size:13px;min-height:44px}
 }
 
-@media(max-width:760px) and (min-height:810px){
+@media(max-width:760px) and (min-height:890px){
   #welcome{padding-block:12px}
   #modes{gap:12px}
   #modes button{padding-block:14px}
@@ -232,10 +242,11 @@ nav #start svg{margin-top:-10px}
   .metric b{margin-left:auto;font-size:clamp(18px,5.5vw,22px)}
 }
 
-@media(max-width:760px) and (max-height:740px){
+@media(max-width:760px) and (max-height:740px),(max-width:1024px) and (max-height:520px){
   #app>header{padding-block:calc(7px + env(safe-area-inset-top)) 7px}
   #app>nav{padding-block:4px calc(5px + env(safe-area-inset-bottom))}
   main{margin-block:6px}
+  #app>main{padding-block:6px}
   .mark{width:84px}
   #splash h1{margin:16px 0 8px;font-size:38px}
   #splash p{font-size:14px}
@@ -243,7 +254,6 @@ nav #start svg{margin-top:-10px}
   #warning p{line-height:1.42;margin-block:12px}
   #welcome{padding:2px 0}
   #welcome p{line-height:1.35}
-  #overview>.row{min-height:44px}
   #title{font-size:20px;margin:8px 0}
   #modes{grid-template-columns:repeat(2,minmax(0,1fr))}
   #modes button{display:grid;grid-template-columns:28px 1fr;gap:4px 6px;font-size:14px;padding:8px;align-content:start}
@@ -252,16 +262,22 @@ nav #start svg{margin-top:-10px}
   #modes span{grid-column:1 / -1;margin:0;font-size:12px}
   #modes b{display:none}
   #stats{padding:10px 12px;margin:8px 0 2px}
+  #count{line-height:1.35;padding-top:6px}
   #chart{height:102px}
   #chart i{transform:scaleY(.6)}
   #hero{padding:12px}
   #return{margin-bottom:8px}
-  #dial{width:min(194px,100%)}
+  #dial{--dial-size:194px}
   #time{font-size:48px}
   #actions{margin-top:12px}
 }
 
 @media(min-width:520px) and (max-width:1024px) and (max-height:520px){
+  /* Keep the same touch targets with less vertical space in landscape. */
+  #app>header{padding-block:calc(4px + env(safe-area-inset-top)) 4px}
+  #app>nav{padding-block:2px calc(3px + env(safe-area-inset-bottom))}
+  nav button{flex-direction:row;min-height:44px;padding-block:4px}
+  nav #start svg{margin-top:0}
   #intro:has(#signin:not([hidden])){grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:16px;padding-block:12px}
   #signin{margin:0}
   #signin button{margin:8px 0}
@@ -269,15 +285,36 @@ nav #start svg{margin-top:-10px}
   #splash h1{font-size:38px}
   .mark{width:84px}
   /* In landscape the chart fills the space beside the greeting. */
-  #app>main:has(#stats:not([hidden])){display:grid;grid-auto-flow:dense;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px;align-items:center}
+  #app>main:has(#stats:not([hidden])){display:grid;grid-auto-flow:dense;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px;align-items:center;align-content:start}
   #overview:has(#stats:not([hidden])){display:contents}
   #sync,#overview>.row,#modes,#recent{grid-column:1 / -1}
   #welcome h1{font-size:21px}
-  #goalRing{width:80px}
+  #goalRing{--ring-size:80px}
   #goalRing b{font-size:17px}
-  #stats{grid-row:auto;grid-template-columns:minmax(96px,36%) minmax(0,1fr);margin:4px 0}
+  #stats{grid-row:auto;grid-template-columns:minmax(96px,36%) minmax(0,1fr);margin:4px 0;padding-block:6px}
   #total{font-size:24px}
-  #modes{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #chart{height:90px}
+  #chart i{transform:scaleY(.5)}
+  #chart div{width:12%}
+
+  /* Keep the clock and controls together even on short landscape screens. */
+  #hero{display:grid;grid-template-columns:auto 1fr;padding:8px;gap:8px}
+  #dial{grid-area:1 / 1 / 3;--dial-size:clamp(122px,calc(var(--app-height,100dvh) - 180px - env(safe-area-inset-bottom)),194px);padding:5px}
+  #time{font-size:clamp(28px,5.5vw,44px);letter-spacing:-2px}
+  #phase{letter-spacing:.7px}
+  #return{justify-self:center;align-self:end;margin:0;min-height:44px}
+  #actions{align-self:start;margin:0}
+  #actions button{padding-inline:8px}
+  #return[hidden]~#actions{grid-row:1 / 3;align-self:center}
+}
+
+@media(min-width:520px) and (max-width:759px) and (max-height:520px){
+  #modes button{display:flex;gap:8px;padding-block:4px;min-height:44px}
+  #modes button div{display:block}
+}
+
+@media(min-width:760px) and (max-width:1024px) and (max-height:520px){
+  #modes{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
 
 @media(pointer:coarse) and (min-width:761px) and (min-height:521px) and (max-height:820px){
