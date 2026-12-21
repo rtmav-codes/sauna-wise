@@ -4,8 +4,8 @@ set -eu
 cd "$(dirname "$0")/.."
 suite=${1:-all}
 case "$suite" in
-    all|auth|health|transfer|ai) ;;
-    *) echo 'Usage: sh scripts/test-swift.sh [all|auth|health|transfer|ai] [--live]' >&2; exit 2 ;;
+    all|auth|health|transfer|handoff|ai) ;;
+    *) echo 'Usage: sh scripts/test-swift.sh [all|auth|health|transfer|handoff|ai] [--live]' >&2; exit 2 ;;
 esac
 if [ "$#" -gt 0 ]; then shift; fi
 
@@ -29,6 +29,10 @@ if [ "$suite" = all ] || [ "$suite" = health ]; then
 fi
 if [ "$suite" = all ] || [ "$suite" = transfer ]; then
     compile Apple/Session.swift tests/transfer.swift
+    "$work/check"
+fi
+if [ "$suite" = all ] || [ "$suite" = handoff ]; then
+    compile Apple/Session.swift Apple/TimerHandoff.swift tests/timer-handoff.swift
     "$work/check"
 fi
 if [ "$suite" = all ] || [ "$suite" = auth ]; then
