@@ -67,7 +67,9 @@ Only completed Watch guest records queue for the iPhone guest journal. Timers ru
 
 Compare the TimerOnly simulator screenshots for the [40 mm SE](design/watch-se.png), [49 mm Ultra](design/watch-ultra.png) and [paused Ice bath stage](design/watch-paused.png). These use synthetic local sessions. The center shows total elapsed time. The inner marks count through each minute. The lower left shows the stage timer in Contrast and total seconds in a single-mode session. A dash under the heart means no recent pulse is available. The small **—°** at bottom right means the session has no recorded temperature.
 
-Check the orange heart above the pulse and the steam logo below the timer. During a running session the heart beats and rings spread outward from the logo and fade. The beat is decorative. With **Reduce Motion** on, both marks should stay still while the timer advances.
+Check that the dial markings, heart above the pulse and steam logo below the timer are light blue for [Ice bath](design/watch-ice-bath.png) and the [Ice bath stage of Contrast](design/watch-contrast-ice-bath.png). Both previews use synthetic pulse readings. The same elements should be orange-red in Sauna, Steam room and the Sauna stage of Contrast.
+
+During a running session the heart beats and rings spread outward from the logo and fade. The beat is decorative. With **Reduce Motion** on, both marks should stay still while the timer advances.
 
 Use a small SE and an Ultra layout at default and larger text sizes. A simulator can help spot clipping. Check the dial against the screen edges and system time, and verify that digits, stage labels and controls stay legible. With VoiceOver, check the elapsed time, stage, pulse availability and button names. Decorative marks should be skipped.
 
