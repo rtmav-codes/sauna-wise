@@ -1,0 +1,71 @@
+.sw-profile {
+  --ember:#ff905e;
+  --edge:#313136;
+  color:#faf8f6;
+  overflow-wrap:anywhere;
+}
+div.sw-profile {max-width:680px;margin:auto}
+dialog.sw-profile {
+  width:min(92vw,460px);
+  max-height:90dvh;
+  padding:clamp(18px,5vw,28px);
+  background:#17171b;
+  border:1px solid var(--edge);
+  border-radius:24px;
+}
+.sw-profile .sw-bar,.sw-profile .sw-identity,.sw-profile .sw-photo,.sw-profile .sw-link {
+  display:flex;align-items:center;gap:14px
+}
+.sw-profile .sw-bar {justify-content:space-between;margin-bottom:20px}
+.sw-profile :is(h1,h2) {margin:0;line-height:1.15}
+.sw-profile button {min-height:44px;padding:10px 16px}
+dialog.sw-profile .sw-bar button {font-size:23px;padding:0;width:44px}
+.sw-profile .sw-card {
+  padding:clamp(16px,4vw,32px);
+  background:radial-gradient(ellipse at 8% 0%,#502c20,transparent 64%),#19191d;
+  border:1px solid #49342d;
+  border-radius:24px;
+  margin-bottom:18px;
+}
+.sw-profile .sw-badge {
+  float:right;color:#ffb998;background:#ff874315;border:1px solid #ff874337;
+  font-size:12px;font-weight:600;border-radius:20px;padding:6px 11px
+}
+.sw-profile .sw-portrait {
+  width:76px;aspect-ratio:1;flex:none;border-radius:50%;overflow:hidden;
+  display:grid;place-items:center;background:linear-gradient(140deg,#ffba86,#fb7643);
+  color:#371a10;font-size:25px;font-weight:750;box-shadow:0 0 0 3px #ffffff18
+}
+.sw-profile .sw-portrait img {width:100%;height:100%;object-fit:cover}
+.sw-profile .sw-identity span {color:#ffc2a6}
+.sw-profile .sw-bio {white-space:pre-wrap;color:#dedadd;font-size:16px}
+.sw-profile .sw-actions,.sw-profile .sw-stats {display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:24px}
+.sw-profile .sw-save {background:var(--ember);color:#1c1009;width:100%}
+.sw-profile .sw-stats {grid-template-columns:repeat(4,1fr);text-align:center;border-top:1px solid #ffffff20;padding-top:20px}
+.sw-profile .sw-stats b {display:block;font-size:clamp(20px,4vw,26px);letter-spacing:-.04em}
+.sw-profile .sw-link {
+  justify-content:space-between;width:100%;background:transparent;
+  padding:12px 4px;border-radius:0;border-bottom:1px solid var(--edge);font-size:16px
+}
+.sw-profile .sw-link span {color:var(--ember);font-size:22px}
+.sw-profile .sw-link:hover {background:#ffffff08}
+.sw-profile .sw-out,.sw-profile [role=alert] {color:#ff9a8c}
+.sw-profile [role=alert]:empty {display:none}
+.sw-profile .sw-photo {flex-wrap:wrap;gap:8px;margin-bottom:20px}
+.sw-profile .sw-photo .sw-portrait {width:56px;font-size:18px}
+.sw-profile .sw-photo button {padding-inline:10px}
+.sw-profile :is(input,select,textarea) {
+  display:block;background:#24252b;border:1px solid #39393f;border-radius:13px;
+  padding:12px;width:100%;margin:6px 0 14px;color:white;font:inherit;font-size:16px;resize:vertical
+}
+.sw-profile #sw-hint {margin:-6px 0 16px;font-size:13px}
+.sw-profile .sw-event {padding:15px 0;border-top:1px solid var(--edge)}
+.sw-profile .sw-event p {margin:4px 0 0}
+.sw-profile button:disabled {opacity:.65;cursor:default}
+@media(max-width:520px) {
+  .sw-profile .sw-badge {float:none;width:fit-content;margin-bottom:16px}
+  .sw-profile .sw-portrait {width:60px}
+  .sw-profile .sw-actions button {padding-inline:6px}
+  .sw-profile .sw-stats {gap:4px}
+  .sw-profile .sw-stats span {font-size:12px}
+}

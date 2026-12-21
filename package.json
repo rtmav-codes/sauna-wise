@@ -6,7 +6,8 @@
     "dev": "vite web --host 127.0.0.1 --port 4317 --strictPort",
     "test": "node --test tests/*.test.js",
     "build": "vite build web",
-    "browser": "node tests/browser.js"
+    "browser": "node tests/browser.js",
+    "test:social": "node --test tests/feed.js tests/profile.js"
   },
   "devDependencies": {
     "playwright-core": "^1.66.1",

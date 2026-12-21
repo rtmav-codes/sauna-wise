@@ -1,4 +1,8 @@
 import SwiftUI
+#if os(iOS)
+import PhotosUI
+import UIKit
+#endif
 
 @main struct SaunaWise: App {
     var body: some Scene {
@@ -86,6 +90,10 @@ struct Dashboard: View {
     init(account: String, logout: @escaping () -> Void) {
         self.account = account
         self.logout = logout
+        _rounds = AppStorage(wrappedValue: 2, "rounds" + account)
+        #if os(iOS)
+        _community = State(initialValue: Community.read(account))
+        #endif
         _journal = State(initialValue: Journal.read(account))
         _unit = AppStorage(wrappedValue: "", "unit" + account)
         _goal = AppStorage(wrappedValue: 3, "goal" + account)
@@ -102,7 +110,7 @@ struct Dashboard: View {
     @State private var manual = false
     @State private var minutes = 10
     @State private var temperature = ""
-    @AppStorage("rounds") private var rounds = 2
+    @AppStorage private var rounds: Int
 
     func persist() {
         UserDefaults.standard.set(try? JSONEncoder().encode(journal), forKey: Journal.key + account)
@@ -122,11 +130,60 @@ struct Dashboard: View {
         persist()
     }
 
+    #if os(iOS)
+    enum Tab { case home, feed, start, insights, profile }
+    @State private var tab = Tab.home
+    @State private var community: Community
+    @State private var detail: Session?
+    @State private var composePost: Session?
+    @State private var notificationsOpen = false
+    @State private var editing = false
+    @State private var configuring = false
+    #endif
+
     var body: some View {
+        #if os(iOS)
+        if !onboarded && journal.current == nil && recap == nil {
+            tracker.tint(.orange)
+        } else {
+            mainTabs
+        }
+        #else
+        tracker
+        #endif
+    }
+
+    #if os(iOS)
+    var mainTabs: some View {
+        TabView(selection: $tab) {
+            home.tabItem { Label("Home", systemImage: "house.fill") }.tag(Tab.home)
+            feed.tabItem { Label("Feed", systemImage: "person.2.fill") }.tag(Tab.feed)
+            tracker.tabItem { Label("Start", systemImage: "play.circle.fill") }.tag(Tab.start)
+            insights.tabItem { Label("Insights", systemImage: "chart.bar.fill") }.tag(Tab.insights)
+            profile.tabItem { Label("Profile", systemImage: "person.crop.circle") }.tag(Tab.profile)
+        }
+        .tint(.orange)
+        .onAppear { if journal.current != nil { tab = .start } }
+        .onChange(of: community) { _, value in value.save(account) }
+        .sheet(item: $detail) { item in
+            NavigationStack {
+                List {
+                    Recap(record: item, history: journal.history) { detail = nil }
+                    sharing(item)
+                }.navigationTitle("Recap")
+            }
+        }
+    }
+    #endif
+
+    var tracker: some View {
         NavigationStack {
             List {
                 if let recap {
                     Recap(record: recap, history: journal.history) { self.recap = nil }
+                    #if os(iOS)
+                    sharing(recap)
+                    #endif
                 } else if !onboarded && journal.current == nil {
                     Section("Make SaunaWise yours") {
                         Picker("Temperature", selection: $unit) {
@@ -183,6 +240,7 @@ struct Dashboard: View {
                             }
                         }
                     }
+                    #if os(watchOS)
                     if !setup && journal.current == nil {
                         Section("This week") {
                             let interval = Calendar.current.dateInterval(of: .weekOfYear, for: Date())
@@ -208,14 +266,12 @@ struct Dashboard: View {
                         }
                         HealthPanel(unit: unit).id(unit)
                         Button("Edit preferences") { onboarded = false }
-                        #if os(iOS)
-                        Button("Sign out", action: logout)
-                        #endif
                         Picker("Temperature", selection: $unit) {
                             Text("°F").tag("F")
                             Text("°C").tag("C")
                         }.disabled(!temperature.isEmpty)
                     }
+                    #endif
                 }
             }
             .navigationTitle(journal.current?.mode.rawValue ?? (setup ? mode.rawValue : "SaunaWise"))
@@ -279,3 +335,323 @@ struct Dashboard: View {
         }
     }
 }
+
+#if os(iOS)
+struct Community: Codable, Equatable {
+    struct Post: Codable, Identifiable, Equatable {
+        var id = UUID()
+        var author: String?
+        var mode: Mode
+        var duration: TimeInterval
+        var caption: String
+        var visibility: String?
+        var photo: Data?
+        var likes = 0
+        var liked = false
+        var comments: [String] = []
+    }
+
+    var username = "you"
+    var bio = ""
+    var avatar: Data?
+    var following: Set<String> = []
+    var posts = [
+        Post(author: "maya", mode: .sauna, duration: 900, caption: "A quiet start to Sunday.", likes: 8),
+        Post(author: "eli", mode: .ice, duration: 90, caption: "First dip with the swim club.", likes: 5),
+        Post(author: "maya", mode: .contrast, duration: 1200, caption: "Two rounds after a long hike.", likes: 12)
+    ]
+
+    static func read(_ account: String) -> Self {
+        guard let data = UserDefaults.standard.data(forKey: "community.v1." + account),
+              let value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
+        return value
+    }
+
+    func save(_ account: String) {
+        if let data = try? JSONEncoder().encode(self) {
+            UserDefaults.standard.set(data, forKey: "community.v1." + account)
+        }
+    }
+
+    var picture: some View {
+        Group {
+            if let avatar, let image = UIImage(data: avatar) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.orange)
+            }
+        }.frame(width: 64, height: 64).clipShape(Circle())
+    }
+}
+
+extension Dashboard {
+    var home: some View {
+        NavigationStack {
+            List {
+                Section("This week") {
+                    let week = Calendar.current.dateInterval(of: .weekOfYear, for: .now)
+                    let recent = journal.history.filter { week?.contains($0.date) == true }
+                    Text("\(Int(recent.reduce(0) { $0 + $1.saved } / 60)) min")
+                        .font(.largeTitle.bold()).foregroundStyle(.orange)
+                    ProgressView(value: Double(min(goal, recent.count)), total: Double(goal)) {
+                        Text("\(recent.count) of \(goal) sessions")
+                    }
+                    Button { tab = .start } label: {
+                        Label(startLabel, systemImage: "play.fill").frame(maxWidth: .infinity)
+                    }.buttonStyle(.borderedProminent).foregroundStyle(.black)
+                }
+                Section("Recent sessions") { historyRows(Array(journal.history.prefix(3))) }
+                Button("See all history") { tab = .insights }
+            }.navigationTitle("SaunaWise")
+        }
+    }
+
+    var startLabel: String {
+        if let run = journal.current { return "Return to " + run.mode.rawValue }
+        if recap != nil { return "View recap" }
+        return onboarded ? "Start a session" : "Set up your first session"
+    }
+
+    @ViewBuilder func historyRows(_ records: [Session]) -> some View {
+        if records.isEmpty { Text("No saved sessions yet").foregroundStyle(.secondary) }
+        ForEach(records) { item in
+            Button { detail = item } label: {
+                HStack {
+                    VStack(alignment: .leading) {
+                        Label(item.mode.rawValue, systemImage: item.mode.icon).foregroundStyle(item.mode.color)
+                        Text(item.date.formatted()).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(clock(item.saved)).monospacedDigit().foregroundStyle(.primary)
+                }
+            }
+        }
+    }
+
+    var insights: some View {
+        NavigationStack {
+            List {
+                Section("All time · \(journal.history.count) sessions") {
+                    ForEach(Mode.allCases, id: \.self) { option in
+                        let records = journal.history.filter { $0.mode == option }
+                        let seconds = records.reduce(0) { $0 + $1.saved }
+                        LabeledContent {
+                            Text("\(records.count) · \(Int(seconds / 60)) min")
+                        } label: {
+                            Label(option.rawValue, systemImage: option.icon).foregroundStyle(option.color)
+                        }
+                    }
+                }
+                HealthPanel(unit: unit).id(unit)
+                Section("History") { historyRows(journal.history) }
+            }.navigationTitle("Insights")
+        }
+    }
+
+    func sharing(_ item: Session) -> some View {
+        let posted = community.posts.contains { $0.id == item.id }
+        let text = "SaunaWise · " + item.mode.rawValue + " · " + clock(item.saved)
+        return Section("Share mode and duration") {
+            ShareLink(item: text) { Label("Share recap…", systemImage: "square.and.arrow.up") }
+            Button(posted ? "View post" : "Share workout") {
+                if posted { detail = nil; recap = nil; tab = .feed }
+                else { composePost = item }
+            }
+            .sheet(item: $composePost) { session in
+                WorkoutComposer(item: session) { caption, visibility, photo in
+                    community.posts.insert(.init(id: session.id, mode: session.mode, duration: session.saved,
+                        caption: caption, visibility: visibility, photo: photo), at: 0)
+                    composePost = nil
+                    detail = nil
+                    recap = nil
+                    tab = .feed
+                }
+            }
+        }
+    }
+
+    var feed: some View {
+        NavigationStack {
+            List {
+                Text("Sample feed · Posts and interactions stay on this device.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                ForEach($community.posts) { $post in
+                    Section {
+                        HStack {
+                            if post.author == nil { community.picture }
+                            Text("@" + (post.author ?? community.username)).bold()
+                            Spacer()
+                            if let author = post.author {
+                                let followed = community.following.contains(author)
+                                Button(followed ? "Following" : "Follow") {
+                                    if followed { community.following.remove(author) }
+                                    else { community.following.insert(author) }
+                                }.buttonStyle(.bordered)
+                            }
+                        }
+                        Label(post.mode.rawValue + " · " + clock(post.duration), systemImage: post.mode.icon)
+                            .font(.title3.bold()).foregroundStyle(post.mode.color)
+                        if let photo = post.photo, let image = UIImage(data: photo) {
+                            Image(uiImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 12))
+                        }
+                        if let visibility = post.visibility {
+                            Text(visibility == "public" ? "Public preview" : "Followers preview").font(.caption)
+                        }
+                        Text(post.caption)
+                        PostReplies(post: $post)
+                        if post.author == nil {
+                            Button("Delete post", role: .destructive) {
+                                let id = post.id
+                                community.posts.removeAll { $0.id == id }
+                            }
+                        }
+                    }
+                }
+            }.navigationTitle("Feed")
+        }
+    }
+
+    var profile: some View {
+        NavigationStack {
+            List {
+                Section(account.isEmpty ? "Guest · Local profile" : "Local profile") {
+                    HStack {
+                        community.picture
+                        VStack(alignment: .leading) {
+                            Text("@" + community.username).font(.headline)
+                            Text("\(community.following.count) following").foregroundStyle(.secondary)
+                        }
+                    }
+                    if !community.bio.isEmpty { Text(community.bio) }
+                    Button("Edit profile") { editing = true }
+                        .sheet(isPresented: $editing) {
+                            NavigationStack {
+                                ProfileEditor(community: $community)
+                                    .toolbar { ToolbarItem(placement: .cancellationAction) {
+                                        Button("Cancel") { editing = false }
+                                    } }
+                            }
+                        }
+                    Button("Notifications") { notificationsOpen = true }
+                        .sheet(isPresented: $notificationsOpen) {
+                            NavigationStack {
+                                List {
+                                    if let recent = journal.history.first {
+                                        Label("Saved " + recent.mode.rawValue + " · " + clock(recent.saved), systemImage: "checkmark.circle")
+                                    }
+                                    Text("Posts shared locally · \(community.posts.filter { $0.author == nil }.count)")
+                                    Text("Following · \(community.following.count)")
+                                }.navigationTitle("Notifications")
+                                    .toolbar { Button("Done") { notificationsOpen = false } }
+                            }.presentationDetents([.medium,.large])
+                        }
+                    Button("Settings") { configuring = true }
+                    .sheet(isPresented: $configuring) {
+                        NavigationStack {
+                        Form {
+                            Picker("Temperature", selection: $unit) {
+                                if unit.isEmpty { Text("Choose").tag("") }
+                                Text("°F").tag("F")
+                                Text("°C").tag("C")
+                            }.disabled(!temperature.isEmpty)
+                            Picker("Favorite", selection: $favorite) {
+                                ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
+                            }
+                            Stepper("Weekly goal · \(goal) sessions", value: $goal, in: 1...30)
+                            Stepper("Contrast · \(rounds) rounds", value: $rounds, in: 1...5)
+                                .disabled(journal.current != nil)
+                        }.navigationTitle("Settings")
+                            .toolbar { Button("Done") { configuring = false } }
+                        }
+                    }
+                }
+                Button(account.isEmpty ? "Leave guest mode" : "Sign out", role: .destructive, action: logout)
+            }.navigationTitle("Profile")
+        }
+    }
+}
+
+struct PostReplies: View {
+    @Binding var post: Community.Post
+    @State private var draft = ""
+    private var comment: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        Button { post.liked.toggle() } label: {
+            Label("\(post.likes + (post.liked ? 1 : 0)) likes", systemImage: post.liked ? "heart.fill" : "heart")
+        }
+        ForEach(post.comments.indices, id: \.self) { index in
+            Text("You · " + post.comments[index]).font(.subheadline)
+        }
+        HStack {
+            TextField("Add a comment", text: $draft, axis: .vertical)
+            Button("Post") {
+                post.comments.append(comment)
+                draft = ""
+            }.buttonStyle(.borderless).disabled(comment.isEmpty)
+        }
+    }
+}
+
+struct ProfileEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var community: Community
+    @State private var draft: Community
+    @State private var photo: PhotosPickerItem?
+    @State private var failed = false
+    @State private var loading = false
+
+    init(community: Binding<Community>) {
+        _community = community
+        _draft = State(initialValue: community.wrappedValue)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                draft.picture
+                PhotosPicker("Choose avatar", selection: $photo, matching: .images)
+                if loading { ProgressView() }
+                if failed { Text("Couldn’t load this photo. Try another image.") }
+                if draft.avatar != nil {
+                    Button("Remove avatar", role: .destructive) {
+                        photo = nil
+                        draft.avatar = nil
+                        failed = false
+                    }.disabled(loading)
+                }
+            }
+            Section("Username") {
+                TextField("Username", text: $draft.username)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                Text("Use 1–24 letters, numbers or underscores.").font(.caption)
+            }
+            Section("Bio") { TextField("About you", text: $draft.bio, axis: .vertical) }
+        }
+        .navigationTitle("Edit profile")
+        .toolbar {
+            Button("Save") {
+                community.username = draft.username
+                community.bio = draft.bio
+                community.avatar = draft.avatar
+                dismiss()
+            }.disabled(loading || draft.username.range(of: "^[a-zA-Z0-9_]{1,24}$", options: .regularExpression) == nil)
+        }
+        .task(id: photo) {
+            guard let photo else { return }
+            loading = true
+            failed = false
+            let data = try? await photo.loadTransferable(type: Data.self)
+            guard !Task.isCancelled else { return }
+            loading = false
+            guard let data, let image = UIImage(data: data),
+                  let thumb = image.preparingThumbnail(of: CGSize(width: 320, height: 320)),
+                  let jpeg = thumb.jpegData(compressionQuality: 0.8) else {
+                failed = true
+                return
+            }
+            draft.avatar = jpeg
+        }
+    }
+}
+#endif

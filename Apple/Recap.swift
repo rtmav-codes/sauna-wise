@@ -40,3 +40,156 @@ struct Recap: View {
         }
     }
 }
+
+#if os(iOS)
+import PhotosUI
+import ImageIO
+import UniformTypeIdentifiers
+import UIKit
+
+struct WorkoutComposer: View {
+    private let item: Session
+    private let publish: (String, String, Data?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var caption = ""
+    @State private var visibility = "followers"
+    @State private var selection: PhotosPickerItem?
+    @State private var photo: Data?
+    @State private var photoFailed = false
+    @State private var published = false
+
+    init(item: Session, publish: @escaping (String, String, Data?) -> Void) {
+        self.item = item
+        self.publish = publish
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 14) {
+                        Image(systemName: item.mode.icon)
+                            .font(.title2)
+                            .foregroundStyle(item.mode.color)
+                            .frame(width: 50, height: 50)
+                            .background(item.mode.color.opacity(0.14), in: Circle())
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.mode.rawValue).font(.headline)
+                            Label(clock(item.saved), systemImage: "timer")
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    .accessibilityElement(children: .combine)
+
+                    TextField("How did it feel?", text: $caption, axis: .vertical)
+                        .lineLimit(3...8)
+                        .accessibilityLabel("Caption")
+
+                    photoControls
+                } header: {
+                    Text("Post preview")
+                }
+
+                Section {
+                    Picker("Audience", selection: $visibility) {
+                        Text("Followers").tag("followers")
+                        Text("Public").tag("public")
+                    }
+                    .pickerStyle(.segmented)
+                    Label("This post stays on this device. Both audiences are simulated. No one else can see it.",
+                          systemImage: "iphone")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } header: {
+                    Text("Audience · Local preview")
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("New workout post")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Publish") {
+                        guard !published, selection == nil else { return }
+                        published = true
+                        publish(caption.trimmingCharacters(in: .whitespacesAndNewlines), visibility, photo)
+                        dismiss()
+                    }
+                    .disabled(selection != nil || published)
+                }
+            }
+            .task(id: selection) {
+                guard let selected = selection else { return }
+                photoFailed = false
+                let data = await Self.preparePhoto(selected)
+                guard !Task.isCancelled, selected == selection else { return }
+                if let data {
+                    photo = data
+                } else {
+                    photoFailed = true
+                }
+                selection = nil
+            }
+        }
+    }
+
+    @ViewBuilder private var photoControls: some View {
+        if let photo, let image = UIImage(data: photo) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: .infinity, maxHeight: 320)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .accessibilityLabel("Attached photo")
+        }
+        if selection != nil {
+            HStack {
+                ProgressView("Preparing photo…")
+                Spacer()
+                Button("Cancel") { selection = nil }
+                    .buttonStyle(.borderless)
+            }
+        } else {
+            PhotosPicker(selection: $selection, matching: .images) {
+                Label(photo == nil ? "Add photo" : "Change photo", systemImage: "photo")
+            }
+            if photo != nil {
+                Button("Remove photo", systemImage: "trash", role: .destructive) {
+                    photo = nil
+                    photoFailed = false
+                }
+            }
+            if photoFailed {
+                Label("Couldn’t load that photo. Try another image.", systemImage: "exclamationmark.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private nonisolated static func preparePhoto(_ selected: PhotosPickerItem) async -> Data? {
+        guard let data = try? await selected.loadTransferable(type: Data.self),
+              !Task.isCancelled,
+              let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1600
+        ]
+        // Encode the oriented pixels without copying the original photo's location metadata.
+        let output = NSMutableData()
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? output as Data : nil
+    }
+}
+#endif

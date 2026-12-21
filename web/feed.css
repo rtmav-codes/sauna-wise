@@ -1,0 +1,109 @@
+.sw-feed {
+  width:min(100%,580px);
+  margin:auto;
+  color:#faf9f8;
+  color-scheme:dark;
+  overflow-wrap:anywhere;
+  --orange:#ff9769;
+  --edge:#303137;
+}
+.sw-feed * {box-sizing:border-box}
+.sw-feed button {
+  display:inline-flex;
+  justify-content:center;
+  align-items:center;
+  flex:none;
+  background:#292b31;
+  color:#eeeef1;
+  border:0;
+  border-radius:24px;
+  min-height:38px;
+  padding:8px 13px;
+  font-family:inherit;font-weight:600;
+  font-size:13px;
+  cursor:pointer;
+}
+.sw-feed :focus-visible {outline:2px solid var(--orange);outline-offset:2px}
+.sw-feed .switcher {display:flex;background:#1a1b20;padding:4px;border-radius:30px}
+.sw-feed .switcher button {width:50%;background:none;color:#aaaab6;font-size:14px}
+.sw-feed .switcher [aria-pressed=true] {background:#35363e;color:white;box-shadow:0 2px 7px #0004}
+.sw-feed .note {color:#aaaab5;font-size:12px;font-weight:400;line-height:1.45}
+.sw-feed > .note {text-align:center;padding:13px 0}
+.sw-feed .stream {display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+.sw-feed article,.sw-feed dialog {
+  background:#17181c;
+  border:1px solid var(--edge);
+  border-radius:23px;
+  padding:clamp(13px,4vw,21px);
+  --tone:#ff9769;
+}
+.sw-feed .mode-1 {--tone:#c3a2ff}
+.sw-feed .mode-2 {--tone:#74d6ff}
+.sw-feed .mode-3 {--tone:#88e9be}
+.sw-feed .line,.sw-feed .identity,.sw-feed .actions {display:flex;align-items:center;gap:9px}
+.sw-feed .line {justify-content:space-between;gap:5px}
+.sw-feed .identity {
+  flex:1;
+  min-width:0;
+  justify-content:flex-start;
+  padding:0;
+  text-align:left;
+  font-size:15px;
+  font-weight:650;
+  border-radius:10px;
+  background:none;
+}
+.sw-feed .face {
+  width:40px;
+  height:40px;
+  border-radius:50%;
+  display:grid;
+  place-items:center;
+  object-fit:cover;
+  flex:none;
+  color:var(--tone);
+  background:color-mix(in srgb,var(--tone) 14%,#18191d);
+  font-size:13px;
+}
+.sw-feed .hot {background:var(--orange);color:#201007}
+.sw-feed .danger {color:#ff918b}
+.sw-feed .plain {background:none;color:#c2c3cb;padding:5px;gap:7px;min-width:34px}
+.sw-feed .workout {
+  position:relative;
+  isolation:isolate;
+  overflow:hidden;
+  background:linear-gradient(110deg,#202125,color-mix(in srgb,var(--tone) 23%,#16171b));
+  color:var(--tone);
+  margin-top:16px;
+  padding:20px;
+  border-radius:16px;
+  font-size:14px;
+  font-weight:650;
+}
+.sw-feed .workout::after {
+  content:"";
+  position:absolute;
+  inset:-70% -35% -70% 30%;
+  z-index:-1;
+  background:repeating-radial-gradient(ellipse at center,transparent 0 10px,currentColor 11px,transparent 12px);
+  transform:rotate(-32deg) scaleY(.55);
+  opacity:.53;
+  mask-image:linear-gradient(90deg,transparent,#000 48%);
+}
+.sw-feed .duration {font-size:42px;letter-spacing:-2px;color:white;font-variant-numeric:tabular-nums}
+.sw-feed .picture {display:block;width:100%;max-height:60vh;object-fit:contain;margin-top:10px;border-radius:16px}
+.sw-feed .caption {white-space:pre-wrap;color:#e2e2e7;font-size:15px;margin:14px 0;line-height:1.5}
+.sw-feed .actions {border-top:1px solid var(--edge);padding-top:7px;margin:13px 0 -7px;gap:17px}
+.sw-feed .actions button:last-child,.sw-feed .identity button {margin-left:auto}
+.sw-feed svg {width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.sw-feed .heart[aria-pressed=true] {color:var(--orange)}
+.sw-feed .heart[aria-pressed=true] svg {fill:currentColor}
+.sw-feed dialog {width:min(92vw,425px);max-height:85dvh;color:white}
+.sw-feed dialog::backdrop {background:#000a;backdrop-filter:blur(5px)}
+.sw-feed dialog h2 {font-size:20px;margin:0}
+.sw-feed dialog > .line:first-child {margin-bottom:18px}
+.sw-feed dialog > button {margin:6px 6px 0 0}
+.sw-feed .summary {border-top:1px solid var(--edge);padding-top:14px}
+.sw-feed .thread {max-height:36dvh;overflow:auto;margin-bottom:18px;color:#bfc0cb;font-size:14px}
+.sw-feed input,.sw-feed textarea {width:100%;min-width:0;padding:12px;background:#0e0f12;border:1px solid #393a41;color:white;font:inherit;border-radius:14px}
+.sw-feed textarea {height:125px}

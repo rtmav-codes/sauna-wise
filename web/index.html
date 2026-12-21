@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0b0c0e">
 <title>SaunaWise</title>
 <link rel="stylesheet" href="style.css">
@@ -15,10 +15,20 @@
 <p id="authInfo" role="status"></p></div>
 </section>
 <div id="app" hidden>
-<header><div class="brand"><svg viewBox="0 0 36 36" width="34" fill="none" stroke="#ff723d" stroke-width="4" stroke-linecap="round"><path d="M6 27Q10 22 6 17T6 7M17 31Q21 25 17 18T17 4M28 27Q32 22 28 17T28 7"/></svg>SaunaWise</div><nav><button id="home">Overview</button><button id="historyTab">History</button></nav><button id="profile">My profile</button></header>
+<header><div class="brand"><svg viewBox="0 0 36 36" width="34" fill="none" stroke="#ff723d" stroke-width="4" stroke-linecap="round"><path d="M6 27Q10 22 6 17T6 7M17 31Q21 25 17 18T17 4M28 27Q32 22 28 17T28 7"/></svg>SaunaWise</div><nav aria-label="Main"></nav>
+<div class="tools"><button id="bell" aria-label="Notifications"><svg viewBox="0 0 24 24"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 3 4 0"/></svg></button>
+<button id="preferences" aria-label="Session preferences"><svg viewBox="0 0 24 24"><path d="M3 7h6m4 0h8M3 17h10m4 0h4"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg></button></div></header>
 <main>
+<button id="activeRun" hidden></button>
+<section id="social" hidden></section>
+<section id="account" hidden></section>
+<section id="analysis" hidden></section>
+<section id="welcome" hidden>
+<div><small id="calendar"></small><h1 id="greeting"></h1><p id="encouragement"></p></div>
+<div id="goalRing"><div><b id="progress"></b><span>Weekly goal</span></div></div>
+</section>
 <section id="overview">
-<div class="row"><h1 id="title" tabindex="-1">Choose a session</h1><span id="today"></span></div>
+<div class="row"><h2 id="title" tabindex="-1">Choose a session</h2><button id="historyTab">History</button></div>
 <div class="grid">
 <div id="modes"></div>
 <article id="hero" hidden>
@@ -41,9 +51,24 @@
 <h1 id="result" tabindex="-1"></h1>
 <div id="cards"></div>
 <article><small id="source"></small><h2 id="insight"></h2><div id="breakdown"></div></article>
-<button class="primary" id="done">Return to main menu</button>
+<button class="primary" id="shareSession">Share workout</button>
+<button id="done">Return to main menu</button>
 </main>
 <dialog id="warning" aria-labelledby="warningTitle" aria-describedby="guidance"><small>DEVICE SAFETY</small><h2 id="warningTitle">Leave your phone outside</h2><p id="guidance"></p><p>This timer runs on this device only.</p><button id="confirm" class="primary">I understand, start timer</button> <button id="cancel">Cancel</button></dialog>
+<dialog id="composer" aria-labelledby="composeTitle">
+<form id="publish">
+<small>LOCAL FEED PREVIEW</small>
+<h2 id="composeTitle">Share workout</h2>
+<p id="postStats"></p>
+<label>Caption<textarea name="caption" maxlength="400" placeholder="How did it feel?" rows="3"></textarea></label>
+<label>Add a photo<input id="photo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+<img id="previewPhoto" hidden alt="Selected workout photo">
+<label>Audience<select name="visibility" required><option value="">Select audience</option><option value="followers">Followers</option><option value="public">Public</option></select></label>
+<p>Only the mode, duration, date, caption and chosen photo appear on your local feed. Notes and health readings stay private.</p>
+<p role="alert" id="postError"></p>
+<button class="primary" id="sendPost">Share to feed</button>
+<button type="button" id="keepPrivate">Cancel</button>
+</form></dialog>
 <dialog id="modal"><form id="form"></form></dialog>
 <script type="module" src="app.js"></script>
 </html>
