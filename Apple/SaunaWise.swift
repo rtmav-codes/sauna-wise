@@ -51,7 +51,7 @@ extension Journal {
     static let key = "journal.v1"
     static func read(_ account: String) -> Journal {
         guard let data = UserDefaults.standard.data(forKey: key + account),
-              let journal = try? JSONDecoder().decode(Journal.self, from: data) else { return Journal() }
+              let journal = try? Journal.restore(data) else { return Journal() }
         return journal
     }
 }
@@ -69,9 +69,10 @@ final class JournalStore: ObservableObject {
         journal = Journal.read(account)
     }
 
-    @discardableResult
-    func save() -> Bool {
-        persist(journal)
+    func save(_ updated: Journal) -> Bool {
+        guard persist(updated) else { return false }
+        journal = updated
+        return true
     }
 
     private func persist(_ value: Journal) -> Bool {
@@ -81,20 +82,24 @@ final class JournalStore: ObservableObject {
     }
 
     func receive(_ completion: GuestCompletion) -> Bool {
-        var updated = journal
-        switch updated.merge(completion, account: account) {
-        case .rejected: return false
-        case .duplicate: return true
-        case .inserted:
-            guard persist(updated) else { return false }
-            journal = updated
-            return true
-        }
+        guard let updated = journal.receiving(completion, account: account, persist: persist) else { return false }
+        if updated != journal { journal = updated }
+        return true
     }
 }
 
 final class GuestTransfer: NSObject, WCSessionDelegate {
     static let shared = GuestTransfer()
+
+    @MainActor static let timerHostID: UUID = {
+        let key = "timer.host.v1"
+        if let stored = UserDefaults.standard.string(forKey: key), let id = UUID(uuidString: stored) {
+            return id
+        }
+        let id = UUID()
+        UserDefaults.standard.set(id.uuidString, forKey: key)
+        return id
+    }()
 
     @MainActor func start() {
         guard WCSession.isSupported() else { return }
@@ -105,6 +110,8 @@ final class GuestTransfer: NSObject, WCSessionDelegate {
         } else {
             #if os(watchOS)
             flush(session)
+            #else
+            WatchTimerLink.shared.refresh(session)
             #endif
         }
     }
@@ -115,26 +122,57 @@ final class GuestTransfer: NSObject, WCSessionDelegate {
         if state == .activated {
             DispatchQueue.main.async { self.flush(session) }
         }
+        #else
+        DispatchQueue.main.async { WatchTimerLink.shared.refresh(session) }
         #endif
     }
 
-    #if os(watchOS)
-    private let deliveredKey = "guest.delivered.v1"
-    private var delivered = Set(UserDefaults.standard.stringArray(forKey: "guest.delivered.v1") ?? [])
+    func sessionReachabilityDidChange(_ session: WCSession) {
+        DispatchQueue.main.async {
+            #if os(watchOS)
+            self.timerHost.disconnect()
+            #else
+            WatchTimerLink.shared.refresh(session)
+            #endif
+        }
+    }
 
-    // History survives termination before enqueue. Only a phone receipt retires
-    // an entry, so a lost receipt results in a harmless replay on next launch.
+    #if os(watchOS)
+    @MainActor private var timerHost = WatchTimerHost(id: GuestTransfer.timerHostID)
+    @MainActor var acceptsTimerStart = false {
+        didSet {
+            // A start offer cannot outlive the Watch's availability.
+            if !acceptsTimerStart { timerHost.disconnect() }
+        }
+    }
+    @MainActor var timerTemperature: (session: UUID, value: String)?
+
+    func session(_ session: WCSession, didReceiveMessageData data: Data,
+                 replyHandler: @escaping (Data) -> Void) {
+        DispatchQueue.main.async {
+            guard session.activationState == .activated, session.isReachable,
+                  let request = try? JSONDecoder().decode(TimerRequest.self, from: data)
+            else { replyHandler(Data()); return }
+            let store = JournalStore.guest
+            var updated = store.journal
+            let temperature = self.timerTemperature.flatMap { $0.session == request.sessionID ? $0.value : nil }
+            let reply = self.timerHost.respond(to: request, journal: &updated,
+                                               canStart: self.acceptsTimerStart, at: Date(),
+                                               temperature: temperature ?? "")
+            guard updated == store.journal || store.save(updated) else { replyHandler(Data()); return }
+            replyHandler((try? JSONEncoder().encode(reply)) ?? Data())
+            if case .completed = reply.status { self.flush(session) }
+        }
+    }
+
+    private static let deliveredKey = "guest.delivered.v1"
+    @MainActor private var outbox = GuestOutbox(delivered: UserDefaults.standard.stringArray(forKey: GuestTransfer.deliveredKey) ?? [])
+
     @MainActor private func flush(_ session: WCSession) {
         guard session.activationState == .activated, session.isCompanionAppInstalled else { return }
-        var queued = Set(session.outstandingUserInfoTransfers.compactMap {
-            $0.userInfo[GuestCompletion.identifier] as? String
-        })
-        for record in JournalStore.guest.journal.history {
-            let id = record.id.uuidString
-            guard !delivered.contains(id), !queued.contains(id),
-                  let message = GuestCompletion(record)?.userInfo else { continue }
-            queued.insert(id)
-            session.transferUserInfo(message)
+        let outstanding = session.outstandingUserInfoTransfers.map(\.userInfo)
+        for completion in outbox.pending(in: JournalStore.guest.journal, outstanding: outstanding) {
+            if let message = completion.userInfo { session.transferUserInfo(message) }
         }
     }
 
@@ -144,16 +182,20 @@ final class GuestTransfer: NSObject, WCSessionDelegate {
 
     func session(_ session: WCSession, didFinish userInfoTransfer: WCSessionUserInfoTransfer,
                  error: Error?) {
-        if error != nil {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self.flush(session) }
+        guard let id = GuestCompletion(userInfo: userInfoTransfer.userInfo)?.record.id else { return }
+        DispatchQueue.main.async {
+            guard let delay = self.outbox.scheduleRetry(for: id, failed: error != nil) else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                if self.outbox.retryDue(for: id) { self.flush(session) }
+            }
         }
     }
 
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
         guard let id = GuestCompletion.receiptID(from: userInfo) else { return }
         DispatchQueue.main.async {
-            if JournalStore.guest.journal.acceptsReceipt(for: id), self.delivered.insert(id.uuidString).inserted {
-                UserDefaults.standard.set(Array(self.delivered), forKey: self.deliveredKey)
+            if self.outbox.acknowledge(id, in: JournalStore.guest.journal) {
+                UserDefaults.standard.set(Array(self.outbox.delivered), forKey: Self.deliveredKey)
             }
         }
     }
@@ -164,7 +206,10 @@ final class GuestTransfer: NSObject, WCSessionDelegate {
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
         guard let completion = GuestCompletion(userInfo: userInfo) else { return }
         DispatchQueue.main.async {
-            guard JournalStore.guest.receive(completion), session.activationState == .activated else { return }
+            guard JournalStore.guest.receive(completion), session.activationState == .activated,
+                  !session.outstandingUserInfoTransfers.contains(where: {
+                      GuestCompletion.receiptID(from: $0.userInfo) == completion.record.id
+                  }) else { return }
             session.transferUserInfo(completion.receipt)
         }
     }
@@ -181,10 +226,7 @@ struct Dashboard: View {
     @StateObject private var store: JournalStore
     @StateObject private var pulse: PulseSettings
     @Environment(\.scenePhase) private var scenePhase
-    private var journal: Journal {
-        get { store.journal }
-        nonmutating set { store.journal = newValue }
-    }
+    private var journal: Journal { store.journal }
     @State private var recap: Session?
 
     init(account: String, logout: @escaping () -> Void) {
@@ -208,35 +250,47 @@ struct Dashboard: View {
     @State private var mode = Mode.sauna
     @State private var setup = false
     @State private var warning = false
+    @State private var startOnWatch = false
     @State private var manual = false
     @State private var minutes = 10
     @State private var temperature = ""
     @AppStorage private var rounds: Int
 
-    func persist() {
-        store.save()
+    private var temperatureLabel: String {
+        temperature.isEmpty ? "" : temperature + "°" + unit
     }
 
-    func finish(_ session: Session) {
-        var record = session
-        record.pause(at: Date())
-        if record.mode == .contrast && !manual && record.saved > (record.splits.last ?? 0) {
-            record.splits.append(record.saved)
-        }
-        if !temperature.isEmpty && record.mode != .contrast { record.temperature = temperature + "°" + unit }
-        journal.history.insert(record, at: 0)
-        journal.current = nil
+    private func local(_ action: TimerCommand.Action, run: Session? = nil) {
+        let now = Date()
+        let command = run?.command(action, at: now) ?? TimerCommand(sequence: 1, issuedAt: now, action: action)
+        var updated = journal
+        guard updated.apply(command, to: run?.id ?? UUID(), host: GuestTransfer.timerHostID, at: now,
+                            defaultRounds: rounds, temperature: temperatureLabel), store.save(updated) else { return }
+        setup = false
+        if action == .finish, let record = updated.history.first { showRecap(record) }
+    }
+
+    private func saveManual() {
+        guard manual, journal.handoff == nil, journal.current == nil else { return }
+        let record = Session(mode: mode, saved: Double(minutes * 60),
+                             temperature: mode == .contrast ? "" : temperatureLabel)
+        var updated = journal
+        updated.history.insert(record, at: 0)
+        if store.save(updated) { showRecap(record) }
+    }
+
+    private func showRecap(_ record: Session) {
         recap = record
         temperature = ""
         manual = false
         setup = false
-        persist()
         #if os(watchOS)
         if account.isEmpty { GuestTransfer.shared.start() }
         #endif
     }
 
     #if os(iOS)
+    @ObservedObject private var watch = WatchTimerLink.shared
     enum Tab { case home, feed, start, insights }
     @State private var tab = Tab.home
     @State private var community: Community
@@ -255,9 +309,34 @@ struct Dashboard: View {
     var body: some View {
         dashboard
             .environmentObject(pulse)
-            .onChange(of: scenePhase) { _, phase in
+            .onChange(of: scenePhase, initial: true) { _, phase in
                 if phase == .active && pulse.loadFailed { pulse.reload() }
+                #if os(iOS)
+                if account.isEmpty {
+                    // The connection may have stayed reachable while the app
+                    // was away. Ask for status without replaying the command.
+                    if phase == .active { watch.check() }
+                    else { watch.cancelRequest() }
+                }
+                #endif
             }
+            #if os(watchOS)
+            .onChange(of: scenePhase == .active && onboarded && !setup && recap == nil && journal.current == nil,
+                      initial: true) { _, ready in GuestTransfer.shared.acceptsTimerStart = ready }
+            .onChange(of: temperatureLabel) { _, value in
+                GuestTransfer.shared.timerTemperature = journal.current.map { ($0.id, value) }
+            }
+            .onChange(of: journal.current?.id) { previous, current in
+                // The phone can finish the Watch timer while this view is open.
+                if current == nil, let previous, let record = journal.history.first, record.id == previous {
+                    temperature = ""
+                    recap = record
+                }
+            }
+            #else
+            .onDisappear { if account.isEmpty { watch.cancelRequest() } }
+            .onChange(of: journal.handoff?.sessionID) { _, id in if id != nil { setup = false } }
+            #endif
     }
 
     @ViewBuilder private var dashboard: some View {
@@ -288,7 +367,7 @@ struct Dashboard: View {
             insights.tabItem { Label("Insights", systemImage: "chart.bar.fill") }.tag(Tab.insights)
         }
         .tint(.orange)
-        .onAppear { if journal.current != nil { tab = .start } }
+        .onAppear { if journal.current != nil || journal.handoff != nil { tab = .start } }
         .onChange(of: community) { _, value in value.save(account) }
         .sheet(isPresented: $profileOpen) { profile }
         .sheet(isPresented: $notificationsOpen) { notifications }
@@ -325,8 +404,18 @@ struct Dashboard: View {
                         Button("Save preferences") { onboarded = true }.disabled(unit.isEmpty)
                     }
                 } else {
+                    #if os(iOS)
+                    if account.isEmpty && journal.current == nil {
+                        if watch.busy { ProgressView("Checking Apple Watch…") }
+                        if !watch.message.isEmpty { Text(watch.message).font(.footnote) }
+                    }
+                    #endif
                     if let run = journal.current {
                         controls(run)
+                    } else if let handoff = journal.handoff {
+                        #if os(iOS)
+                        watchControls(handoff)
+                        #endif
                     } else if setup {
                         Section {
                             Button { setup = false } label: {
@@ -335,20 +424,28 @@ struct Dashboard: View {
                             if manual {
                                 Stepper("\(minutes) min", value: $minutes, in: 1...240)
                                 temperatureField(mode)
-                                Button("Save session") { finish(Session(mode: mode, saved: Double(minutes * 60))) }
+                                Button("Save session") { saveManual() }
                                 Button("Back to timer") { manual = false; temperature = "" }
                             } else {
                                 if mode == .contrast {
                                     Stepper("\(rounds) rounds", value: $rounds, in: 1...5)
                                     Text("Switch from sauna to ice bath with Next stage.").font(.caption)
                                 }
-                                Button { warning = true } label: {
+                                Button { startOnWatch = false; warning = true } label: {
                                     Label("Start timer", systemImage: "play.fill")
                                         .frame(maxWidth: .infinity)
                                 }.buttonStyle(.borderedProminent).tint(mode.color).foregroundStyle(.black)
+                                #if os(iOS)
+                                if account.isEmpty && watch.reachable {
+                                    Button("Start on Apple Watch") { startOnWatch = true; warning = true }
+                                }
+                                #endif
                                 Button("Log manually") { manual = true }
                             }
                         }
+                        #if os(iOS)
+                        .disabled(account.isEmpty && watch.busy)
+                        #endif
                     } else {
                         Section("Choose a session") {
                             ForEach(orderedModes, id: \.self) { option in
@@ -415,15 +512,45 @@ struct Dashboard: View {
             .alert("Leave your phone outside", isPresented: $warning) {
                 Button("Cancel", role: .cancel) {}
                 Button("I understand, start timer") {
-                    journal.current = Session(mode: mode, start: Date(), plannedRounds: mode == .contrast ? rounds : nil)
-                    setup = false
-                    persist()
+                    let action = TimerCommand.Action.start(mode, rounds: mode == .contrast ? rounds : nil)
+                    #if os(iOS)
+                    if startOnWatch && account.isEmpty { watch.submit(action); return }
+                    #endif
+                    local(action)
                 }
             } message: {
-                Text("Only bring a wearable if its manufacturer permits these conditions. " + mode.guidance + " This timer runs on this device only.")
+                Text("Only bring a wearable if its manufacturer permits these conditions. " + mode.guidance +
+                     (startOnWatch ? " The Watch runs this timer. Leave SaunaWise open on its session menu." :
+                                    " This timer runs on this device only."))
             }
         }
     }
+
+    #if os(iOS)
+    @ViewBuilder private func watchControls(_ link: WatchHandoff) -> some View {
+        Section("Timer on Apple Watch") {
+            if link.pending != nil {
+                Text("Waiting for confirmation. Check status before starting another timer.")
+            } else if let run = link.snapshot {
+                let stages = run.stageCount(defaultRounds: rounds)
+                Label(run.stage.rawValue + (run.start == nil ? " · Paused" : " · Running"),
+                      systemImage: run.stage.icon)
+                Text("Last confirmed stage \(run.splits.count + 1) of \(stages)")
+                Button(run.start == nil ? "Resume" : "Pause") {
+                    watch.submit(run.start == nil ? .resume : .pause)
+                }
+                if run.splits.count + 1 < stages {
+                    Button("Next stage") { watch.submit(.nextStage) }.disabled(run.start == nil)
+                }
+                Button("Finish and save") { watch.submit(.finish) }
+            }
+            Button("Check Watch status") { watch.check() }
+            if !watch.reachable {
+                Text("Disconnected. Check or finish on your Watch. Reopen both apps to sync.")
+            }
+        }.disabled(!watch.reachable || watch.busy)
+    }
+    #endif
 
     @ViewBuilder func temperatureField(_ selected: Mode) -> some View {
         if selected != .contrast {
@@ -455,21 +582,18 @@ struct Dashboard: View {
                 }
             }
             Button(run.start == nil ? "Resume" : "Pause") {
-                if run.start == nil { journal.current?.start = Date() }
-                else { journal.current?.pause(at: Date()) }
-                persist()
+                local(run.start == nil ? .resume : .pause, run: run)
             }
             let stages = run.stageCount(defaultRounds: rounds)
             if run.splits.count + 1 < stages {
                 Button("Next stage") {
-                    journal.current?.advanceStage(at: Date(), defaultRounds: rounds)
-                    persist()
+                    local(.nextStage, run: run)
                 }.disabled(run.start == nil)
             }
             Label("Stage \(run.splits.count + 1) of \(stages)", systemImage: "chart.bar.fill")
             HeartReading(run: run)
             temperatureField(run.mode)
-            Button("Finish and save") { finish(run) }
+            Button("Finish and save") { local(.finish, run: run) }
         }
     }
 }
@@ -547,6 +671,7 @@ extension Dashboard {
 
     var startLabel: String {
         if let run = journal.current { return "Return to " + run.mode.rawValue }
+        if journal.handoff != nil { return "Check Watch timer" }
         if recap != nil { return "View recap" }
         return onboarded ? "Start a session" : "Set up your first session"
     }

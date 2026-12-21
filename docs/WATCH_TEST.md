@@ -12,6 +12,7 @@ Run from the repository root on a Mac. If disk space is tight, use only the firs
 | --- | --- |
 | `./scripts/watch-preflight.sh` | Read-only, offline. Checks both Run schemes for `TimerOnly`, the `TIMER_ONLY` flag, empty or absent `CODE_SIGN_ENTITLEMENTS`, deployment targets and companion IDs. Reports free space. Uses macOS tools without launching Xcode, listing devices or querying accounts or Keychain. |
 | `sh scripts/test-swift.sh transfer` | Optional Swift test with synthetic sessions. Covers timer state, message validation, replay and guest journal isolation. |
+| `sh scripts/test-swift.sh handoff` | Simulates both devices, lost commands and replies, reordering, clock changes, restarts and offline finish. |
 | `./scripts/check-watch.sh` | Separate unsigned builds with full Xcode and both SDKs. Checks the phone app, embedded Watch app and standalone Watch build for matching versions and IDs, WatchConnectivity linkage and absence of HealthKit. Uses temporary build space. |
 
 The preflight cannot resolve Xcode build settings or verify SDK installation, signing or pairing. The iOS build uses [Google’s runtime](GEMMA.md). SwiftPM can download it, or run `sh scripts/prepare-gemma-runtime.sh` before opening Xcode for a local checksum-verified copy. Model files and API settings are optional. To exercise zone editing and recap choices on an installed iOS simulator run `pnpm test:iphone`. Only paired hardware can test delivery through [`transferUserInfo`](https://developer.apple.com/documentation/watchconnectivity/wcsession/transferuserinfo%28_%3A%29).
@@ -59,7 +60,28 @@ Check [Apple’s pairing chart](https://support.apple.com/en-us/118490) alongsid
 
 Compare corresponding clocks across devices. Each clock drops fractional seconds independently, so the two displayed stages can add up to one second less than the total. Minute summaries can stay at zero. Older pending entries can arrive too.
 
-Only completed Watch guest records queue for the iPhone guest journal. Timers run independently. There is no live control, reverse history sync, signed-in import or web delivery. The phone acknowledges new and duplicate records by session ID. The UI shows no receipt status, so a single matching row verifies the visible result only.
+Only completed Watch guest records queue for the iPhone guest journal. The phone acknowledges new and duplicate records by session ID. A single matching row verifies the visible result only. Background delivery does not sync iPhone history to the Watch, import into a signed-in journal or send records to the web. Test [live Watch control](#check-timer-handoff) separately.
+
+## Check recovery on the same pair
+
+1. On a test pair, disconnect the Watch from the phone, save a distinct manual Watch entry and reopen the Watch app. Verify one local row. Reconnect with both apps installed. Check for one matching phone guest row, including the duration and any temperature.
+2. Repeat with the phone app in the background. As soon as the phone entry appears, reopen both apps twice. Allow time for retries, then verify one row on each device. A signed-in phone journal must never receive the guest row. Check it separately if a test profile is available.
+3. Run `sh scripts/test-swift.sh transfer` for deterministic lost receipts, failed writes and duplicate deliveries. The physical steps alone cannot prove that a receipt was lost.
+
+The Watch skips transfers already in flight. While the app can execute, it schedules a retry after 30 seconds for an error or two minutes for a successful transfer without a receipt. Repeated delays double up to one hour. Suspension can postpone retries. Relaunching rebuilds the queue from unacknowledged Watch history. The phone keeps the first saved copy per session ID and can acknowledge a replay.
+
+Keep the same journal and pairing during these tests. Acknowledged rows stay retired on the Watch, even if the phone journal is later erased. Re-pairing or reinstalling the phone app is not a restore mechanism.
+
+## Check timer handoff
+
+Use both TimerOnly apps at room temperature. Keep the same Watch selected throughout each test. Record the outcome separately from the local timer run.
+
+1. Open the Watch session menu with no timer running. In the iPhone guest **Start** tab choose **Contrast**, one round, then **Start on Apple Watch**. Confirm the warning. The Watch starts one timer and the phone shows its last confirmed stage. **Start timer** still starts a local timer when chosen instead.
+2. Pause from the phone. Check the Watch clock stops. Resume on the Watch, tap **Check Watch status** on the phone and confirm **Running**. After several seconds tap **Next stage** on the phone. Expect one transition to Ice bath.
+3. Disconnect the pair. Verify phone commands are disabled. Finish on the Watch and reopen both apps. Reconnect and use **Check Watch status** if the handoff still appears. Expect the phone to return to session choices and one matching history row on each device, including after background delivery and a second relaunch.
+4. Repeat with a distinct session. Interrupt connectivity immediately after confirming **Start on Apple Watch** or tapping **Pause**. Reopen both apps and check status. An accepted command must take effect exactly once. A missing command must stay canceled. While the outcome is unknown, the phone must prevent another start. Verify reconnecting never starts a timer by itself.
+
+If a reply goes missing, the phone asks for status on timeout, reconnect or return to the foreground. **Check Watch status** repeats that check without resending the command. A different Watch cannot resolve the original Watch’s pending commands. Losing or reinstalling the host before its completion reaches the phone can leave that guest timer locked. Finish and verify delivery before switching devices.
 
 ## Record the result
 
@@ -78,6 +100,7 @@ Copy this sheet locally. Identify hardware by model and generation only. Omit de
 | iPhone total / Sauna / Ice bath | | |
 | Wait from save until seen on iPhone or last check | | |
 | Matching rows after reopen, Watch / iPhone (expect 1 / 1) | | |
+| Watch handoff, lost reply and offline finish or skipped | | |
 | Result and any redacted issue | | |
 
 Use **untested** for an unavailable pair, **pending** for a saved entry still awaiting delivery and **fail** for a broken timer, lost entry, mismatch or duplicate. Record **pass** only after the reopen check.

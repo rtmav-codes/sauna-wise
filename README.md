@@ -10,7 +10,7 @@ Start with the [iPhone and Watch SE walkthrough](docs/WATCH_TEST.md). It covers 
 
 1. Run `pnpm check:watch` for an offline preflight. Open `SaunaWise.xcodeproj` in Xcode. The iOS build needs Google's pinned LiteRT-LM framework. If SwiftPM stalls, run `sh scripts/prepare-gemma-runtime.sh` before building. Use the same signing team for both app targets. Regenerate the project with `xcodegen generate` after changing `project.yml`.
 2. Run **SaunaWiseTimer** on the paired iPhone, choose **Continue as guest**, then run **SaunaWiseWatchTimer** on the Watch. These schemes omit HealthKit. Save preferences on each device.
-3. Finish one two-stage Contrast timer on the Watch. After background delivery, check **Insights → History** on iPhone. Reopen both apps and look for one matching entry on each. Active timers run independently.
+3. Finish one two-stage Contrast timer on the Watch. After background delivery, check **Insights → History** on iPhone. Reopen both apps and look for one matching entry on each. Then try [delivery recovery](docs/WATCH_TEST.md#check-recovery-on-the-same-pair) and [starting a timer on the Watch from iPhone](docs/WATCH_TEST.md#check-timer-handoff).
 
 ## Run the web app
 
@@ -22,7 +22,7 @@ Home shows weekly progress. Start opens the session menu. Insights contains hist
 
 | Where | What persists |
 | --- | --- |
-| Watch | Local guest journal. Completed guest entries queue for the paired iPhone guest journal. Acknowledgements and session IDs protect against replay. |
+| Watch | Local guest journal. The Watch can host a timer requested from the paired iPhone while reachable. Completed entries queue for the iPhone guest journal until acknowledged. |
 | iPhone | Local journals by guest or signed-in user. The feed is a local preview. A provider user signs in again after relaunch. |
 | Web guest | Journal, sample feed, profile, photos and interactions in this browser only. Guest records never upload automatically. |
 | Signed-in web | Configured Supabase journal, profile and account feed. Explicitly shared posts appear for their audience on refresh. Active timers stay in the browser. |
@@ -30,7 +30,7 @@ Home shows weekly progress. Start opens the session menu. Insights contains hist
 Use synthetic workouts and trusted devices. Public posts are visible to signed-in accounts. Follows take effect without approval. Visible profiles include unit, favorite and goal. Comments, photos and captions can identify you. Wait for **Account synced** before leaving a tab. Failed writes may be lost on reload. Browser storage has a size limit.
 
 - [Google and Apple sign-in](docs/SIGN_IN.md) covers the two public client settings, dashboard credentials, exact return URLs and live callback checks. Keep secrets out of the client and repository.
-- [Supabase feed tests](docs/SOCIAL_TEST.md) cover local verification and the hosted two-account checklist. Apply [the migration](supabase/migrations/20261221000000_social.sql) once to a fresh test project. Keep `supabase/tests` local. A hosted web build needs the public Vite variables at build time. Vercel deployment protection is separate from app sign-in.
+- [Supabase feed tests](docs/SOCIAL_TEST.md) cover local verification and the hosted two-account checklist. Follow [the database setup steps](docs/SIGN_IN.md#prepare-supabase) to confirm the project, run the read-only installation check, apply the migration once and verify the resulting policies. Keep `supabase/tests` local. A hosted web build needs the public Vite variables at build time. Vercel deployment protection is separate from app sign-in.
 
 ## Health and session summaries
 
@@ -56,9 +56,10 @@ Run commands from the repository root. All use local or synthetic data.
 | `pnpm test:go` | Server validation, session checks, rate limits, response filtering, credential isolation and a separate-module build like the Vercel function. |
 | `pnpm check:providers` and `pnpm test:preflight` | Offline provider settings check and local verification of the [read-only database preflight](supabase/checks/social_preflight.sql). |
 | `pnpm test:db` and `pnpm test:stack` | Disposable PostgreSQL policy checks. The second command adds two browsers, the Supabase client and PostgREST with simulated Auth. |
-| `pnpm test:swift` | Swift tests on Mac for zones, guest transfer, authentication and summaries. Append `ai --live` to probe the installed Apple model. |
+| `pnpm test:swift` | Swift tests on Mac for zones, Watch delivery and timer handoff, authentication and summaries. Append `ai --live` to probe the installed Apple model. |
 | `pnpm test:watch` | Unsigned generic iPhone and Watch timer builds, embedded app, identifiers, versions and linkage. Requires full Xcode with both SDKs. |
-| `pnpm test:iphone` | Zone editor, manual log and summary controls in a disposable iPhone simulator. Requires Xcode and an installed iOS runtime. The [optional live test](docs/SUMMARIES.md#verification) also calls the local Go backend. |
+| `pnpm test:iphone` | Zone editing and clearing across relaunch, paused Contrast timer recovery, manual log and summary controls in a disposable iPhone simulator. Requires Xcode and an installed iOS runtime. The [optional live test](docs/SUMMARIES.md#verification) also calls the local Go backend. |
+| `node scripts/check-testflight.mjs` | Check [TestFlight readiness](docs/TESTFLIGHT.md) for the iPhone app and its embedded Watch app on macOS. Exit 1 lists unresolved requirements. |
 
 ### Mobile screenshots
 
@@ -69,6 +70,11 @@ These guest sessions use synthetic data.
 | 390 × 844 | [Weekly chart](docs/mobile/390x844-weekly-chart.png) | [Bottom tabs](docs/mobile/390x844-home-bottom.png) |
 | 320 × 568 | [Weekly chart](docs/mobile/320x568-weekly-chart.png) | [Bottom tabs](docs/mobile/320x568-home-bottom.png) |
 
+## Release checks
+
+- [iPhone and Watch TestFlight preparation](docs/TESTFLIGHT.md) covers signing, app resources, matching identifiers and versions, and how to inspect the archive.
+- [Landing page release checks](docs/LANDING_RELEASE.md) cover clean builds, browser history, sign-in returns and page load failures.
+
 ## Later work
 
-The [wearable plan](WEARABLES.md) covers continuous recording, live timer handoff, signed-in synchronization and sensor testing on SE and Ultra. Before release, measure local inference on real iPhones, validate multiuser access and moderation, plan App Store distribution and review consent before adding paid features. Keep core tracking free.
+The [wearable plan](WEARABLES.md) covers continuous recording, paired-device verification of timer handoff, signed-in synchronization and sensor testing on SE and Ultra. Before release, measure local inference on real iPhones, validate multiuser access and moderation, plan App Store distribution and review consent before adding paid features. Keep core tracking free.

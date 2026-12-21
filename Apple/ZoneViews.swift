@@ -1,5 +1,6 @@
-#if os(iOS) || os(watchOS)
-import SwiftUI
+#if canImport(Combine)
+import Combine
+import Foundation
 
 /// Owned by the account-identified Dashboard. Only the cutoffs survive logout.
 @MainActor
@@ -7,11 +8,41 @@ final class PulseSettings: ObservableObject {
     private let file: ZoneFile?
     @Published private(set) var cutoffs: ZoneCutoffs?
     @Published private(set) var loadFailed = false
-    @Published var requestedHealth = false
+    @Published private(set) var requestedHealth = false
+    private(set) var healthRequest: Task<Void, Never>?
+    @Published private(set) var requestingHealth = false
+    @Published private(set) var healthRequestFailed = false
+    @Published private(set) var metricsRequestID: UUID?
 
-    init(account: String) {
-        file = ZoneFile(account: account, directory: .applicationSupportDirectory)
+    init(account: String, directory: URL = .applicationSupportDirectory) {
+        file = ZoneFile(account: account, directory: directory)
         reload()
+    }
+
+    deinit { healthRequest?.cancel() }
+
+    // The timer row can disappear while the system sheet is open. Own the
+    // request here so a redraw or pause cannot cancel it or start a second one.
+    func requestHealth(includingMetrics: Bool = false,
+                       authorize: @escaping @MainActor () async throws -> Void) {
+        guard healthRequest == nil else { return }
+        healthRequestFailed = false
+        requestingHealth = true
+        healthRequest = Task { [weak self] in
+            defer {
+                self?.healthRequest = nil
+                self?.requestingHealth = false
+            }
+            do {
+                try Task.checkCancellation()
+                try await authorize()
+                try Task.checkCancellation()
+                self?.requestedHealth = true
+                if includingMetrics { self?.metricsRequestID = UUID() }
+            } catch {
+                self?.healthRequestFailed = true
+            }
+        }
     }
 
     func reload() {
@@ -36,6 +67,10 @@ final class PulseSettings: ObservableObject {
         }
     }
 }
+#endif
+
+#if os(iOS) || os(watchOS)
+import SwiftUI
 
 struct ZoneSettingsLink: View {
     @EnvironmentObject private var settings: PulseSettings
