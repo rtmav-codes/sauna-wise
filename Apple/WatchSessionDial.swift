@@ -1,9 +1,10 @@
 import SwiftUI
 
 private enum DialInk {
-    static let white = Color(red: 0.91, green: 0.96, blue: 1)
-    static let ice = Color(red: 0.51, green: 0.78, blue: 1)
-    static let blue = Color(red: 0.32, green: 0.66, blue: 1)
+    static let white = Color(red: 1, green: 0.97, blue: 0.94)
+    static let glow = Color(red: 1, green: 136 / 255, blue: 78 / 255)
+    static let accent = Color(red: 1, green: 121 / 255, blue: 67 / 255)
+    static let ember = Color(red: 1, green: 114 / 255, blue: 61 / 255)
 }
 
 /// The parent supplies the timeline date and a fresh reading (nil when expired).
@@ -13,6 +14,7 @@ struct WatchSessionDial: View {
     let bpm: Double?
     let cutoffs: ZoneCutoffs?
     let rounds: Int
+    let animate: Bool
 
     @Environment(\.isLuminanceReduced) private var dimmed
 
@@ -25,23 +27,33 @@ struct WatchSessionDial: View {
             // Size every complication from the same circular scale, including on square pages.
             let d = min(proxy.size.width * 0.88, proxy.size.height * 0.78)
             let total = run.elapsed(now)
+            let moving = animate && !dimmed && !paused
             ZStack {
                 Color.black
                 MinuteScale(diameter: d, seconds: Int(total) % 60)
                     .opacity(dimmed ? 0.36 : 1)
                     .accessibilityHidden(true)
                 elapsed(total, diameter: d)
+                DialLogo(size: d * 0.155, animate: moving)
+                    .offset(y: d * 0.207)
+                    .accessibilityHidden(true)
                 calendar(d)
                 mode(d)
                 stage(total - (run.splits.last ?? 0), diameter: d)
-                DialPulse(bpm: paused ? nil : bpm, cutoffs: cutoffs, diameter: d)
+                DialPulse(bpm: paused ? nil : bpm, cutoffs: cutoffs, diameter: d, animate: moving)
                     .offset(x: d * 0.267, y: d * 0.378)
                     .privacySensitive()
                 Image(systemName: "chevron.down")
                     .font(.system(size: d * 0.077, weight: .bold))
-                    .foregroundStyle(DialInk.ice.opacity(0.84))
+                    .foregroundStyle(DialInk.glow.opacity(0.84))
                     .offset(y: d * 0.568)
                     .accessibilityHidden(true)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                DialTemperature(temperature: run.recordedTemperature, diameter: d)
+                    .padding(.trailing, d * 0.15)
+                    .offset(y: d * 0.01)
+                    .privacySensitive()
             }
             .foregroundStyle(DialInk.white)
             .lineLimit(1)
@@ -63,7 +75,7 @@ struct WatchSessionDial: View {
             if paused {
                 Label("PAUSED", systemImage: "pause.fill")
                     .font(.system(size: d * 0.076, weight: .bold, design: .rounded))
-                    .foregroundStyle(DialInk.ice)
+                    .foregroundStyle(DialInk.glow)
                     .offset(y: -d * 0.194)
             }
         }
@@ -86,11 +98,11 @@ struct WatchSessionDial: View {
                 .offset(y: -d * 0.636)
             HStack(spacing: d * 0.014) {
                 Text(now, format: .dateTime.month(.abbreviated))
-                    .foregroundStyle(DialInk.ice)
+                    .foregroundStyle(DialInk.glow)
                 Text(now, format: .dateTime.day(.twoDigits))
                     .foregroundStyle(.black)
                     .frame(width: d * 0.122, height: d * 0.082)
-                    .background(DialInk.ice, in: RoundedRectangle(cornerRadius: d * 0.021))
+                    .background(DialInk.glow, in: RoundedRectangle(cornerRadius: d * 0.021))
             }
             .font(.system(size: d * 0.073, weight: .bold, design: .rounded))
             .frame(width: d * 0.33)
@@ -110,7 +122,7 @@ struct WatchSessionDial: View {
                 .accessibilityHidden(true)
             Text(run.mode == .steam ? "STEAM" : run.mode.rawValue.uppercased())
                 .font(.system(size: d * 0.079, weight: .bold).width(.condensed))
-                .foregroundStyle(DialInk.ice)
+                .foregroundStyle(DialInk.glow)
                 .frame(width: d * 0.36)
                 .offset(y: -d * 0.553)
         }
@@ -125,7 +137,7 @@ struct WatchSessionDial: View {
         return ZStack {
             Text(verbatim: progress)
                 .font(.system(size: d * 0.081, weight: .bold).width(.condensed).monospacedDigit())
-                .foregroundStyle(DialInk.ice)
+                .foregroundStyle(DialInk.glow)
                 .frame(width: d * 0.375)
                 .offset(y: d * 0.553)
             Text(stages > 1 ? run.stage.rawValue.uppercased() : "SECONDS")
@@ -138,6 +150,61 @@ struct WatchSessionDial: View {
         .accessibilityLabel("\(run.stage.rawValue), stage \(stageNumber) of \(stages)")
         .accessibilityValue(spokenDuration(time))
         .accessibilitySortPriority(3)
+    }
+}
+
+private struct DialLogo: View {
+    let size: CGFloat
+    let animate: Bool
+
+    // The three steam strokes from the SaunaWise splash mark, in its 100×100 view box.
+    private static let steam = Path { path in
+        path.move(to: CGPoint(x: 28, y: 72))
+        path.addCurve(to: CGPoint(x: 29, y: 29), control1: CGPoint(x: 45, y: 50), control2: CGPoint(x: 14, y: 52))
+        path.move(to: CGPoint(x: 50, y: 82))
+        path.addCurve(to: CGPoint(x: 51, y: 18), control1: CGPoint(x: 74, y: 49), control2: CGPoint(x: 27, y: 51))
+        path.move(to: CGPoint(x: 72, y: 72))
+        path.addCurve(to: CGPoint(x: 73, y: 29), control1: CGPoint(x: 89, y: 50), control2: CGPoint(x: 58, y: 52))
+    }
+
+    var body: some View {
+        Self.steam.applying(CGAffineTransform(scaleX: size / 100, y: size / 100))
+            .stroke(LinearGradient(colors: [DialInk.glow, DialInk.ember], startPoint: .top, endPoint: .bottom),
+                    style: StrokeStyle(lineWidth: size * 0.09, lineCap: .round))
+            .frame(width: size, height: size)
+            .background {
+                if animate {
+                    TimelineView(.animation(minimumInterval: 1 / 24)) { context in
+                        let cycle = context.date.timeIntervalSinceReferenceDate / 1.6
+                        ZStack {
+                            ForEach(0..<2) { index in
+                                let phase = (cycle + Double(index) / 2).truncatingRemainder(dividingBy: 1)
+                                Circle()
+                                    .stroke(DialInk.glow, lineWidth: size * 0.035)
+                                    .scaleEffect(0.78 + 0.6 * phase)
+                                    .opacity(0.75 * min(1, phase * 8) * (1 - phase))
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+private struct DialTemperature: View {
+    let temperature: String?
+    let diameter: CGFloat
+
+    @Environment(\.redactionReasons) private var redaction
+
+    var body: some View {
+        let value = redaction.contains(.privacy) ? nil : temperature
+        Text(verbatim: value ?? "—°")
+            .font(.system(size: max(9, diameter * 0.065), weight: .semibold).monospacedDigit())
+            .foregroundStyle(DialInk.glow)
+            .frame(width: diameter * 0.26, alignment: .trailing)
+            .accessibilityLabel("Session temperature")
+            .accessibilityValue(value ?? "Unavailable")
     }
 }
 
@@ -176,7 +243,7 @@ private struct MinuteScale: View {
                 }
             }
             func stroke(_ path: Path, width: CGFloat, opacity: Double) {
-                context.stroke(path, with: .color(DialInk.ice.opacity(opacity)),
+                context.stroke(path, with: .color(DialInk.accent.opacity(opacity)),
                                style: StrokeStyle(lineWidth: width, lineCap: .round))
             }
             stroke(minor, width: 0.006, opacity: 0.61)
@@ -192,7 +259,7 @@ private struct MinuteScale: View {
             index.addLine(to: CGPoint(x: 0.022, y: -0.565))
             index.addLine(to: CGPoint(x: 0, y: -0.526))
             index.closeSubpath()
-            context.fill(index, with: .color(DialInk.blue))
+            context.fill(index, with: .color(DialInk.ember))
         }
     }
 }
@@ -201,6 +268,7 @@ private struct DialPulse: View {
     let bpm: Double?
     let cutoffs: ZoneCutoffs?
     let diameter: CGFloat
+    let animate: Bool
 
     @Environment(\.redactionReasons) private var redaction
 
@@ -216,7 +284,7 @@ private struct DialPulse: View {
         ZStack {
             Circle().fill(.black).frame(width: d * 0.443, height: d * 0.443)
             Circle().trim(from: 0, to: 250.0 / 360)
-                .stroke(DialInk.blue.opacity(value == nil ? 0.52 : 1),
+                .stroke(DialInk.ember.opacity(value == nil ? 0.52 : 1),
                         style: StrokeStyle(lineWidth: d * 0.035, lineCap: .round))
                 .frame(width: d * 0.36, height: d * 0.36)
                 .rotationEffect(.degrees(145))
@@ -228,11 +296,25 @@ private struct DialPulse: View {
                     .rotationEffect(.degrees(145 + 250 * fraction))
             }
             HStack(spacing: d * 0.012) {
-                Image(systemName: "heart.fill").accessibilityHidden(true)
+                let heart = Image(systemName: "heart.fill").accessibilityHidden(true)
+                if animate {
+                    heart.keyframeAnimator(initialValue: 1.0) { icon, scale in
+                        icon.scaleEffect(scale)
+                    } keyframes: { _ in
+                        CubicKeyframe(1.17, duration: 0.12)
+                        CubicKeyframe(1.0, duration: 0.13)
+                        CubicKeyframe(1.09, duration: 0.10)
+                        CubicKeyframe(1.0, duration: 0.16)
+                        LinearKeyframe(1.0, duration: 0.55)
+                    }
+                } else {
+                    heart
+                }
                 if zone != nil { Text("BPM") }
             }
-            .font(.system(size: d * (zone == nil ? 0.083 : 0.067), weight: .bold).width(.condensed))
-            .foregroundStyle(DialInk.ice)
+            // Leave room inside the arc for the larger beat when the heart shares the row.
+            .font(.system(size: d * (zone == nil ? 0.083 : 0.06), weight: .bold).width(.condensed))
+            .foregroundStyle(DialInk.glow)
             .offset(y: -d * 0.095)
             Text(verbatim: value ?? "—")
                 .font(.system(size: d * 0.156, weight: .bold, design: .rounded).monospacedDigit())
@@ -250,7 +332,7 @@ private struct DialPulse: View {
                 }
             }
             .font(.system(size: d * 0.077, weight: .bold).width(.condensed))
-            .foregroundStyle(DialInk.ice)
+            .foregroundStyle(DialInk.glow)
             .frame(width: d * 0.32)
             .offset(y: d * 0.156)
         }

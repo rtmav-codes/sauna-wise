@@ -14,6 +14,7 @@ struct WatchTracking<Controls: View>: View {
     @State private var page = 0
     @EnvironmentObject private var pulse: PulseSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     private func show(_ index: Int) {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { page = index }
@@ -37,7 +38,8 @@ struct WatchTracking<Controls: View>: View {
                     let now = context.date
                     let fresh = reading?.isFresh(since: run.start, now: now) == true
                     WatchSessionDial(run: run, now: now, bpm: fresh ? reading?.bpm : nil,
-                                     cutoffs: pulse.cutoffs, rounds: rounds)
+                                     cutoffs: pulse.cutoffs, rounds: rounds,
+                                     animate: page == 0 && scenePhase == .active && !reduceMotion)
                 }
                 .frame(width: size.width, height: size.height * 0.83)
                 .contentShape(Rectangle())

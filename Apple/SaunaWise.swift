@@ -227,7 +227,7 @@ struct Dashboard: View {
         if record.mode == .contrast && !manual && record.saved > (record.splits.last ?? 0) {
             record.splits.append(record.saved)
         }
-        if !temperature.isEmpty && record.mode != .contrast { record.temperature = temperature + "°" + unit }
+        if !temperature.isEmpty && record.mode != .contrast { record.setTemperature(temperature, unit: unit) }
         journal.history.insert(record, at: 0)
         journal.current = nil
         recap = record
@@ -444,9 +444,29 @@ struct Dashboard: View {
         }
     }
 
+    private var temperatureInput: (unit: String, text: Binding<String>) {
+        #if os(watchOS)
+        // The dial and controls share the active record, including after relaunch.
+        if let run = journal.current {
+            let inputUnit = run.temperatureEntry.unit ?? unit
+            let text = Binding(
+                get: { journal.current?.temperatureEntry.value ?? "" },
+                set: { entry in
+                    guard journal.current?.id == run.id else { return }
+                    journal.current?.setTemperature(entry, unit: inputUnit)
+                    persist()
+                }
+            )
+            return (inputUnit, text)
+        }
+        #endif
+        return (unit, $temperature)
+    }
+
     @ViewBuilder func temperatureField(_ selected: Mode) -> some View {
         if selected != .contrast {
-            TextField("Temperature °" + unit + " (optional)", text: $temperature)
+            let input = temperatureInput
+            TextField("Temperature °" + input.unit + " (optional)", text: input.text)
         }
     }
 

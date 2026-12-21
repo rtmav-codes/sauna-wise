@@ -52,7 +52,7 @@ Check [Apple’s pairing chart](https://support.apple.com/en-us/118490) alongsid
 ## Run one dry TimerOnly session per Watch
 
 1. Start with both timers idle. Note recent Contrast rows on the Watch and in **Insights → History** on iPhone. Use a distinct start minute for each run. Leave the iPhone timer idle throughout.
-2. On Watch choose **Contrast**, set **1** round and tap **Start timer**. Read **Leave your phone outside** and tap **I understand, start timer**. The black dial with ice-blue markings should appear at the top without scrolling. Check the centered total, **Sauna**, stage 1 of 2 and the stage clock. The TimerOnly session screen must never show a numeric pulse or a **Read heart rate** button.
+2. On Watch choose **Contrast**, set **1** round and tap **Start timer**. Read **Leave your phone outside** and tap **I understand, start timer**. The black dial with orange-red markings should appear at the top without scrolling. Check the centered total, **Sauna**, stage 1 of 2 and the stage clock. The TimerOnly session screen must never show a numeric pulse or a **Read heart rate** button.
 3. Tap the dial or turn the Digital Crown to reach the controls. Tap the blue elapsed time to return to the dial. Try both directions, then open **Heart rate zones**, wait a few seconds and go back. The same timer should have advanced by the time away. Check that no synthetic reading appears on the dial.
 4. Tap **Pause** and confirm **Next stage** is disabled. Tap the blue elapsed time to return to the dial. Check that the total and stage clocks hold for five seconds. Tap the dial again, choose **Resume** and check both clocks continue from the held times, excluding the pause.
 5. Tap **Next stage**. Verify **Ice bath**, stage 2 of 2 and a stage clock starting near zero. The center total keeps counting. There should be no further **Next stage** button. Let the total cross a minute boundary and check that neither clock resets. Lower and raise your wrist, then return to the app if needed. The clocks should reflect the time away.
@@ -65,11 +65,13 @@ Only completed Watch guest records queue for the iPhone guest journal. Timers ru
 
 ## Check the layout on both Watch sizes
 
-Compare the TimerOnly simulator screenshots for the [40 mm SE](design/watch-se.png), [49 mm Ultra](design/watch-ultra.png) and [paused Ice bath stage](design/watch-paused.png). These use synthetic local sessions. The center shows total elapsed time. The inner marks count through each minute. The lower left shows the stage timer in Contrast and total seconds in a single-mode session. The dash means no recent heart reading is available.
+Compare the TimerOnly simulator screenshots for the [40 mm SE](design/watch-se.png), [49 mm Ultra](design/watch-ultra.png) and [paused Ice bath stage](design/watch-paused.png). These use synthetic local sessions. The center shows total elapsed time. The inner marks count through each minute. The lower left shows the stage timer in Contrast and total seconds in a single-mode session. A dash under the heart means no recent pulse is available. The small **—°** at bottom right means the session has no recorded temperature.
+
+Check the orange heart above the pulse and the steam logo below the timer. During a running session the heart beats and rings spread outward from the logo and fade. The beat is decorative. With **Reduce Motion** on, both marks should stay still while the timer advances.
 
 Use a small SE and an Ultra layout at default and larger text sizes. A simulator can help spot clipping. Check the dial against the screen edges and system time, and verify that digits, stage labels and controls stay legible. With VoiceOver, check the elapsed time, stage, pulse availability and button names. Decorative marks should be skipped.
 
-In a separate dry **Sauna** timer, verify a single stage, no **Next stage**, and access to the optional temperature field. Pause and finish while paused. The recap should match the frozen total. Keep additional saves separate from the Contrast delivery check.
+In a separate dry **Sauna** timer, verify a single stage and no **Next stage**. Enter a test temperature in the controls. Check the number and unit at bottom right, then reopen the app and confirm they persist. Clear the field and confirm **—°** returns. The [SE](design/watch-se-temperature.png) and [Ultra](design/watch-ultra-temperature.png) layout previews use recorded test entries and synthetic pulse readings to check spacing. Pause and finish while paused. The recap should match the frozen total. Keep additional saves separate from the Contrast delivery check.
 
 ## Check Apple Health separately on hardware
 

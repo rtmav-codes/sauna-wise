@@ -16,6 +16,26 @@ struct Session: Codable, Identifiable, Equatable {
     // Older journals use the local round preference until their timer finishes.
     var plannedRounds: Int?
 
+    // The journal keeps the unit with the reading. The input field edits just the number.
+    var temperatureEntry: (value: String, unit: String?) {
+        let text = temperature.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.hasSuffix("°C") || text.hasSuffix("°F") else { return (text, nil) }
+        return (text.dropLast(2).trimmingCharacters(in: .whitespacesAndNewlines), String(text.suffix(1)))
+    }
+
+    var recordedTemperature: String? {
+        let number = temperatureEntry.value.replacingOccurrences(of: ",", with: ".")
+        guard Double(number)?.isFinite == true else { return nil }
+        return temperature.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    mutating func setTemperature(_ entry: String, unit: String) {
+        temperature = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !temperature.isEmpty && temperatureEntry.unit == nil && !unit.isEmpty {
+            temperature += "°" + unit
+        }
+    }
+
     mutating func pause(at now: Date) {
         guard let start else { return }
         saved = elapsed(now)

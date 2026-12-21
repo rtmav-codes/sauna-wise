@@ -34,10 +34,45 @@ enum TransferTests {
         precondition(Journal(history: [watch]).acceptsReceipt(for: watchID))
         precondition(!Journal().acceptsReceipt(for: watchID))
         try testRestoredTimer()
+        try testSessionTemperature()
         try testMerge(received)
         testIsolation(received)
         try testInvalidMessages(message)
-        print("Passed Watch guest transfer tests (v1, replay, ordering, timers, isolation, invalid messages)")
+        print("Passed Watch guest transfer tests (v1, replay, ordering, timers, temperature, isolation, invalid messages)")
+    }
+
+    static func testSessionTemperature() throws {
+        var timer = Session(mode: .sauna, start: start)
+        precondition(timer.recordedTemperature == nil)
+        timer.setTemperature(" 165 ", unit: "F")
+        precondition(timer.recordedTemperature == "165°F")
+        timer.pause(at: start.addingTimeInterval(60))
+        let data = try JSONEncoder().encode(Journal(current: timer))
+        guard var restored = try JSONDecoder().decode(Journal.self, from: data).current else {
+            fatalError("Missing paused session")
+        }
+        precondition(restored.recordedTemperature == "165°F")
+        precondition(restored.temperatureEntry.value == "165" && restored.temperatureEntry.unit == "F")
+        guard let message = GuestCompletion(restored)?.userInfo else { fatalError("Missing completion") }
+        precondition(GuestCompletion(userInfo: message)?.record.recordedTemperature == "165°F")
+
+        restored.setTemperature("  ", unit: "F")
+        precondition(restored.temperature.isEmpty && restored.recordedTemperature == nil)
+        let cleared = try JSONEncoder().encode(Journal(current: restored))
+        let reopened = try JSONDecoder().decode(Journal.self, from: cleared)
+        precondition(reopened.current == restored)
+
+        var ice = Session(mode: .ice, start: start)
+        for value in ["0", "-1.5", "10,5"] {
+            ice.setTemperature(value, unit: "C")
+            precondition(ice.recordedTemperature == value + "°C")
+        }
+        ice.setTemperature("10°C", unit: "C")
+        precondition(ice.recordedTemperature == "10°C")
+        for invalid in ["", "  ", "°F", "NaN°C", "inf°F", "unknown"] {
+            ice.temperature = invalid
+            precondition(ice.recordedTemperature == nil)
+        }
     }
 
     static func testRestoredTimer() throws {
