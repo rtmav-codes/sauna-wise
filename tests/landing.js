@@ -65,6 +65,33 @@ async function signIn(page) {
   await page.locator('#signin #guest').waitFor()
 }
 
+// Also run against Vite preview. A missing production gesture handler can be
+// masked by Chrome honoring the viewport even when no JavaScript runs.
+test('Both landing routes and sign-in keep touch zoom off', async t => {
+  const page = await newPage(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  const cdp = await page.context().newCDPSession(page)
+  async function checkGestures() {
+    const viewport = await page.locator('meta[name=viewport]').getAttribute('content')
+    assert.match(viewport, /maximum-scale=1,\s*user-scalable=no,\s*viewport-fit=cover/)
+    for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+      const canceled = await page.evaluate(type => !document.dispatchEvent(new Event(type, {cancelable:true})), type)
+      assert.ok(canceled, type + ' must be canceled on ' + new URL(page.url()).pathname)
+    }
+    const touch = { x: 16, y: 180, gestureSourceType: 'touch' }
+    await cdp.send('Input.synthesizePinchGesture', { ...touch, x: 195, scaleFactor: 1.5 })
+    assert.equal(await page.evaluate(() => visualViewport.scale), 1)
+    await cdp.send('Input.synthesizeTapGesture', { ...touch, tapCount: 2 })
+    assert.equal(await page.evaluate(() => visualViewport.scale), 1)
+  }
+  for (const path of ['/', '/landing/']) {
+    await landing(page, path)
+    await checkGestures()
+  }
+  await openApp(page.locator('.hero')).tap()
+  await signIn(page)
+  await checkGestures()
+})
+
 async function directSignIn(page, suffix = '') {
   const visits = []
   page.on('request', request => {

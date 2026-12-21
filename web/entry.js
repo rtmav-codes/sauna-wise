@@ -1,4 +1,5 @@
 import {callback} from './callback.js'
+import './gestures.js'
 
 // The root remains the provider return URL. Consume callback parameters before
 // loading any other assets, including when a guest journal already exists.

@@ -1,3 +1,5 @@
+import '../gestures.js'
+
 // The entry module can also mount the landing body after the document loads.
 const menu = document.querySelector('.menu-toggle')
 const links = document.getElementById('section-links')

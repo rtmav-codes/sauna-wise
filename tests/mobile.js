@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright-core'
 
-const origin = 'http://127.0.0.1:4317'
+const origin = new URL(process.env.MOBILE_ORIGIN || 'http://127.0.0.1:4317').origin
+assert.match(origin, /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/)
 const shots = process.env.MOBILE_SHOTS
 let browser
 before(async () => {
@@ -97,7 +98,9 @@ for (const [width, height] of [[390, 844], [320, 568]]) {
     await page.goto(origin+'/?app=1')
     await page.waitForSelector('#guest')
     const viewport = await page.locator('meta[name=viewport]').getAttribute('content')
-    assert.doesNotMatch(viewport, /(?:minimum|maximum)-scale\s*=|user-scalable\s*=\s*(?:no|false|0)/i)
+    assert.match(viewport, /maximum-scale\s*=\s*1(,|$)/)
+    assert.match(viewport, /user-scalable\s*=\s*no/)
+    assert.match(viewport, /viewport-fit\s*=\s*cover/)
     await check('Sign in')
     // Keep the guest choice and logo in the same shot on short screens.
     await page.locator('#guest').evaluate(el => {
@@ -237,7 +240,7 @@ for (const [width, height] of [[390, 844], [320, 568]]) {
     await cdp.send('Input.synthesizePinchGesture', {
       x: width / 2, y: height / 2, scaleFactor: 1.5, gestureSourceType: 'touch'
     })
-    if (await page.evaluate(() => visualViewport.scale <= 1)) issues.push('Pinch zoom blocked')
+    if (await page.evaluate(() => visualViewport.scale !== 1)) issues.push('Pinch zoom changed the scale')
     assert.deepEqual(issues, [])
   })
 }
