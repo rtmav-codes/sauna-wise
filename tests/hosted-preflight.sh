@@ -18,6 +18,28 @@ cat > "$work/local.sql" <<'SQL'
 set client_min_messages = warning;
 \ir ../../supabase/tests/local.sql
 \o results
+-- A completed install must never be offered the first-run migration again.
+begin read only;
+\ir ../../supabase/checks/social_install.sql
+rollback;
+
+-- Simulate an empty project, an isolated private schema, a name collision
+-- and missing prerequisites without changing the policy test fixture.
+begin;
+alter schema public rename to installed;
+create schema public;
+\ir ../../supabase/checks/social_install.sql
+alter schema sauna_private rename to installed_private;
+\ir ../../supabase/checks/social_install.sql
+create view public.reports as select 1 as placeholder;
+\ir ../../supabase/checks/social_install.sql
+drop view public.reports;
+alter schema auth rename to missing_auth;
+alter role anon bypassrls;
+set local role authenticated;
+\ir ../../supabase/checks/social_install.sql
+rollback;
+
 begin read only;
 \ir ../../supabase/checks/social_preflight.sql
 -- The fixture denies anon all app table access and use of the blocking helper.
@@ -71,6 +93,11 @@ rollback;
 SQL
 sh "$work/run-local.sh" >/dev/null
 diff -u - "$work/results" <<'EXPECTED'
+STOP|existing_app_objects
+STOP|existing_app_objects
+READY|none
+STOP|existing_app_objects
+STOP|api_roles, auth.uid, auth.users, create_access
 PASS|none
 PASS|none
 PASS|none
@@ -80,4 +107,4 @@ FAIL|reports.policies, reports.schema
 FAIL|api_roles, comments.authenticated, comments.defaults, posts.authenticated, profiles.defaults
 PASS|none
 EXPECTED
-echo 'PASS hosted feed preflight on disposable PostgreSQL, including schema, grants and policy drift'
+echo 'PASS install readiness and hosted feed preflight on disposable PostgreSQL, including schema, grants and policy drift'
