@@ -52,12 +52,6 @@ dialog{width:min(420px,92%);color:white}
 dialog::backdrop{background:#000b;backdrop-filter:blur(8px)}
 label,input,select{display:block;width:100%;margin:10px 0}
 input,select{border-radius:10px}
-@media(max-width:760px){
-header{flex-wrap:wrap;gap:6px}nav{order:3;width:100%;justify-content:center}
-main{margin:10px auto}.grid{grid-template-columns:1fr}#today{display:none}
-#modes button{padding:14px;gap:14px;border-radius:16px}
-article{padding:20px 12px}#actions button{padding:14px}#log{padding:6px 12px}
-}
 #log,.brand,button{overflow-wrap:anywhere}#actions{flex-wrap:wrap}
 #intro{min-height:100svh;display:grid;place-content:center;justify-items:center;text-align:center;padding:32px 20px;background:radial-gradient(ellipse at 50% 28%,#52241660,transparent 52%),#090a0d}
 #splash h1{margin:24px 0 12px;font-size:clamp(44px,7vw,72px);letter-spacing:-.065em}
@@ -78,6 +72,7 @@ article{padding:20px 12px}#actions button{padding:14px}#log{padding:6px 12px}
 #google{background:white;color:#111}
 #apple{background:black;border-color:#555}
 #guest{background:transparent;color:#ffa37a}
+#signin button:disabled{background:#1c1d22;border-color:#383940;color:#afb1bb;-webkit-text-fill-color:currentColor;opacity:1;filter:none;cursor:not-allowed}
 #recap{max-width:720px}
 #cards{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));margin:22px 0}
 .metric{background:#191a1e;border-radius:18px;padding:18px 14px;display:grid;gap:8px}
@@ -125,8 +120,8 @@ nav #start svg{background:#ff7943;border-radius:50%;padding:4px;color:black;widt
 #previewPhoto{width:100%;height:156px;object-fit:contain}
 #postError{color:#ff946e}
 #recap button#done{background:#25262b;color:white}
-body:has(#app:not([hidden])){padding-bottom:calc(96px + env(safe-area-inset-bottom))}
-html{scroll-padding:96px 0 100px}
+body:has(#app:not([hidden])){padding-bottom:var(--tabs-space)}
+html{--tabs-space:calc(96px + env(safe-area-inset-bottom));scroll-padding-block:calc(96px + env(safe-area-inset-top)) var(--tabs-space)}
 body:has(dialog[open]){overflow:hidden}
 #app>header{position:sticky;top:0;z-index:7;padding-top:calc(12px + env(safe-area-inset-top));background:#0b0c0eef;backdrop-filter:blur(20px)}
 #profile,#bell{width:44px;height:44px;justify-content:center}
@@ -144,18 +139,151 @@ header{padding:13px 5%}
 nav button{flex:1;flex-direction:column;justify-content:center;gap:4px;font-size:11px;padding:7px 2px;max-width:110px}
 nav button.active{background:transparent}
 nav #start svg{margin-top:-10px}
-@media(max-width:650px){
-#welcome{gap:10px;margin:0;padding:14px 0}
-#welcome h1{font-size:24px}
-#goalRing{width:94px;padding:6px}
-#goalRing b{font-size:20px}
-#goalRing span{font-size:10px}
-#calendar{font-size:10px;letter-spacing:.7px}
-.numbers{grid-template-columns:repeat(2,1fr)}
-#title{font-size:22px}
-#log .row{gap:8px}
-#log .row button{padding:8px;font-size:12px}
-}
 #sync{text-align:right;margin:0 0 12px}
 #syncStatus{font-size:13px}
 #retrySync{padding:6px 12px}
+
+/* Cover touch devices in landscape as well as narrow windows. Labels use 14px. */
+@media(max-width:1024px),(any-pointer:coarse){
+  input,select,textarea,#composer textarea{font-size:max(16px,1rem)}
+}
+
+@media(max-width:760px),(max-width:1024px) and (max-height:520px){
+  html{
+    --gutter:max(16px,env(safe-area-inset-left),env(safe-area-inset-right));
+    --tabs-space:calc(84px + env(safe-area-inset-bottom));
+    scroll-padding-top:calc(78px + env(safe-area-inset-top))
+  }
+  #app>header{gap:6px;padding:calc(9px + env(safe-area-inset-top)) var(--gutter) 9px}
+  #app>nav{padding-inline:env(safe-area-inset-left) env(safe-area-inset-right)}
+  main{width:calc(100% - 2 * var(--gutter));margin:10px auto}
+  /* Scrolling a long sign-in form must not leave Home scrolled down. */
+  #intro{
+    height:100dvh;overflow-y:auto;align-content:safe center;grid-template-columns:minmax(0,1fr);
+    padding:max(24px,env(safe-area-inset-top)) var(--gutter) max(24px,env(safe-area-inset-bottom))
+  }
+  #signin{width:min(350px,100%);overflow-wrap:anywhere}
+  #splash p{text-wrap:balance}
+  #recap{padding-block:env(safe-area-inset-top) env(safe-area-inset-bottom)}
+  article,dialog,#profileSheet{padding:16px}
+  dialog{max-height:calc(100dvh - 2 * max(16px,env(safe-area-inset-top),env(safe-area-inset-bottom)));overscroll-behavior:contain}
+  dialog h2{margin:10px 0}
+  #form h2{margin-top:0}
+  #form button,#publish button{padding-inline:16px;min-height:44px}
+  #form button+button,#publish button+button{margin-left:4px}
+  input,select,textarea{min-width:0;max-width:100%;padding:10px 12px}
+  #photo{padding:10px 8px}
+
+  #welcome{gap:10px;margin:0;padding:6px 0}
+  #welcome h1{font-size:clamp(20px,6vw,25px);margin:5px 0}
+  #welcome p{font-size:13px;text-wrap:pretty}
+  #goalRing{width:clamp(80px,22vw,104px);padding:6px}
+  #goalRing b{font-size:clamp(17px,5vw,21px)}
+  #goalRing span{font-size:10px}
+  #calendar{font-size:10px;letter-spacing:.7px}
+  #overview>.row,#recent>.row{gap:8px;min-height:52px}
+  #title,#heading{font-size:21px;margin:10px 0}
+  #historyTab,#all{padding:10px 4px;min-height:44px;flex:none}
+  .grid,#modes{grid-template-columns:minmax(0,1fr)}
+  .grid{gap:14px;margin-bottom:8px}
+  #modes{gap:8px}
+  #modes button{padding:10px 12px;gap:12px;border-radius:16px}
+  #modes svg{width:42px;flex:none;padding:9px;border-radius:12px}
+  #modes span{font-size:13px;margin-top:2px;line-height:1.35}
+
+  /* Group the weekly chart with the goal above the session list on phones. */
+  #overview:has(#stats:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr);margin-bottom:8px}
+  #overview:has(#stats:not([hidden])) .grid{display:contents}
+  #stats{grid-row:1;display:grid;grid-template-columns:minmax(106px,36%) minmax(0,1fr);column-gap:12px;align-items:center;padding:14px;margin:8px 0}
+  #total{font-size:clamp(24px,7vw,32px);margin:6px 0 10px;overflow-wrap:anywhere}
+  #count{font-size:13px;margin:0;padding-top:8px}
+  #chart{grid-area:1 / 2 / 4;height:116px}
+  #chart div{position:relative}
+  /* Scale the 120px bars together and leave the weekday labels at full size. */
+  #chart i{position:absolute;bottom:100%;width:100%;margin-bottom:6px;transform:scaleY(.72);transform-origin:bottom}
+  #chart span{font-size:12px}
+
+  #dial{width:min(238px,100%)}
+  #actions{gap:8px}
+  #actions button{padding:13px 12px;min-height:44px}
+  #metrics .metric{padding:12px;gap:8px}
+  #analysis>.row{flex-wrap:wrap;gap:6px}
+  .numbers{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;overflow-wrap:anywhere}
+  .numbers article{padding:14px 10px}
+  .numbers b{font-size:clamp(22px,7vw,30px)}
+  #log{padding:4px 12px}
+  #log .row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 10px;padding:10px 0}
+  #log .row>div{display:contents}
+  #log br{display:none}
+  #log span{grid-area:2 / 1 / auto / -1}
+  #log .row button{padding:8px 10px;font-size:13px;min-height:38px}
+}
+
+@media(max-width:760px) and (min-height:810px){
+  #welcome{padding-block:12px}
+  #modes{gap:12px}
+  #modes button{padding-block:14px}
+}
+
+@media(max-width:520px){
+  #cards{grid-template-columns:minmax(0,1fr);gap:8px;margin:16px 0}
+  #cards .metric{display:flex;align-items:center;padding:12px}
+  .metric svg{flex:none}
+  .metric b{margin-left:auto;font-size:clamp(18px,5.5vw,22px)}
+}
+
+@media(max-width:760px) and (max-height:740px){
+  #app>header{padding-block:calc(7px + env(safe-area-inset-top)) 7px}
+  #app>nav{padding-block:4px calc(5px + env(safe-area-inset-bottom))}
+  main{margin-block:6px}
+  .mark{width:84px}
+  #splash h1{margin:16px 0 8px;font-size:38px}
+  #splash p{font-size:14px}
+  #signin{margin-top:8px}
+  #warning p{line-height:1.42;margin-block:12px}
+  #welcome{padding:2px 0}
+  #welcome p{line-height:1.35}
+  #overview>.row{min-height:44px}
+  #title{font-size:20px;margin:8px 0}
+  #modes{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #modes button{display:grid;grid-template-columns:28px 1fr;gap:4px 6px;font-size:14px;padding:8px;align-content:start}
+  #modes svg{width:28px;padding:5px;border-radius:8px}
+  #modes button div{display:contents}
+  #modes span{grid-column:1 / -1;margin:0;font-size:12px}
+  #modes b{display:none}
+  #stats{padding:10px 12px;margin:8px 0 2px}
+  #chart{height:102px}
+  #chart i{transform:scaleY(.6)}
+  #hero{padding:12px}
+  #return{margin-bottom:8px}
+  #dial{width:min(194px,100%)}
+  #time{font-size:48px}
+  #actions{margin-top:12px}
+}
+
+@media(min-width:520px) and (max-width:1024px) and (max-height:520px){
+  #intro:has(#signin:not([hidden])){grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:16px;padding-block:12px}
+  #signin{margin:0}
+  #signin button{margin:8px 0}
+  #signin h2,#authInfo{margin:6px 0}
+  #splash h1{font-size:38px}
+  .mark{width:84px}
+  /* In landscape the chart fills the space beside the greeting. */
+  #app>main:has(#stats:not([hidden])){display:grid;grid-auto-flow:dense;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px;align-items:center}
+  #overview:has(#stats:not([hidden])){display:contents}
+  #sync,#overview>.row,#modes,#recent{grid-column:1 / -1}
+  #welcome h1{font-size:21px}
+  #goalRing{width:80px}
+  #goalRing b{font-size:17px}
+  #stats{grid-row:auto;grid-template-columns:minmax(96px,36%) minmax(0,1fr);margin:4px 0}
+  #total{font-size:24px}
+  #modes{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+@media(pointer:coarse) and (min-width:761px) and (min-height:521px) and (max-height:820px){
+  #app>main{margin-block:16px}
+  #welcome{padding-block:6px;margin-bottom:8px}
+  #title{margin-block:12px}
+  #modes button{padding-block:12px}
+  #stats{padding:20px}
+}

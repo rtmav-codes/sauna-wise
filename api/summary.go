@@ -4,7 +4,8 @@ package handler
 import (
 	"net/http"
 	"os"
-	"saunawise/internal/summary"
+
+	"saunawise/summary"
 )
 
 var summaries = summary.Hosted(os.Getenv("OPENAI_API_KEY"), os.Getenv("SUPABASE_URL"), os.Getenv("SUPABASE_PUBLISHABLE_KEY"))

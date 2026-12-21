@@ -38,3 +38,8 @@
 .sw-zones [role=status] b {font-size:18px;color:var(--accent)}
 .sw-zones [role=alert]:empty {margin:0}
 .sw-zones .zone-clear {background:transparent;color:#e4e5e9;border-color:#70717a}
+@media(max-width:520px) {
+  .sw-zones {min-width:0}
+  .sw-zones .zone-row button {flex:auto}
+  .sw-zones .zone-row input {flex-grow:2}
+}

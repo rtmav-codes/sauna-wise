@@ -1,5 +1,7 @@
 # Testing the SaunaWise account feed
 
+Use a dedicated Supabase test project and **two browser profiles**. Start with the [migration](#one-time-migration) and [preflight](#read-only-hosted-preflight), verify the [Data API](#data-api-settings), then [test Google and Apple](#hosted-setup-for-a-separate-manual-run) before posting. Guest and iPhone feeds stay local.
+
 ## Local checks without accounts
 
 Run from the repository root. No dev server, provider credentials, devices or existing database are needed.
@@ -8,7 +10,7 @@ Run from the repository root. No dev server, provider credentials, devices or ex
 | --- | --- | --- |
 | `pnpm test:network` | Node 22.12+, installed dependencies and Chrome | Playwright renders [the account feed](../web/network.js) in offline browser contexts. The Supabase JS client sends queries to an in-memory mock. Two identities exercise visibility, follows, likes, comments, reports, blocking, pagination, delayed requests and failed saves. |
 | `pnpm test:db` | A non-root user with `initdb`, `pg_ctl` and `psql` on PATH, tested on PostgreSQL 17 | Applies the migration and runs [policy assertions](../supabase/tests/policies.sql) as `anon` and `authenticated` with three synthetic users. Local SQL supplies stand-ins for `auth.users` and `auth.uid()`. |
-| `sh tests/hosted-preflight.sh` | Same PostgreSQL tools as `test:db`, tested on 15 and 17 | Checks the hosted SQL against a clean migration and deliberately changed metadata. Requires no Node dependencies or hosted connection. |
+| `pnpm test:preflight` | Same PostgreSQL tools as `test:db`, tested on 15 and 17 | Runs [the local preflight test](../tests/hosted-preflight.sh) against a clean migration and deliberately changed metadata. No hosted connection. |
 | `pnpm test:stack` | Prerequisites for `test:network` and `test:db` plus `pg_config` and PostgREST | Runs the database checks, then invokes the [local integration harness](../tests/local-stack.mjs) against the same temporary cluster. |
 
 For the full test put [PostgREST](https://github.com/PostgREST/postgrest/releases) on PATH or run `POSTGREST=/absolute/path/to/postgrest pnpm test:stack`. The verified combination used PostgreSQL 17.9 and PostgREST 16.8. Both servers use private Unix sockets. Use a short checkout path if your OS reports that a socket path is too long.
@@ -17,12 +19,16 @@ Two isolated Chrome sessions use the production web build and Supabase JS client
 
 The [database runner](../supabase/tests/run-local.sh) disables TCP, uses a private Unix socket on port 55432 and removes the temporary cluster on exit. The [preflight test](../tests/hosted-preflight.sh) runs a copy of that runner with the same [fixture](../supabase/tests/local.sql). It checks the query in a [read-only transaction](https://www.postgresql.org/docs/17/sql-set-transaction.html) as both administrator and `anon`, then checks exact failures for deliberate changes that roll back locally. **Keep everything under `supabase/tests` and the shell test local.** The guest feed uses sample people and local storage. Passing guest tests does not verify account sharing.
 
+## One-time migration
+
+This is the **same database write** as in [sign-in setup](SIGN_IN.md#prepare-supabase). If already applied, skip to the preflight. Local tests leave the hosted project untouched.
+
+On a fresh, empty test project, the owner opens **SQL Editor → New query** and runs all of [20261221000000_social.sql](../supabase/migrations/20261221000000_social.sql) **once**, from `begin` through `commit`. This creates the eight tables, grants, helper and row level security policies. Keep `supabase/tests` local.
+
 ## Read-only hosted preflight
 
-Run this before creating any SaunaWise accounts. The only inputs are Dashboard SQL Editor access to a dedicated Supabase test project and the [preflight SQL](../supabase/checks/social_preflight.sql). No parameters, database connection string, API keys or user IDs go into the query.
-
-1. Confirm the test project in the Dashboard. It should contain no app data. On a fresh project, have the owner apply [the social migration](../supabase/migrations/20261221000000_social.sql) **once** as a separate setup operation. The migration changes the database.
-2. Open a new [SQL Editor](https://supabase.com/docs/guides/database/overview) query using the default database role and search path. Paste **only** [social_preflight.sql](../supabase/checks/social_preflight.sql) and run it in full. Its single `SELECT` reads only PostgreSQL catalogs. It skips app and Auth records and never calls the blocking helper.
+1. After the migration and **before the first web sign-in**, open a separate [SQL Editor](https://supabase.com/docs/guides/database/overview) query in the same project with the default database role and search path.
+2. Paste **only** [social_preflight.sql](../supabase/checks/social_preflight.sql) and run it in full. Its single `SELECT` reads only PostgreSQL catalogs. It needs no connection string, API keys or user IDs and never calls the blocking helper.
 3. Require exactly one row with `result` equal to `PASS` and `failed_checks` equal to `none`. On `FAIL`, an error or missing output, stop before sign-in. Check the selected project and compare the indicated settings with the migration. Have the owner resolve discrepancies and rerun the preflight. Avoid replaying the migration or widening grants to clear a failure.
 
 | Failure label | What to inspect |
@@ -35,14 +41,25 @@ Run this before creating any SaunaWise accounts. The only inputs are Dashboard S
 
 The check compares PostgreSQL's rendering of policy expressions. A different server version or search path can require review even for equivalent SQL. A pass covers the listed metadata only. It leaves other constraints, indexes, triggers, other exposed objects, actual user sessions and [Data API configuration](https://supabase.com/docs/guides/api/securing-your-api) unverified.
 
+## Data API settings
+
+After `PASS`, open **Integrations → Data API** in the same Supabase project.
+
+1. In **Overview**, confirm **Enable Data API** is on.
+2. In **Settings → [Exposed schemas](https://supabase.com/docs/guides/api/using-custom-schemas)**, include `public`. Keep `auth` and `sauna_private` unexposed. Preserve the migration's grants.
+3. Set **Max rows** to at least 500 and save. The [feed](../web/network.js) and [journal sync](../web/cloud.js) treat shorter pages of related rows as the end. Rerun the read-only check after any grant or policy changes.
+
 ## Hosted setup for a separate manual run
 
-After a pass, the operator needs the test build revision, two fresh browser profiles with separate storage, two disposable email identities, and a small synthetic PNG with no identifying content. Use the same isolated test project throughout. The following steps exercise hosted services and write test data.
+This run writes test data and checks project-wide totals. Keep it off production. Record the build revision and prepare two clean browser profiles (A and B) with separate storage and a small synthetic PNG.
 
-1. Enable the Data API. In [exposed schemas](https://supabase.com/docs/guides/api/using-custom-schemas), include `public` and keep `sauna_private` and `auth` out. Set the response limit to at least 500 rows. The [feed](../web/network.js) and [journal sync](../web/cloud.js) treat shorter pages of related rows as the end.
-2. Enable [email and password sign-in](https://supabase.com/docs/guides/auth/passwords). Use two confirmed test logins or [allow sign-ups](https://supabase.com/docs/guides/auth/general-configuration). Keep anonymous sign-ins off because [anonymous users also receive the authenticated role](https://supabase.com/docs/guides/database/postgres/row-level-security). The [built-in mail service](https://supabase.com/docs/guides/auth/auth-smtp) limits delivery to team addresses and has rate limits. Use test SMTP for other inboxes. Google and Apple have a [separate provider procedure](SIGN_IN.md).
-3. In Auth URL Configuration, set the Site URL and allow the exact [redirect URL](https://supabase.com/docs/guides/auth/redirect-urls). Use the browser build's HTTPS origin followed by `/`, or the [local Vite root](SIGN_IN.md#configure-a-hosted-test-project) including its trailing slash. Open confirmation links in the profile that began [PKCE](https://supabase.com/docs/guides/auth/sessions/pkce-flow).
-4. For the test build use `VITE_SUPABASE_URL` for the test project's HTTPS origin without a path and `VITE_SUPABASE_PUBLISHABLE_KEY` for that project's publishable key from [Connect](https://supabase.com/docs/guides/getting-started/api-keys). For local Vite, configure the ignored `web/.env.local` privately and restart `pnpm dev`. Hosted builds need both values at build time. [Vite exposes these variables to browsers](https://vite.dev/guide/env-and-mode). Never use secret or service-role keys. Keep project URLs and credentials out of commands, logs and evidence.
+1. In **Authentication → Sign In / Providers**, turn on [Allow new users to sign up](https://supabase.com/docs/guides/auth/general-configuration) for first-time accounts. Keep **Allow anonymous sign-ins** off because [anonymous users receive the authenticated role](https://supabase.com/docs/guides/database/postgres/row-level-security).
+2. Set [URL Configuration and provider callbacks](SIGN_IN.md#match-the-two-redirects) for the chosen project. Local web returns to `http://127.0.0.1:4317/`. The iPhone return `codes.rtmav.saunawise://login` belongs only in Supabase. For separate production checks the origin is `https://sauna-wise.vercel.app` and the web return is `https://sauna-wise.vercel.app/`. Both providers return to Supabase first.
+3. Complete the [Google](SIGN_IN.md#google) and [Apple](SIGN_IN.md#apple) console steps. Only the provider owner enters secrets in Supabase. Set [the web build's public values](SIGN_IN.md#supply-the-two-public-values) `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` from the test project.
+4. For local testing, restart `pnpm dev` and run [`pnpm check:oauth --local`](SIGN_IN.md#check-a-configured-build) in another terminal. It stops before consent.
+5. Choose **Continue with Google** in A and **Continue with Apple** in B. Use different verified emails because [Supabase can link providers with the same email](https://supabase.com/docs/guides/auth/auth-identity-linking). Complete consent in each original browser profile. Confirm the return to the original root and **two distinct users** under **Authentication → Users** before continuing.
+
+For a feed-only run, [web email](SIGN_IN.md#optional-web-email) also works. Use **Continue with email → Sign in with email** or **Create an account → Sign up with email** and confirm in the original browser profile. Record any skipped OAuth provider as untested.
 
 ## Two-account acceptance checklist
 
@@ -50,7 +67,7 @@ Wait for **Account synced** after profile and journal changes. Wait for **Updati
 
 ### Prepare the two journals
 
-1. In each browser choose **Continue with email → Sign in with email**, or **Create an account → Sign up with email** and confirm first. Choose Celsius, the default weekly goal of 3 and **Save preferences**. Both journals and feeds should be empty with no guest samples.
+1. Keep A and B signed into their respective accounts. In each browser choose Celsius and a weekly goal of 3, then **Save preferences**. Both journals and feeds should be empty with no guest samples.
 2. Use **Profile → Edit profile → Save changes**. Give A the display name `Alpha`, username `qa.alpha` and bio `Alpha bio`. Give B `Bravo`, `qa.bravo` and `Bravo bio`. Confirm **Private** on both profiles.
 3. For each row below choose **Home → Sauna → Log manually**, enter the values and choose **Save session**. For the unshared row use **Return to main menu**. For the others choose **Share workout**, check **ACCOUNT FEED**, select the audience explicitly and choose **Share to feed**. Attach the test PNG only to `A-open`.
 

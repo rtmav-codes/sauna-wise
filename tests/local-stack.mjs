@@ -42,7 +42,8 @@ const api = spawn(process.env.POSTGREST || 'postgrest', [], {
 let startupError
 api.on('error', error => { startupError = error })
 
-const origin = 'https://saunawise.test'
+// All requests are intercepted below, including the exact production return.
+const origin = 'https://sauna-wise.vercel.app'
 const endPoint = 'https://api.saunawise.test'
 const errors = []
 function session(id){
@@ -83,6 +84,7 @@ async function openAccount(browser,assets,index,provider){
   const credentials=session(users[index])
   const code=randomUUID()
   let challenge
+  let exchanges=0, failFirstLoad=index===0
   page.on('pageerror',error=>errors.push(error.message))
   await page.route('**/*',async route=>{
     const req=route.request(), url=new URL(req.url())
@@ -102,21 +104,36 @@ async function openAccount(browser,assets,index,provider){
       assert.equal(url.searchParams.get('provider'),provider.toLowerCase())
       assert.equal(url.searchParams.get('redirect_to'),origin+'/')
       challenge=url.searchParams.get('code_challenge')
-      return route.fulfill({status:302,headers:{location:origin+'/?code='+code}})
+      // Make the callback a new intercepted navigation. A followed HTTP
+      // redirect can bypass Playwright's route for the returning document.
+      const back=JSON.stringify(origin+'/?code='+code)
+      return route.fulfill({contentType:'text/html',body:'<script>location.replace('+back+')</script>'})
     }
     if(url.pathname==='/auth/v1/token'){
+      exchanges++
       const body=req.postDataJSON()
       assert.equal(body.auth_code,code)
       assert.equal(createHash('sha256').update(body.code_verifier).digest('base64url'),challenge)
       return route.fulfill({headers,json:credentials})
     }
     if(url.pathname==='/auth/v1/user')return route.fulfill({headers,json:credentials.user})
+    if(failFirstLoad&&url.pathname==='/rest/v1/profiles'){
+      failFirstLoad=false
+      return route.fulfill({headers,status:403,json:{message:'Database unavailable'}})
+    }
     if(url.pathname.startsWith('/rest/v1/'))return route.fulfill({headers,...await rest(req,url)})
     return route.abort()
   })
   await page.goto(origin)
   await click(page,'Continue with '+provider)
+  if(index===0){
+    await page.locator('#retryAccount').waitFor()
+    assert.match(await page.innerText('#authInfo'),/signed in, but your journal/)
+    assert.equal(page.url(),origin+'/')
+    await click(page,'Retry loading journal')
+  }
   await page.selectOption('[name=unit]','C')
+  assert.equal(exchanges,1,'Retry the journal without reusing the OAuth code')
   await page.fill('#form [name=nickname]',provider+' tester')
   await click(page,'Save preferences')
   await synced(page)
@@ -145,7 +162,7 @@ try {
       'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY':JSON.stringify('sb_publishable_'+randomUUID())},
     build:{write:false}})
   const assets=new Map(bundle.output.map(asset=>[asset.fileName,asset]))
-  browser=await chromium.launch({channel:'chrome'})
+  browser=await chromium.launch({channel:'chrome',args:['--host-resolver-rules=MAP * ~NOTFOUND']})
   const a=await openAccount(browser,assets,0,'Google')
   const b=await openAccount(browser,assets,1,'Apple')
   // Fail publishing once. Retry must reopen the feed and publish exactly once.

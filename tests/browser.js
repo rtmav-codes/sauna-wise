@@ -9,7 +9,8 @@ try {
     const errors=[]
     p.on('pageerror',e=>errors.push(e.message))
     await p.goto('http://127.0.0.1:4317')
-    await click('Continue with Apple')
+    await p.waitForSelector('#signin')
+    assert.ok(await p.isDisabled('#apple')&&await p.isDisabled('#google'))
     assert.match(await p.innerText('#authInfo'),/not configured/)
     await click('Continue as guest')
     await p.selectOption('[name=unit]','C')

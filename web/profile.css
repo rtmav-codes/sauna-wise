@@ -63,9 +63,19 @@ dialog.sw-profile .sw-bar button {font-size:23px;padding:0;width:44px}
 .sw-profile .sw-event p {margin:4px 0 0}
 .sw-profile button:disabled {opacity:.65;cursor:default}
 @media(max-width:520px) {
+  .sw-profile .sw-bar {gap:8px;margin-bottom:14px}
+  .sw-profile .sw-bar button {flex:none}
   .sw-profile .sw-badge {float:none;width:fit-content;margin-bottom:16px}
   .sw-profile .sw-portrait {width:60px}
-  .sw-profile .sw-actions button {padding-inline:6px}
-  .sw-profile .sw-stats {gap:4px}
+  .sw-profile .sw-identity {gap:10px}
+  .sw-profile .sw-identity h2 {font-size:21px}
+  #account .sw-actions button {padding-inline:6px}
+  .sw-profile .sw-actions,.sw-profile .sw-stats {margin-top:16px}
+  .sw-profile .sw-stats {gap:4px;padding-top:14px}
   .sw-profile .sw-stats span {font-size:12px}
+}
+@media(max-width:370px) {
+  .sw-profile .sw-stats {grid-template-columns:repeat(2,1fr);gap:12px}
+  .sw-profile .sw-photo .sw-portrait {width:48px}
+  .sw-profile .sw-photo button {padding-inline:8px;font-size:13px}
 }

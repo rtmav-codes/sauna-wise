@@ -53,6 +53,7 @@
   border-radius:10px;
   background:none;
 }
+.sw-feed .identity > div:not(.face) {min-width:0;overflow-wrap:anywhere}
 .sw-feed .face {
   width:40px;
   height:40px;
@@ -105,5 +106,19 @@
 .sw-feed dialog > button {margin:6px 6px 0 0}
 .sw-feed .summary {border-top:1px solid var(--edge);padding-top:14px}
 .sw-feed .thread {max-height:36dvh;overflow:auto;margin-bottom:18px;color:#bfc0cb;font-size:14px}
-.sw-feed input,.sw-feed textarea {width:100%;min-width:0;padding:12px;background:#0e0f12;border:1px solid #393a41;color:white;font:inherit;border-radius:14px}
+.sw-feed input,.sw-feed textarea {width:100%;min-width:0;padding:12px;background:#0e0f12;border:1px solid #393a41;color:white;font:inherit;font-size:max(16px,1rem);border-radius:14px}
 .sw-feed textarea {height:125px}
+@media(max-width:520px) {
+  .sw-feed .stream {gap:14px}
+  .sw-feed .actions {gap:8px;flex-wrap:wrap;margin-bottom:-4px}
+  .sw-feed button {min-height:44px}
+  .sw-feed form.line {gap:10px}
+  .sw-feed form input {margin:0}
+  .sw-feed dialog > button {max-width:calc(100% - 6px)}
+}
+@media(max-width:360px) {
+  .sw-feed .identity {gap:7px}
+  .sw-feed .face {width:36px;height:36px}
+  .sw-feed .line button:not(.plain,.identity) {padding-inline:10px}
+  .sw-feed .workout {padding:16px}
+}

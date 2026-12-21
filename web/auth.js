@@ -1,21 +1,20 @@
 import {createClient} from '@supabase/supabase-js'
 import {setupEmail} from './email.js'
+import {projectOrigin,validPublishableKey} from './provider-config.js'
 
-const url=import.meta.env.VITE_SUPABASE_URL?.trim()
+const url=projectOrigin(import.meta.env.VITE_SUPABASE_URL?.trim(),true)
 const key=import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim()
+// PKCE must finish in the browser and origin that created the verifier.
+// On production this is exactly https://sauna-wise.vercel.app/.
+const redirectTo=location.origin+'/'
 
 function configuredClient(){
-  if(!url||!/^sb_publishable_[\w-]+$/.test(key)||!window.isSecureContext)return null
+  if(!url||!validPublishableKey(key)||!window.isSecureContext)return null
   try{
-    const project=new URL(url)
-    const local=project.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(project.hostname)
-    if((project.protocol!=='https:'&&!local)||project.href!==project.origin+'/')return null
-    return createClient(project.origin,key,{auth:{flowType:'pkce',detectSessionInUrl:false}})
+    return createClient(url,key,{auth:{flowType:'pkce',detectSessionInUrl:false}})
   }catch{return null}
 }
 
-export const client=configuredClient()
-const auth=client?.auth
 const info=document.getElementById('authInfo')
 let leaving=false
 
@@ -25,20 +24,26 @@ function takeCallback(){
   const query=page.searchParams
   const hash=new URLSearchParams(page.hash.slice(1))
   const has=name=>query.has(name)||hash.has(name)
-  const failed=['error','error_code','error_description','access_token','refresh_token'].some(has)
-  if(!failed&&!has('code'))return null
+  const rejected=['error','error_code','error_description','error_uri','access_token','refresh_token',
+    'provider_token','provider_refresh_token','id_token','token_type','expires_in','expires_at']
+  const failed=rejected.some(has)
+  if(!failed&&!has('code')&&!has('sb_flow_id'))return null
   const codes=query.getAll('code')
-  const valid=!failed&&!hash.has('code')&&codes.length===1&&codes[0].trim()
-  for(const field of ['code','error','error_code','error_description','state','sb_flow_id',
-    'access_token','refresh_token','provider_token','provider_refresh_token','expires_in','expires_at','token_type']){
+  const flows=query.getAll('sb_flow_id')
+  const valid=!failed&&!hash.has('code')&&!hash.has('sb_flow_id')&&
+    codes.length===1&&/^\S+$/.test(codes[0])&&flows.length<=1
+  for(const field of ['code','state','sb_flow_id',...rejected]){
     query.delete(field)
   }
   page.hash=''
   history.replaceState(history.state,'',page)
-  return {code:valid?codes[0]:null}
+  return {code:valid?codes[0]:null,flowId:flows[0]}
 }
 
+// Clear callback parameters before the SDK initializes or the splash plays.
 const callback=takeCallback()
+export const client=configuredClient()
+const auth=client?.auth
 // Going Back from a provider can restore a frozen page with disabled buttons.
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload()})
 
@@ -50,18 +55,19 @@ export async function enter(open){
   const providers=['apple','google']
   if(!callback&&localStorage.getItem('sw.guest')==='yes')return open()
   if(!auth){
-    info.textContent='Local preview · Sign-in is not configured. Guest sessions stay in this browser.'
+    for(const provider of providers)document.getElementById(provider).disabled=true
+    info.textContent='Sign-in is not configured yet. Guest sessions stay in this browser.'
   }else if(callback&&!callback.code){
     info.textContent='Sign-in was canceled or unsuccessful. Try again or continue as guest.'
   }else{
     try{
       const {data:{session},error}=callback
-        ?await auth.exchangeCodeForSession(callback.code)
+        ?await auth.exchangeCodeForSession(callback.code,{flowId:callback.flowId})
         :await auth.getSession()
       if(error||(callback&&!session))throw error
       if(session){
         const {data:{user},error:invalid}=await auth.getUser()
-        if(invalid||!user?.id||user.id!==session.user?.id)throw invalid
+        if(invalid||!user?.id||user.is_anonymous||user.id!==session.user?.id)throw invalid
         localStorage.removeItem('sw.guest')
         auth.onAuthStateChange((event,current)=>{
           if(!leaving&&(event==='SIGNED_OUT'||current?.user?.id!==user.id))location.replace('/')
@@ -92,7 +98,8 @@ export async function enter(open){
       try{
         // The SDK builds the redirect locally, even for disabled providers.
         const response=await fetch(new URL('/auth/v1/settings',url),{
-          headers:{apikey:key},signal:AbortSignal.timeout(10000),cache:'no-store'
+          headers:{apikey:key},signal:AbortSignal.timeout(10000),cache:'no-store',
+          credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'
         })
         if(!response.ok)throw new Error()
         const {external}=await response.json()
@@ -102,7 +109,7 @@ export async function enter(open){
           return
         }
         signin.querySelector('form')?.reset()
-        const {error}=await auth.signInWithOAuth({provider,options:{redirectTo:location.origin+'/'}})
+        const {error}=await auth.signInWithOAuth({provider,options:{redirectTo}})
         if(error)throw error
       }catch{
         info.textContent='Sign-in could not start. Check your connection or continue as guest.'

@@ -2,6 +2,8 @@
 
 Personal iPhone, Apple Watch and web prototype for sauna, steam room, ice bath and Contrast sessions. Guest mode works without credentials. Billing is disabled.
 
+Open [SaunaWise on the web](https://sauna-wise.vercel.app/). For account testing, start with the [Google and Apple setup guide](docs/SIGN_IN.md). The web build enables sign-in when both public Supabase settings are present. Run `pnpm check:oauth --google` or `pnpm check:oauth --apple` to check the deployed provider handoff up to the consent screen.
+
 ## First Apple Watch test
 
 Start with the [iPhone and Watch SE walkthrough](docs/WATCH_TEST.md). It covers pairing, Developer Mode, signing, installation, a dry Contrast session and troubleshooting. Test at room temperature. [Apple advises against wearing the SE in a sauna or any Apple Watch in a steam room](https://support.apple.com/en-us/109522).
@@ -38,7 +40,7 @@ Open **Heart rate zones** under **Start** or **Insights** on iPhone or below the
 
 [Session summaries](docs/SUMMARIES.md) start with calculated facts. An iPhone with an imported [Gemma 3 270M IT model](docs/GEMMA.md) tries that first. Apple and Chrome on-device models can also generate recaps. Watch keeps the calculated result.
 
-**Optional OpenAI summaries** use the [Go backend](internal/summary). For local testing, start the API with `go run ./cmd/saunawise -env-file /absolute/path/to/private/.env` in a separate terminal, or supply `OPENAI_API_KEY` to the server process and run `pnpm dev:api`. Never include the key in web or app settings. In the local web app or iPhone simulator open a saved recap and choose **Summarize with OpenAI**. Only that explicit request shares timing facts. For physical iPhones and the hosted web app see [hosted setup](docs/SUMMARIES.md#hosted-web-and-physical-iphone).
+**Optional OpenAI summaries** use the [Go backend](summary). For local testing, start the API with `go run ./cmd/saunawise -env-file /absolute/path/to/private/.env` in a separate terminal, or supply `OPENAI_API_KEY` to the server process and run `pnpm dev:api`. Never include the key in web or app settings. In the local web app or iPhone simulator open a saved recap and choose **Summarize with OpenAI**. Only that explicit request shares timing facts. For physical iPhones and the hosted web app see [hosted setup](docs/SUMMARIES.md#hosted-web-and-physical-iphone).
 
 ## Reproduce the checks
 
@@ -48,14 +50,24 @@ Run commands from the repository root. All use local or synthetic data.
 | --- | --- |
 | `pnpm test` and `pnpm build` | JavaScript unit tests and production web build. |
 | `pnpm browser` and `pnpm test:social` | Mobile and desktop guest journeys. Keep `pnpm dev` running with provider variables unset. Requires Chrome. |
+| `pnpm test:mobile` | Touch layouts, safe areas, form text sizes and pinch zoom at 390×844 and 320×568. Use the guest dev server and Chrome. Set `MOBILE_SHOTS` to a directory to save screenshots. |
 | `pnpm test:auth`, `pnpm test:network`, `pnpm test:ai` | Isolated Chrome checks for auth, account feed and summary behavior. No dev server required. |
 | `pnpm test:zones` and `pnpm test:summary` | Isolated zone checks and a browser test of cloud consent, retry and display. The second command uses `pnpm dev` with a simulated API. |
-| `pnpm test:go` | Server input validation, session checks, rate limits, response filtering and credential isolation with stub transports. |
+| `pnpm test:go` | Server validation, session checks, rate limits, response filtering, credential isolation and a separate-module build like the Vercel function. |
 | `pnpm check:providers` and `pnpm test:preflight` | Offline provider settings check and local verification of the [read-only database preflight](supabase/checks/social_preflight.sql). |
 | `pnpm test:db` and `pnpm test:stack` | Disposable PostgreSQL policy checks. The second command adds two browsers, the Supabase client and PostgREST with simulated Auth. |
 | `pnpm test:swift` | Swift tests on Mac for zones, guest transfer, authentication and summaries. Append `ai --live` to probe the installed Apple model. |
 | `pnpm test:watch` | Unsigned generic iPhone and Watch timer builds, embedded app, identifiers, versions and linkage. Requires full Xcode with both SDKs. |
 | `pnpm test:iphone` | Zone editor, manual log and summary controls in a disposable iPhone simulator. Requires Xcode and an installed iOS runtime. The [optional live test](docs/SUMMARIES.md#verification) also calls the local Go backend. |
+
+### Mobile screenshots
+
+These guest sessions use synthetic data.
+
+| Viewport | Home | End of history |
+| --- | --- | --- |
+| 390 × 844 | [Weekly chart](docs/mobile/390x844-weekly-chart.png) | [Bottom tabs](docs/mobile/390x844-home-bottom.png) |
+| 320 × 568 | [Weekly chart](docs/mobile/320x568-weekly-chart.png) | [Bottom tabs](docs/mobile/320x568-home-bottom.png) |
 
 ## Later work
 

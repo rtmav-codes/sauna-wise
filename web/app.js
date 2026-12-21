@@ -92,8 +92,10 @@ async function openJournal(id){
       data=await remote.load(data)
     }catch{
       $('signin').hidden=false
-      $('authInfo').textContent='Unable to load your account. Check the connection or database configuration.'
-      $('guest').textContent='Sign out and retry'
+      $('authInfo').textContent='You’re signed in, but your journal couldn’t load. Check the connection or Supabase database setup.'
+      $('retryAccount').hidden=false
+      $('retryAccount').onclick=()=>location.replace('/')
+      $('guest').textContent='Sign out'
       $('guest').onclick=leave
       return
     }

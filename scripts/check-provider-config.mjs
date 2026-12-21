@@ -1,23 +1,9 @@
 // Offline only. Keep diagnostics independent of supplied values and URL parser errors.
-function projectOrigin(raw, web) {
-  // Inspect the input before URL normalization can hide userinfo or a path like /../.
-  if (!/^https?:\/\/[^/?#@\\\s%*]+\/?$/.test(raw)) return null
-  const url = URL.parse(raw)
-  if (!url) return null
-  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-  return url.protocol === 'https:' || (web && loopback) ? url.origin : null
-}
+import {projectOrigin, riskyViteName, validPublishableKey} from '../web/provider-config.js'
 
 function fail(message) {
   console.error(message)
   process.exitCode = 1
-}
-
-// Inspect only the names of extra settings. Never echo arbitrary names or values.
-function riskyViteName(name) {
-  if (/^VITE_.*OPENAI.*(KEY|TOKEN|SECRET)/i.test(name)) return true
-  if (!/^VITE_(SUPABASE|GOOGLE|APPLE)_/i.test(name)) return false
-  return /_(SECRET|SERVICE_ROLE|PRIVATE_KEY|SIGNING_KEY|P8|ACCESS_TOKEN|PASSWORD|DB_URL|DATABASE_URL|CREDENTIALS)(_|$)/i.test(name)
 }
 
 function checkPair(label, required) {
@@ -33,7 +19,7 @@ function checkPair(label, required) {
   }
 
   const origin = raw && projectOrigin(raw, web)
-  const validKey = /^sb_publishable_[A-Za-z0-9_-]+$/.test(key ?? '')
+  const validKey = validPublishableKey(key)
   if (!raw) fail(urlName + ' is missing or blank.')
   else if (!origin) fail(urlName + ' needs a bare HTTPS project origin.' +
     (web ? ' HTTP is allowed only for local loopback.' : ''))
@@ -63,7 +49,9 @@ if (extra.length || ![undefined, '--web', '--iphone', '--both'].includes(target)
   }
 
   console.log('Offline only. Verify these separately using docs/SIGN_IN.md')
-  console.log('[ ] Supabase project, signup policy, app redirects and web database access')
+  console.log('[ ] Supabase Site URL and hosted redirect https://sauna-wise.vercel.app/')
+  console.log('[ ] Add http://127.0.0.1:4317/ and codes.rtmav.saunawise://login for local and iPhone tests')
+  console.log('[ ] Supabase signup policy and web database access')
   console.log('[ ] Google web client, audience, scopes and callback')
   console.log('[ ] Apple eligibility, Services ID, return URL and secret renewal date')
   console.log('[ ] Provider toggles, cancel, retry, successful return and sign-out on each client')

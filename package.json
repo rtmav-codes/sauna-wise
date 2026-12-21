@@ -8,6 +8,7 @@
     "test": "node --test tests/*.test.js",
     "build": "vite build web",
     "browser": "node tests/browser.js",
+    "test:mobile": "node --test tests/mobile.js",
     "test:social": "node --test tests/feed.js tests/profile.js",
     "test:network": "node --test tests/network.js",
     "test:db": "sh supabase/tests/run-local.sh",
@@ -19,9 +20,10 @@
     "test:ai": "node tests/ai-browser.js",
     "test:summary": "node tests/summary-browser.js",
     "test:zones": "node tests/zones-browser.js",
-    "test:go": "go test ./...",
+    "test:go": "go test ./... && sh tests/go-handler.sh",
     "test:preflight": "sh tests/hosted-preflight.sh",
     "check:watch": "bash scripts/watch-preflight.sh",
+    "check:oauth": "node scripts/check-oauth.mjs",
     "check:providers": "node scripts/check-provider-config.mjs"
   },
   "devDependencies": {

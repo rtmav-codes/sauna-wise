@@ -4,10 +4,14 @@ import {mkdtemp,rm} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright-core'
 import {build} from 'vite'
+import {checkProvider, hostedSite} from '../scripts/check-oauth.mjs'
 
 const temp=await mkdtemp(resolve('tests/auth-browser.'))
 process.env.TMPDIR=temp
-const site='https://app.example.test/'
+// Chrome cannot resolve any host. Intercept the exact production origin so
+// tests catch an incorrect redirect without contacting a real project.
+const site=hostedSite
+assert.equal(site,'https://sauna-wise.vercel.app/')
 const project='https://auth.example.test'
 const key='sb_publishable_'+crypto.randomUUID()
 const user={id:crypto.randomUUID()}
@@ -41,8 +45,8 @@ try{
   page.setDefaultTimeout(5000)
   const errors=[],requests=[]
   page.on('pageerror',error=>errors.push(error.message))
-  let enabled=false,verified=true
-  await page.route('**/*',async route=>{
+  let enabled=false,verified=true,settingsOffline=false
+  const fixture=async route=>{
     const req=route.request(),url=new URL(req.url())
     if(url.origin+'/'===site){
       if(url.pathname==='/auth.js')return route.fulfill({body:script,contentType:'text/javascript'})
@@ -58,7 +62,10 @@ try{
     requests.push(path)
     if(path==='authorize')return route.fulfill({body:'Consent screen',contentType:'text/html'})
     if(req.headers().apikey!==key)errors.push('Missing publishable key')
-    if(path==='settings')return json({external:{apple:enabled,google:enabled}})
+    if(path==='settings'){
+      if(settingsOffline)return json({},503)
+      return json({external:{apple:enabled,google:enabled}})
+    }
     if(path==='signup'){
       if(url.searchParams.get('redirect_to')!==site||req.postDataJSON().code_challenge_method!=='s256')errors.push('Bad signup redirect or PKCE')
       return json(user)
@@ -76,9 +83,19 @@ try{
     if(path==='logout'&&url.searchParams.get('scope')==='local')return route.fulfill({status:204})
     errors.push('Unexpected request '+path)
     return route.abort()
-  })
+  }
+  await page.route('**/*',fixture)
+  async function probe(provider){
+    const target=await browser.newPage({serviceWorkers:'block'})
+    target.setDefaultTimeout(5000)
+    await target.route('**/*',fixture)
+    try{return await checkProvider(target,site,provider)}
+    finally{await target.close()}
+  }
+  assert.match(await probe('google'),/VITE_SUPABASE_URL/)
   await page.goto(site)
-  await page.click('#apple')
+  await page.waitForSelector('#signin')
+  assert.ok(await page.isDisabled('#apple')&&await page.isDisabled('#google'))
   assert.match(await page.innerText('#authInfo'),/not configured/)
   await page.click('#guest')
   assert.equal(await page.innerText('#leave'),'Guest')
@@ -88,7 +105,9 @@ try{
   assert.deepEqual(requests,[])
 
   script=await bundle(' '+project+'/ ')
-  for(const suffix of ['?code=a&code=b','?code=x#error=access_denied','?error_description=private','#access_token=private']){
+  for(const suffix of ['?code=a&code=b','?code=x#error=access_denied','?error_description=private',
+    '#access_token=private','?code=valid&provider_token=private','?code=valid&id_token=private',
+    '?code=valid&sb_flow_id=a&sb_flow_id=b','?code=valid#sb_flow_id=other','?provider_refresh_token=private']){
     await page.goto('about:blank')
     await page.goto(site+suffix)
     await page.waitForSelector('#signin')
@@ -98,7 +117,22 @@ try{
   await page.click('#apple')
   await page.getByText(/not enabled/).waitFor()
   assert.deepEqual(requests,['settings'])
+  assert.match(await probe('apple'),/Enable this provider/)
+  settingsOffline=true
+  await page.click('#google')
+  await page.getByText(/could not start/).waitFor()
+  assert.ok(await page.isEnabled('#apple')&&await page.isEnabled('#guest'))
+  settingsOffline=false
   enabled=true
+  for(const name of ['google','apple'])assert.equal(await probe(name),null)
+  assert.ok(requests.every(req=>req==='settings'),'Preflight must stop before consent')
+  // A different flow's code must not consume the last verifier.
+  await page.click('#google')
+  await page.waitForURL(project+'/auth/v1/authorize?**')
+  await page.goto(site+'?code=valid&sb_flow_id=wrong-flow-id')
+  await page.getByText(/could not finish/).waitFor()
+  assert.equal(page.url(),site)
+  assert.ok(!requests.includes('token'))
   await page.click('#google')
   await page.waitForURL(project+'/auth/v1/authorize?**')
   const query=new URL(page.url()).searchParams
@@ -114,6 +148,7 @@ try{
     await page.click('#'+provider)
     await page.waitForURL(project+'/auth/v1/authorize?**')
     assert.equal(new URL(page.url()).searchParams.get('provider'),provider)
+    assert.equal(new URL(page.url()).searchParams.get('redirect_to'),site)
     const start=requests.length
     await page.goto(site+'?code=valid')
     await page.waitForSelector('#leave')
@@ -144,7 +179,7 @@ try{
   await page.waitForSelector('#signin')
   assert.equal(requests.at(-1),'logout')
   assert.deepEqual(errors,[])
-  console.log('Browser sign-in checks passed')
+  console.log('Google and Apple checks passed at the intercepted production origin, including preflight, PKCE, cancellation, retry, sign-out and email.')
 }finally{
   await browser?.close()
   await rm(temp,{recursive:true,force:true})

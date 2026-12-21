@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"saunawise/internal/summary"
+	"saunawise/summary"
 )
 
 // Read only the named assignment. Never source the file, expand variables,

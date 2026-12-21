@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
+import {publicSettings} from '../web/provider-config.js'
 
 const script = fileURLToPath(new URL('../scripts/check-provider-config.mjs', import.meta.url))
 const origin = 'https://canary.example.test'
@@ -89,4 +90,19 @@ test('flags likely provider secrets in Vite by name without printing names or va
     assert.ok(!output.includes(name))
   }
   run({...web, UNRELATED_SECRET: 'canary', VITE_GOOGLE_CLIENT_ID: 'canary'}, 0)
+})
+
+test('the web build exposes only a validated public pair or guest mode', () => {
+  assert.equal(publicSettings({}), null)
+  assert.deepEqual(publicSettings({...web, VITE_UNRELATED: 'unrelated'}), {origin, key})
+  for (const env of [
+    {VITE_SUPABASE_URL: origin}, {VITE_SUPABASE_PUBLISHABLE_KEY: key},
+    {...web, VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_secret_canary'},
+    {...web, VITE_SUPABASE_URL: origin+'/auth/v1/callback'},
+    {...web, VITE_GOOGLE_CLIENT_SECRET: 'canary'},
+    {...web, VITE_APPLE_PRIVATE_KEY: 'canary'},
+    {...web, VITE_OPENAI_API_KEY: 'canary'}
+  ]) {
+    assert.throws(() => publicSettings(env), error => !error.message.includes('canary'))
+  }
 })
