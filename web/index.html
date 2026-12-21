@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0c0e">
+<title>SaunaWise</title>
+<link rel="stylesheet" href="style.css">
+<header><div class="brand"><svg viewBox="0 0 36 36" width="34" fill="none" stroke="#ff723d" stroke-width="4" stroke-linecap="round"><path d="M6 27Q10 22 6 17T6 7M17 31Q21 25 17 18T17 4M28 27Q32 22 28 17T28 7"/></svg>SaunaWise</div><nav><button id="home">Overview</button><button id="historyTab">History</button></nav><button id="profile">My profile</button></header>
+<main>
+<section id="overview">
+<div class="row"><h1>Start a session</h1><span id="today"></span></div>
+<div id="modes"></div>
+<div class="grid">
+<article id="hero">
+<svg id="waves" viewBox="0 0 700 320" preserveAspectRatio="none" aria-hidden="true"></svg>
+<div id="dial"><div><small id="phase"></small><strong id="time"></strong><span id="state"></span></div></div>
+<div id="actions"></div>
+</article>
+<article id="stats"><small>THIS WEEK</small><h2 id="total"></h2><div id="chart"></div><p id="count"></p></article>
+</div>
+<p id="notice"></p>
+</section>
+<div class="row"><h2 id="heading"></h2><button id="all">View all →</button></div>
+<div id="log"></div>
+</main>
+<dialog id="modal"><form id="form"></form></dialog>
+<script type="module" src="app.js"></script>
+</html>

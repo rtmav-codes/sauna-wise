@@ -1,0 +1,1 @@
+{"name":"saunawise","private":true,"type":"module","scripts":{"dev":"python3 -m http.server 4317 --bind 127.0.0.1 --directory web","test":"node --test tests/*.test.js"},"devDependencies":{"playwright-core":"^1.66.1"}}

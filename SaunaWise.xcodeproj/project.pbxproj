@@ -1,0 +1,395 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		080C07A153D608B8034EAFD3 /* SaunaWiseWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 3E2885CBA9737BBDCFE7CD96 /* SaunaWiseWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		3176E1AAF5F6D45332D97236 /* SaunaWise.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6487257E10913BD536803A2C /* SaunaWise.swift */; };
+		55343966F2A8A8E5C210AF72 /* SaunaWise.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6487257E10913BD536803A2C /* SaunaWise.swift */; };
+		6EBE052720F9CCB9E74385DF /* Health.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3426BCB026D86D59267AF406 /* Health.swift */; };
+		70ABD07961D6D6B754643B8A /* Health.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3426BCB026D86D59267AF406 /* Health.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		F7F0CD654AB03E093AF7C51A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 674B08CDF02F279898BE2FD5 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 29CA1AE646F084EE62D0103F;
+			remoteInfo = SaunaWiseWatch;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		1DD66671E671DB5949E76841 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				080C07A153D608B8034EAFD3 /* SaunaWiseWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		3426BCB026D86D59267AF406 /* Health.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Health.swift; sourceTree = "<group>"; };
+		3E2885CBA9737BBDCFE7CD96 /* SaunaWiseWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SaunaWiseWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		6487257E10913BD536803A2C /* SaunaWise.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaunaWise.swift; sourceTree = "<group>"; };
+		BD3383E6888B235F995AE776 /* SaunaWise.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SaunaWise.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		5C3D16E9DDE7DE0DB059CC73 = {
+			isa = PBXGroup;
+			children = (
+				94A3AFD16C9E602C475CD8D0 /* Apple */,
+				AAC9768D6346AAF52AF318EA /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		94A3AFD16C9E602C475CD8D0 /* Apple */ = {
+			isa = PBXGroup;
+			children = (
+				3426BCB026D86D59267AF406 /* Health.swift */,
+				6487257E10913BD536803A2C /* SaunaWise.swift */,
+			);
+			path = Apple;
+			sourceTree = "<group>";
+		};
+		AAC9768D6346AAF52AF318EA /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BD3383E6888B235F995AE776 /* SaunaWise.app */,
+				3E2885CBA9737BBDCFE7CD96 /* SaunaWiseWatch.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		29CA1AE646F084EE62D0103F /* SaunaWiseWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 86E7A52B88CE16AE0DB0DB7B /* Build configuration list for PBXNativeTarget "SaunaWiseWatch" */;
+			buildPhases = (
+				993ABDC95115FA82909B73C6 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SaunaWiseWatch;
+			packageProductDependencies = (
+			);
+			productName = SaunaWiseWatch;
+			productReference = 3E2885CBA9737BBDCFE7CD96 /* SaunaWiseWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
+		6763E700661F2F0133E70E74 /* SaunaWise */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DB9FDE7A005339961E702A02 /* Build configuration list for PBXNativeTarget "SaunaWise" */;
+			buildPhases = (
+				02D59A570B5ED047C0F5363B /* Sources */,
+				1DD66671E671DB5949E76841 /* Embed Watch Content */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C3BF0EAD48A9C9C5DAAE5432 /* PBXTargetDependency */,
+			);
+			name = SaunaWise;
+			packageProductDependencies = (
+			);
+			productName = SaunaWise;
+			productReference = BD3383E6888B235F995AE776 /* SaunaWise.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		674B08CDF02F279898BE2FD5 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+				};
+			};
+			buildConfigurationList = 77D38CEE709BC23E741CD0DD /* Build configuration list for PBXProject "SaunaWise" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 5C3D16E9DDE7DE0DB059CC73;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = AAC9768D6346AAF52AF318EA /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				6763E700661F2F0133E70E74 /* SaunaWise */,
+				29CA1AE646F084EE62D0103F /* SaunaWiseWatch */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		02D59A570B5ED047C0F5363B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6EBE052720F9CCB9E74385DF /* Health.swift in Sources */,
+				55343966F2A8A8E5C210AF72 /* SaunaWise.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		993ABDC95115FA82909B73C6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				70ABD07961D6D6B754643B8A /* Health.swift in Sources */,
+				3176E1AAF5F6D45332D97236 /* SaunaWise.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		C3BF0EAD48A9C9C5DAAE5432 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 29CA1AE646F084EE62D0103F /* SaunaWiseWatch */;
+			targetProxy = F7F0CD654AB03E093AF7C51A /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0094C2F7BBE318613C0E8F0C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				INFOPLIST_KEY_WKApplication = YES;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = codes.rtmav.SaunaWise;
+				PRODUCT_BUNDLE_IDENTIFIER = codes.rtmav.SaunaWise.watchkitapp;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
+		3599CD8616F3733E83055510 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_ENTITLEMENTS = SaunaWise.entitlements;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = SaunaWise;
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "View your latest heart rate, heart rate variability, cardio fitness and sleeping wrist temperature in SaunaWise.";
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		61F539E0B55B7C69587DA909 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = codes.rtmav.SaunaWise;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		BEBBA034A553D3A7B3A5A26B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				INFOPLIST_KEY_WKApplication = YES;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = codes.rtmav.SaunaWise;
+				PRODUCT_BUNDLE_IDENTIFIER = codes.rtmav.SaunaWise.watchkitapp;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		DF945C86E4A9B3DA31595D22 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = codes.rtmav.SaunaWise;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		ECF7BA32D8DDDAB01D9F7295 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_ENTITLEMENTS = SaunaWise.entitlements;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = SaunaWise;
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "View your latest heart rate, heart rate variability, cardio fitness and sleeping wrist temperature in SaunaWise.";
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		77D38CEE709BC23E741CD0DD /* Build configuration list for PBXProject "SaunaWise" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3599CD8616F3733E83055510 /* Debug */,
+				ECF7BA32D8DDDAB01D9F7295 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		86E7A52B88CE16AE0DB0DB7B /* Build configuration list for PBXNativeTarget "SaunaWiseWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BEBBA034A553D3A7B3A5A26B /* Debug */,
+				0094C2F7BBE318613C0E8F0C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		DB9FDE7A005339961E702A02 /* Build configuration list for PBXNativeTarget "SaunaWise" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				61F539E0B55B7C69587DA909 /* Debug */,
+				DF945C86E4A9B3DA31595D22 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 674B08CDF02F279898BE2FD5 /* Project object */;
+}
