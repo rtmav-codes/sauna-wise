@@ -116,6 +116,33 @@ enum HealthZoneTests {
         check(PulseReading.latest(in: recent, since: time(23), now: time(30)) == nil, "Empty after resume")
 
         let first = reading(9.51, at: 0)!
+        // Exercise the Watch timeline using the same offline inputs as the timer and recap.
+        var watch = WatchPulse()
+        var timer = Session(mode: .sauna, start: time(0))
+        watch.update(added: [], deleted: [], run: timer, now: time(1))
+        check(watch.points.isEmpty && watch.latest == nil, "No readings means an empty chart")
+        watch.update(added: [first], deleted: [], run: timer, now: time(1))
+        check(watch.points.map(\.bpm) == [first.bpm], "Show a single point without a made-up baseline")
+        timer.pause(at: time(10))
+        check(watch.bpm(since: timer.start, now: time(11)) == nil, "Paused chart hides the live value")
+        timer.start = time(20)
+        let late = reading(10, at: 5)!
+        watch.update(added: [fresh, first, late, reading(10, at: 10)!, reading(10, at: 9, end: 10)!] + recent,
+                     deleted: [], run: timer, now: time(30))
+        check(watch.points.map(\.elapsed) == [0, 1, 5, 10], "Sort and deduplicate by UUID, exclude pauses and future samples")
+        check(watch.points.map(\.connectsToPrevious) == [false, true, true, false], "Break the trace at resume")
+        check(watch.bpm(since: timer.start, now: time(30)) == fresh.bpm, "Match the fresh dial reading")
+        check(watch.bpm(since: timer.start, now: time(80)) == nil && watch.points.last?.bpm == fresh.bpm,
+              "Expire the live label without dropping historical points")
+        let gap = reading(10, at: 80)!
+        watch.update(added: [gap, reading(10, at: 81, source: "B")!], deleted: [late.id, recent[1].id],
+                     run: timer, now: time(82))
+        check(watch.points.map(\.elapsed) == [0, 1, 10, 70, 71], "Apply Health deletions and new readings")
+        check(watch.points.suffix(2).allSatisfy { !$0.connectsToPrevious }, "Break at a long gap or sensor change")
+        timer.pause(at: time(82))
+        watch.update(added: [], deleted: [], run: timer, now: time(90))
+        check(watch.points.last?.elapsed == 71 && watch.latest == nil, "Keep paused history on the frozen time axis")
+
         let records = [
             fresh, first, first, reading(9.51, at: 0)!, reading(90, at: 1, id: first.id)!,
             reading(10, at: 5)!, reading(20.5, at: 29)!,

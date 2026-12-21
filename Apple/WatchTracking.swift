@@ -8,15 +8,16 @@ extension Color {
 struct WatchTracking<Controls: View>: View {
     let run: Session
     let rounds: Int
-    let reading: PulseReading?
+    let pulse: WatchPulse
     @ViewBuilder let controls: () -> Controls
 
-    @State private var page = 0
-    @EnvironmentObject private var pulse: PulseSettings
+    private enum Page { case dial, heartRate, controls }
+    @State private var page = Page.dial
+    @EnvironmentObject private var settings: PulseSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private func show(_ index: Int) {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { page = index }
+    private func show(_ destination: Page) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { page = destination }
     }
 
     var body: some View {
@@ -29,15 +30,15 @@ struct WatchTracking<Controls: View>: View {
     }
 
     private func pages(size: CGSize) -> some View {
+        // Let the native vertical pager own both Digital Crown and swipe input.
         TabView(selection: $page) {
             Button {
-                show(1)
+                show(.controls)
             } label: {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let now = context.date
-                    let fresh = reading?.isFresh(since: run.start, now: now) == true
-                    WatchSessionDial(run: run, now: now, bpm: fresh ? reading?.bpm : nil,
-                                     cutoffs: pulse.cutoffs, rounds: rounds)
+                    WatchSessionDial(run: run, now: now, bpm: pulse.bpm(since: run.start, now: now),
+                                     cutoffs: settings.cutoffs, rounds: rounds)
                 }
                 .frame(width: size.width, height: size.height * 0.83)
                 .contentShape(Rectangle())
@@ -45,10 +46,19 @@ struct WatchTracking<Controls: View>: View {
             .buttonStyle(.plain)
             .padding(.top, size.height * 0.03)
             .accessibilityHint("Show session controls")
-            .tag(0)
+            .tag(Page.dial)
+
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                WatchHeartRateChart(run: run, now: context.date, pulse: pulse, cutoffs: settings.cutoffs) {
+                    show(.controls)
+                }
+            }
+            .frame(width: size.width * 0.82, height: size.height * 0.78)
+            .padding(.top, size.height * 0.06)
+            .tag(Page.heartRate)
 
             List {
-                Button { show(0) } label: {
+                Button { show(.dial) } label: {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         Label(clock(run.elapsed(context.date)), systemImage: "chevron.up")
                             .font(.headline.monospacedDigit())
@@ -58,7 +68,7 @@ struct WatchTracking<Controls: View>: View {
                 .accessibilityHint("Return to session dial")
                 controls()
             }
-            .tag(1)
+            .tag(Page.controls)
         }
         .tabViewStyle(.verticalPage)
     }

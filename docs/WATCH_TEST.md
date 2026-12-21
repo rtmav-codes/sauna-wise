@@ -53,7 +53,7 @@ Check [Apple’s pairing chart](https://support.apple.com/en-us/118490) alongsid
 
 1. Start with both timers idle. Note recent Contrast rows on the Watch and in **Insights → History** on iPhone. Use a distinct start minute for each run. Leave the iPhone timer idle throughout.
 2. On Watch choose **Contrast**, set **1** round and tap **Start timer**. Read **Leave your phone outside** and tap **I understand, start timer**. The black dial with ice-blue markings should appear at the top without scrolling. Check the centered total, **Sauna**, stage 1 of 2 and the stage clock. The TimerOnly session screen must never show a numeric pulse or a **Read heart rate** button.
-3. Tap the dial or turn the Digital Crown to reach the controls. Tap the blue elapsed time to return to the dial. Try both directions, then open **Heart rate zones**, wait a few seconds and go back. The same timer should have advanced by the time away. Check that no synthetic reading appears on the dial.
+3. Turn the Digital Crown down one page to **Heart Rate**. Expect **No readings yet** on an empty grid with the elapsed time advancing. Return to the dial and swipe up to check the same page. Continue down to controls or tap **Controls**. Tap the blue elapsed time to return directly to the dial. Tapping the dial still jumps to controls. Open **Heart rate zones**, wait a few seconds and go back. The timer should advance without showing any preview readings.
 4. Tap **Pause** and confirm **Next stage** is disabled. Tap the blue elapsed time to return to the dial. Check that the total and stage clocks hold for five seconds. Tap the dial again, choose **Resume** and check both clocks continue from the held times, excluding the pause.
 5. Tap **Next stage**. Verify **Ice bath**, stage 2 of 2 and a stage clock starting near zero. The center total keeps counting. There should be no further **Next stage** button. Let the total cross a minute boundary and check that neither clock resets. Lower and raise your wrist, then return to the app if needed. The clocks should reflect the time away.
 6. Tap **Finish and save** once. Note the save time. Record the Watch recap total and stage durations in order (flame, snowflake). Tap **Return to main menu**. Find the new row under **History** and note its start time.
@@ -64,6 +64,13 @@ Compare corresponding clocks across devices. Each clock drops fractional seconds
 Only completed Watch guest records queue for the iPhone guest journal. Timers run independently. There is no live control, reverse history sync, signed-in import or web delivery. The phone acknowledges new and duplicate records by session ID. The UI shows no receipt status, so a single matching row verifies the visible result only.
 
 ## Check the layout on both Watch sizes
+
+These regular-build simulator captures show a running session before requesting heart rate access.
+
+| Watch | First page | Second page |
+| --- | --- | --- |
+| SE 40 mm | [Dial](design/watch-heart-rate/se-dial.png) | [Heart rate](design/watch-heart-rate/se-chart.png) |
+| Ultra 49 mm | [Dial](design/watch-heart-rate/ultra-dial.png) | [Heart rate](design/watch-heart-rate/ultra-chart.png) |
 
 Compare the TimerOnly simulator screenshots for the [40 mm SE](design/watch-se.png), [49 mm Ultra](design/watch-ultra.png) and [paused Ice bath stage](design/watch-paused.png). These use synthetic local sessions. The center shows total elapsed time. The inner marks count through each minute. The lower left shows the stage timer in Contrast and total seconds in a single-mode session. The dash means no recent heart reading is available.
 
@@ -76,8 +83,8 @@ In a separate dry **Sauna** timer, verify a single stage, no **Next stage**, and
 Use the regular **SaunaWise** and **SaunaWiseWatch** schemes with HealthKit provisioning. Stay dry at room temperature. [SaunaWise reads Apple Health snapshots](../WEARABLES.md) while the timer is visible and the app is active. It starts no workout, so a short run may yield no samples. Offline tests and simulator layouts cannot establish sensor behavior or paired delivery.
 
 1. Start a dry timer after a fresh launch. Before requesting access, check the dial and controls with no numeric pulse. Try **Read heart rate** with access declined and allowed in separate runs. A completed request alone does not establish read access. With no eligible reading, expect a blank or unavailable state. Never accept zero, a preview value, an old menu reading or a claim that permission was denied based on missing data.
-2. With access enabled, leave the dial visible for several polls (about ten seconds apart). If a reading appears, compare it with the heart rate details. Check the source and time because consecutive samples can have the same bpm. Scroll to the controls and back. The timer should keep running. A stage switch alone leaves the active interval open.
-3. Pause while a reading is visible. The number must disappear immediately. Resume and check that a reading from before resume cannot return.
+2. In the run with access allowed, open the chart. If Health delivers readings, verify that the first point appears on its own and later points appear without changing pages. Compare the current value with the dial and check the source and timestamp in controls. A stage change keeps the same time axis. Repeat navigation with Reduce Motion enabled.
+3. Pause while a reading is visible. The current value should disappear immediately. The chart should retain earlier points and hold its elapsed time. Resume and check that the live value requires a new reading and that the line breaks at the pause.
 4. Separately, leave the timer running. During a gap in readings, check that an expired value disappears and stays gone on return from the background. The details show the sample’s **end** time. The offline health test checks the exact rule using its **start** time. A sample must start at or after the latest start or resume, be less than 60 seconds old and have ended by now.
 5. Record which cases you observed without recording bpm or other health data. Mark any unobserved fresh reading or expiry case **untested**. Health readings stay out of the guest transfer, so compare only the clocks across devices.
 

@@ -24,11 +24,15 @@
 		710FB68B7ABC1CEF9E430406 /* CloudSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F781576F07174BA5ABD714 /* CloudSummary.swift */; };
 		769EF55C42748ECE5CD43A1F /* WatchSessionDial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D7649D5336EA6693F811419 /* WatchSessionDial.swift */; };
 		839BFD21481508B81E34AEFF /* WatchTracking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 119C532BBEDE64B1AD60FE07 /* WatchTracking.swift */; };
+		8746A0B92F7956AE6D443700 /* WatchHeartRateChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5B7F08140957D05DF13C41E /* WatchHeartRateChart.swift */; };
 		8920494068D075031ADA0917 /* CloudSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F781576F07174BA5ABD714 /* CloudSummary.swift */; };
 		89C061DA2A2EB605CB8F0BCB /* WatchTracking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 119C532BBEDE64B1AD60FE07 /* WatchTracking.swift */; };
+		8B0AA0C30099DD2D6095FA78 /* WatchPulse.swift in Sources */ = {isa = PBXBuildFile; fileRef = B751062CA5B820E737E8E58C /* WatchPulse.swift */; };
 		9A8C3B7558F3ED97DA2CBEE4 /* Gemma.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBDF7F9ABB803A0997A27669 /* Gemma.swift */; };
 		9AA23CC24A68F296964D174E /* ZoneViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE7D7969CE2B64AE6D0A514 /* ZoneViews.swift */; };
 		A4097E82BF229FAC679359F6 /* Recap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B4613EBE296A6549372E044 /* Recap.swift */; };
+		AFF124C6A4E2FC0AAC2AEF84 /* WatchPulse.swift in Sources */ = {isa = PBXBuildFile; fileRef = B751062CA5B820E737E8E58C /* WatchPulse.swift */; };
+		BDDF4199642A2FBBCD76EB0E /* WatchHeartRateChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5B7F08140957D05DF13C41E /* WatchHeartRateChart.swift */; };
 		D018C3A3D6EA11FFC5C8D81D /* ZoneViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE7D7969CE2B64AE6D0A514 /* ZoneViews.swift */; };
 		EFC428E8199B06A2C6673181 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6526F394585DC1110462643F /* Session.swift */; };
 		FDD091E753DC95F20AE26586 /* SummaryPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DF0F49E524525C9024E5BF0 /* SummaryPanel.swift */; };
@@ -78,7 +82,9 @@
 		6487257E10913BD536803A2C /* SaunaWise.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaunaWise.swift; sourceTree = "<group>"; };
 		6526F394585DC1110462643F /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
 		8B4613EBE296A6549372E044 /* Recap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recap.swift; sourceTree = "<group>"; };
+		A5B7F08140957D05DF13C41E /* WatchHeartRateChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchHeartRateChart.swift; sourceTree = "<group>"; };
 		A5D1EC4AE6E36C4D7E052E76 /* RecapAndZoneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecapAndZoneTests.swift; sourceTree = "<group>"; };
+		B751062CA5B820E737E8E58C /* WatchPulse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchPulse.swift; sourceTree = "<group>"; };
 		BD3383E6888B235F995AE776 /* SaunaWise.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SaunaWise.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E8B5B472FBD9EEEE9F382354 /* SaunaWiseUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SaunaWiseUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		FBDF7F9ABB803A0997A27669 /* Gemma.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Gemma.swift; sourceTree = "<group>"; };
@@ -133,6 +139,8 @@
 				6487257E10913BD536803A2C /* SaunaWise.swift */,
 				6526F394585DC1110462643F /* Session.swift */,
 				1DF0F49E524525C9024E5BF0 /* SummaryPanel.swift */,
+				A5B7F08140957D05DF13C41E /* WatchHeartRateChart.swift */,
+				B751062CA5B820E737E8E58C /* WatchPulse.swift */,
 				4D7649D5336EA6693F811419 /* WatchSessionDial.swift */,
 				119C532BBEDE64B1AD60FE07 /* WatchTracking.swift */,
 				0BD5F35B52B59B39B3EA06E4 /* Welcome.swift */,
@@ -260,6 +268,8 @@
 				55343966F2A8A8E5C210AF72 /* SaunaWise.swift in Sources */,
 				6CF38F7DAC67AE43D7DF7761 /* Session.swift in Sources */,
 				1F11666038BB9B0C458BFC0B /* SummaryPanel.swift in Sources */,
+				8746A0B92F7956AE6D443700 /* WatchHeartRateChart.swift in Sources */,
+				8B0AA0C30099DD2D6095FA78 /* WatchPulse.swift in Sources */,
 				2F73179C2C2A412165933EF0 /* WatchSessionDial.swift in Sources */,
 				89C061DA2A2EB605CB8F0BCB /* WatchTracking.swift in Sources */,
 				43182979509250C61119BCF3 /* Welcome.swift in Sources */,
@@ -286,6 +296,8 @@
 				3176E1AAF5F6D45332D97236 /* SaunaWise.swift in Sources */,
 				EFC428E8199B06A2C6673181 /* Session.swift in Sources */,
 				FDD091E753DC95F20AE26586 /* SummaryPanel.swift in Sources */,
+				BDDF4199642A2FBBCD76EB0E /* WatchHeartRateChart.swift in Sources */,
+				AFF124C6A4E2FC0AAC2AEF84 /* WatchPulse.swift in Sources */,
 				769EF55C42748ECE5CD43A1F /* WatchSessionDial.swift in Sources */,
 				839BFD21481508B81E34AEFF /* WatchTracking.swift in Sources */,
 				336135C52168151C0351D5EC /* Welcome.swift in Sources */,
