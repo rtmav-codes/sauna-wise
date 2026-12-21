@@ -48,6 +48,10 @@ check_app() {
   local app=$1 plist="$1/Info.plist" executable
   expect "$plist" DTPlatformName "$2"
   expect "$plist" MinimumOSVersion "$3"
+  expect "$plist" CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName AppIcon
+  [[ -s "$app/Assets.car" ]] || fail "Missing compiled icons in $app"
+  expect "$app/PrivacyInfo.xcprivacy" NSPrivacyAccessedAPITypes.0.NSPrivacyAccessedAPIType NSPrivacyAccessedAPICategoryUserDefaults
+  expect "$app/PrivacyInfo.xcprivacy" NSPrivacyAccessedAPITypes.0.NSPrivacyAccessedAPITypeReasons.0 CA92.1
   executable=$(plutil -extract CFBundleExecutable raw "$plist")
   [[ -x "$app/$executable" ]] || fail "Missing executable in $app"
   [[ ! -e "$app/_CodeSignature" && ! -e "$app/embedded.mobileprovision" ]] || fail "Signed or provisioned $app"
