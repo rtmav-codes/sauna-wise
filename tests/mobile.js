@@ -97,7 +97,8 @@ for (const [width, height] of [[390, 844], [320, 568]]) {
     await page.goto(origin)
     await page.waitForSelector('#guest')
     const viewport = await page.locator('meta[name=viewport]').getAttribute('content')
-    assert.doesNotMatch(viewport, /(?:minimum|maximum)-scale\s*=|user-scalable\s*=\s*(?:no|false|0)/i)
+    assert.match(viewport, /maximum-scale\s*=\s*1/)
+    assert.match(viewport, /user-scalable\s*=\s*no/)
     await check('Sign in')
     // Keep the guest choice and logo in the same shot on short screens.
     await page.locator('#guest').evaluate(el => {
@@ -237,7 +238,7 @@ for (const [width, height] of [[390, 844], [320, 568]]) {
     await cdp.send('Input.synthesizePinchGesture', {
       x: width / 2, y: height / 2, scaleFactor: 1.5, gestureSourceType: 'touch'
     })
-    if (await page.evaluate(() => visualViewport.scale <= 1)) issues.push('Pinch zoom blocked')
+    if (await page.evaluate(() => visualViewport.scale > 1)) issues.push('Pinch zoom still enabled')
     assert.deepEqual(issues, [])
   })
 }

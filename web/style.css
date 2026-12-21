@@ -146,8 +146,8 @@ nav #start svg{margin-top:-10px}
 /* Cover touch devices in landscape as well as narrow windows. Labels use 14px. */
 @media(max-width:1024px),(any-pointer:coarse){
   input,select,textarea,#composer textarea,[contenteditable="true"]{font-size:max(16px,1rem)}
-  /* Stop double-tap zoom on mobile screens. Pinch zoom stays available. */
-  html,body{touch-action:manipulation}
+  /* Stop double-tap and pinch zoom on mobile screens. */
+  html,body{touch-action:pan-x pan-y}
 }
 
 @media(max-width:760px),(max-width:1024px) and (max-height:520px){

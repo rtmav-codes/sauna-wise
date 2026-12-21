@@ -512,8 +512,8 @@ footer.bar {
   @keyframes rise { from { opacity: 0; transform: translateY(1rem) } }
 }
 
-/* Stop focus zoom and double-tap zoom on mobile landing screens. Pinch zoom stays available. */
+/* Stop focus zoom, double-tap zoom, and pinch zoom on mobile landing screens. */
 @media (max-width: 1024px), (any-pointer: coarse) {
   input, select, textarea { font-size: max(16px, 1rem); }
-  html, body { touch-action: manipulation; }
+  html, body { touch-action: pan-x pan-y; }
 }
