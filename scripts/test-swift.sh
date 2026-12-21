@@ -36,6 +36,6 @@ if [ "$suite" = all ] || [ "$suite" = auth ]; then
     "$work/check"
 fi
 if [ "$suite" = all ] || [ "$suite" = ai ]; then
-    compile Apple/Session.swift Apple/Recap.swift tests/ai.swift
+    compile Apple/Session.swift Apple/Recap.swift Apple/CloudSummary.swift Apple/Gemma.swift tests/ai.swift tests/summary-request.swift
     "$work/check" "$@"
 fi

@@ -20,11 +20,13 @@ import FoundationModels
         return RecapAnalysis(record: record, history: history, format: clock)
     }
 
-    static func main() async {
+    static func main() async throws {
         let first = example(.sauna, 65, [])
         let shorter = example(.contrast, 540, [600, 720])
         let longer = example(.ice, 130.01, [129.99])
         let matched = example(.steam, 600.01, [600.99])
+        try await checkSummaryRequests(longer)
+        try await checkModelImport()
         precondition(first.count == 1 && first.facts.contains("first recorded sauna"))
         precondition(shorter.count == 3 && shorter.facts.contains("02:00 shorter than your previous average of 11:00"))
         precondition(longer.facts.contains("00:01 longer than your previous average of 02:09"))

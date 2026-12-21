@@ -6,7 +6,9 @@ import {modes,phases,elapsed,clock,week} from './model.js'
 import {enter,leave,client} from './auth.js'
 import {createCloud} from './cloud.js'
 import {renderNetwork} from './network.js'
-import {analytics,summarize} from './analytics.js'
+import {analytics,summarize,localSummaryServer,openAIRecap} from './analytics.js'
+import {renderZones} from './zones.js'
+import './zones.css'
 const $=id=>document.getElementById(id)
 const colors=['#ff7943','#bd9cff','#60cdff','#88e9be']
 const paths=['M5 22Q9 18 5 13T5 4M12 20Q16 16 12 11T12 2M19 22Q23 18 19 13T19 4','M2 8H16Q23 8 20 3Q17 1 16 4M2 12H20M2 16H13Q20 16 17 21Q14 23 13 20','M12 2V22M3 7L21 17M3 17L21 7M9 4L12 7L15 4M9 20L12 17L15 20','M3 12A9 9 0 0 1 20 8L20 3M20 8H15M21 12A9 9 0 0 1 4 16V21M4 16H9']
@@ -125,6 +127,7 @@ for(const [id,path] of Object.entries(tabs)){
   document.querySelector('nav').append(button)
 }
 function navigate(next){
+  summaryRequest?.abort()
   tab=next
   setup=false
   $('recap').hidden=true
@@ -274,6 +277,7 @@ function render(){
   $('historyTab').hidden=setup||!!r
   $('stats').hidden=!!r||!dashboard
   $('tracking').hidden=!r
+  renderZones($('zones'),{storageKey,run:r,mode})
   $('overview').classList.toggle('single',!dashboard&&!r)
   document.documentElement.style.setProperty('--accent',colors[0])
   if(tab==='feed'&&cloud)return showNetwork()
@@ -372,7 +376,11 @@ function shareWorkout(item){
   if(data.posts.some(post=>post.date===item.date))navigate('feed')
   else compose(item,data,save,()=>navigate('feed'))
 }
+let summaryRequest
 async function showRecap(item){
+  summaryRequest?.abort()
+  const request=new AbortController()
+  summaryRequest=request
   $('shareSession').onclick=()=>shareWorkout(item)
   const stats=analytics(item,data.log)
   $('app').hidden=true
@@ -387,11 +395,36 @@ async function showRecap(item){
   }
   $('source').textContent='Session analysis · Calculated locally'
   $('insight').textContent=stats.facts
+  const option=$('cloudSummary'), send=$('askOpenAI'), status=$('summaryStatus')
+  option.hidden=!localSummaryServer()&&!userId
+  option.open=false
+  status.textContent=''
+  send.disabled=false
+  let sent=false
+  send.onclick=async()=>{
+    if(request.signal.aborted||send.disabled)return
+    sent=true
+    send.disabled=true
+    status.textContent='Generating a summary…'
+    try{
+      const text=await openAIRecap(item,stats,{client,userId,signal:request.signal})
+      if(request.signal.aborted)return
+      $('source').textContent='✦ AI summary · OpenAI'
+      $('insight').textContent=text
+      option.hidden=true
+    }catch(error){
+      if(request.signal.aborted)return
+      status.textContent=error.status===401?'Sign in again to use cloud summaries.':
+        error.status===429?'Please wait a minute before trying again.':
+        'Cloud summary unavailable. Your saved session is unchanged.'
+      send.disabled=false
+    }
+  }
   $('result').focus()
   window.scrollTo(0,0)
   try{
     const summary=await summarize(item,stats)
-    if(summary&&!$('recap').hidden&&data.log[0]===item){
+    if(summary&&!sent&&!request.signal.aborted&&!$('recap').hidden&&data.log[0]===item){
       $('source').textContent='✦ AI summary · On device'
       $('insight').textContent=summary
     }

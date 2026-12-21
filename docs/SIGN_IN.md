@@ -1,64 +1,101 @@
 # SaunaWise sign-in
 
-**Continue as guest** works without a Supabase project. Leave the variables below unset and use `pnpm dev` at `http://127.0.0.1:4317/` or run the iPhone app. Guest journals stay local. The Watch uses guest mode and sends completed sessions to the paired iPhone guest journal.
+**Continue as guest** works with all four settings unset. Open `http://127.0.0.1:4317/` after `pnpm dev` or use the iPhone app. Guest journals stay local. The Watch sends completed guest sessions to the paired iPhone guest journal. Signing in never imports guest sessions.
 
-Both clients use browser-based Google and Apple OAuth through Supabase with [PKCE](https://supabase.com/docs/guides/auth/sessions/pkce-flow). Only signed-in **web** accounts sync. The iPhone selects a separate local journal by Supabase user ID, discards tokens and requires sign-in after relaunch. Signing in never imports guest sessions.
+[Web](../web/auth.js) and [iPhone](../Apple/Welcome.swift) both use browser OAuth with [Supabase PKCE](https://supabase.com/docs/guides/auth/sessions/pkce-flow). One Google **Web application** client and one Apple **Services ID** cover both. Only signed-in web journals sync. The iPhone selects a local journal by Supabase user ID. When [hosted summaries](SUMMARIES.md) are configured, it holds the access token in memory until sign-out or app exit. It discards refresh tokens. Sign in again after expiry or relaunch.
 
 ## Test without accounts
 
-Run these checks from the repository root with dependencies installed. Neither check needs provider credentials, a device or a running server.
+From the repository root with Node 22.12+, run the [offline checker](../scripts/check-provider-config.mjs) and its [synthetic tests](../tests/provider-config.test.js). Neither needs dependencies, files containing settings, a server or a device.
 
-- `node tests/auth.js` runs the real web auth module and Supabase SDK in Chrome. Vite builds in memory with environment files disabled. The test intercepts browser requests and supplies synthetic responses.
-- On a Mac with Xcode, `pnpm test:swift auth` exercises the iPhone request and callback code with a stubbed URL session. It skips the system browser UI.
+```sh
+node scripts/check-provider-config.mjs
+node --test tests/provider-config.test.js
+```
+
+The checker uses only the process environment. It never loads environment files, reads Xcode schemes, prints values or contacts Supabase. With no flags, a completely absent pair passes as guest mode. An incomplete, blank or malformed pair fails. Append `--web`, `--iphone` or `--both` to require the selected settings in this shell. Supply no values as arguments. Exit codes are `0` for success, `1` for configuration errors and `2` for invalid arguments.
+
+- Two configured clients must use the same normalized origin for a joint check. Check intentional aliases separately. Different publishable keys trigger a reminder to verify project ownership.
+- Web checks also flag some obvious private provider variable names under `VITE_`. Review all build inputs separately. Passing checks establish format only. They cannot verify matching keys, provider settings, redirects, database access or a deployed build.
+- With project dependencies and Chrome, `node tests/auth.js` exercises the web SDK against intercepted responses. On a Mac with Xcode, `pnpm test:swift auth` exercises iPhone requests and callback parsing with a stubbed session. Neither exercises provider consent.
 
 ## Configure a hosted test project
 
-Use these steps only for live testing. Replace every angle-bracket placeholder. Use a dedicated test project and synthetic journals.
+These are manual steps for authorized owners. Use an isolated test project and synthetic journals. Replace angle-bracket placeholders. Google can proceed independently while the team checks [Apple eligibility](#apple).
 
-1. In Supabase, open **Connect** and copy the project URL, normally `https://<project-ref>.supabase.co`. Copy a **Publishable key** from **Settings → API Keys**. Both clients expect the current `sb_publishable_` format. Keep secret keys, legacy `service_role` keys, OAuth client secrets and Apple private keys out of the app, Vite variables, schemes and repository. [Supabase API key guide](https://supabase.com/docs/guides/getting-started/api-keys)
-2. For web sync, apply [the social migration](../supabase/migrations/20261221000000_social.sql) once to a new project using the SQL Editor. A successful login alone does not create the journal tables or their access policies.
-3. Under **Authentication → URL Configuration**, set **Site URL** to `http://127.0.0.1:4317/` for a local-only web test, or the canonical HTTPS web root for a hosted app. Under **Redirect URLs**, add and save each exact app return URL you use. Avoid wildcards. An unlisted return can land on the Site URL. [Supabase redirect rules](https://supabase.com/docs/guides/auth/redirect-urls)
+### Prepare Supabase
 
-| Where to register | Value |
+1. Choose or create the test project. In **Connect**, identify the **Project URL**, normally `https://<project-ref>.supabase.co`. In **Settings → API Keys**, choose a [publishable key](https://supabase.com/docs/guides/getting-started/api-keys) from that project. Only these two public inputs go to each app.
+2. For web accounts, apply [the social migration](../supabase/migrations/20261221000000_social.sql) once in **SQL Editor** on a fresh project. Verify grants and row level security on all eight tables, enable the Data API for `public` and check the [hosted database prerequisites](SOCIAL_TEST.md). Keep `supabase/tests` local. A successful login alone cannot load a journal.
+3. In **Authentication → Sign In / Providers**, set [Allow new users to sign up](https://supabase.com/docs/guides/auth/general-configuration) according to the test plan. First-time accounts need signups enabled. Keep anonymous sign-ins off. Guest mode runs locally.
+4. In **Authentication → URL Configuration**, set **Site URL** to the canonical HTTPS web root or `http://127.0.0.1:4317/` for local-only testing. Add the exact returns for the clients in use to **Redirect URLs** and save. Avoid wildcards. A missing entry can cause a [fallback redirect](https://supabase.com/docs/guides/auth/redirect-urls).
+5. Open each provider panel under **Sign In / Providers** and copy **Callback URL (for OAuth)**. Use that exact HTTPS URL even when Vite runs locally. For a [custom Supabase domain](https://supabase.com/docs/guides/platform/custom-domains), register its callback alongside the project callback before switching.
+
+### Match the two redirects
+
+Google or Apple returns to Supabase first. Supabase then sends a single-use code to the app that started sign-in.
+
+| Console field | Exact entry |
 | --- | --- |
-| Supabase Redirect URLs for local web and email | `http://127.0.0.1:4317/` |
-| Supabase Redirect URLs for each hosted web origin | `https://<web-host>/` |
-| Supabase Redirect URLs for iPhone | `codes.rtmav.saunawise://login` |
-| Google Authorized redirect URIs and Apple Return URLs | `https://<project-ref>.supabase.co/auth/v1/callback` |
+| Supabase Redirect URLs · local web and email | `http://127.0.0.1:4317/` |
+| Supabase Redirect URLs · each hosted web origin | `https://<web-host>/` |
+| Supabase Redirect URLs · iPhone | `codes.rtmav.saunawise://login` with no trailing slash |
+| Google Authorized JavaScript origins | `http://127.0.0.1:4317` for local web and `https://<web-host>` for each hosted origin, without trailing slashes |
+| Google Authorized redirect URIs | Supabase callback, normally `https://<project-ref>.supabase.co/auth/v1/callback` |
+| Apple Domains and Subdomains | Callback hostname only, normally `<project-ref>.supabase.co` |
+| Apple Return URLs | Same full HTTPS Supabase callback as Google |
 
-4. Open **Authentication → Sign In / Providers**. Allow new users to sign up if testers will create accounts. Copy the **Callback URL** shown in the provider panel and use that exact HTTPS address in both provider consoles, including any custom auth domain. Google and Apple return to Supabase first. Supabase then returns to the app. [Supabase Auth settings](https://supabase.com/docs/guides/auth/general-configuration)
+Keep Vite on the listed host and port. Switching between `localhost` and `127.0.0.1` changes browser storage. Register the iPhone return only with Supabase.
 
 ### Google
 
-1. In **Google Cloud → Google Auth Platform**, set up **Branding** and **Audience**. Add test users for an external app in testing. In **Data Access**, include `openid`, `https://www.googleapis.com/auth/userinfo.email` and `https://www.googleapis.com/auth/userinfo.profile`.
-2. Under **Clients → Create client**, select **Web application** for this browser flow on both platforms. Add `http://127.0.0.1:4317` and any hosted web origins under **Authorized JavaScript origins**, without paths or trailing slashes. Add the Supabase HTTPS callback under **Authorized redirect URIs**. Create the client. [Google origin rules](https://developers.google.com/identity/protocols/oauth2/javascript-implicit-flow#origin-validation)
-3. In **Supabase → Authentication → Sign In / Providers → Google**, enable Google, enter the web **Client ID** and **Client Secret**, and save. Keep nonce checks enabled. [Supabase Google setup](https://supabase.com/docs/guides/auth/social-sign-in/auth-google)
+1. Choose the Google Cloud project. In **Google Auth Platform → Branding → Get started**, enter app name, support email, audience and developer contact, then finish [consent setup](https://developers.google.com/workspace/guides/configure-oauth-consent). For **External → Testing**, add testers in **Audience → Test users**. [Google exempts basic sign-in scopes](https://support.google.com/cloud/answer/15549945?hl=en) from the test-user restriction. Do not rely on that list to limit access.
+2. Under **Data Access → Add or remove scopes**, include `openid`, `https://www.googleapis.com/auth/userinfo.email` and `https://www.googleapis.com/auth/userinfo.profile`. Save.
+3. In **Clients → Create client**, select **Web application**, name the client, fill both Google fields from the table and create it. [Google shows the client secret once](https://support.google.com/cloud/answer/15549257?hl=en). Have the authorized owner enter it directly in Supabase.
+4. In [Supabase → Google](https://supabase.com/docs/guides/auth/social-sign-in/auth-google), turn on **Enable Sign in with Google**. Put the web client ID in **Client IDs** and its matching secret in **Client Secret (for OAuth)**. Leave **Skip nonce checks** off and save.
 
 ### Apple
 
-This step needs access to Apple's [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/identifiers/list) for a developer team that can enable Sign in with Apple. You can test the timer with a [Personal Team](https://developer.apple.com/help/account/basics/about-your-developer-account) while arranging that access.
-
-1. In **Apple Developer → Certificates, Identifiers & Profiles → Identifiers**, enable Sign in with Apple on an eligible primary App ID. Record the Apple Developer Team ID. Create a separate **Services ID** for the web flow. Select it, enable **Sign in with Apple → Configure** and choose the primary App ID. [Apple web configuration](https://developer.apple.com/help/account/capabilities/configure-sign-in-with-apple-for-the-web/)
-2. Under **Website URLs**, enter the Supabase callback hostname alone under **Domains and Subdomains** (normally `<project-ref>.supabase.co`). Add the full HTTPS callback under **Return URLs**. Choose **Done → Continue → Save**. For mail to Hide My Email users, register your sending sources under **Services → Sign in with Apple for Email Communication**.
-3. Under **Keys**, create a [Sign in with Apple private key](https://developer.apple.com/help/account/capabilities/create-a-sign-in-with-apple-private-key/) associated with that primary App ID. Record its Key ID and store the downloaded `.p8` securely outside the repository. Use the Team ID, Key ID, Services ID and private key to generate the Apple OAuth client secret following [Supabase's Apple OAuth instructions](https://supabase.com/docs/guides/auth/social-sign-in/auth-apple#configuration-web-oauth).
-4. Under **Supabase → Authentication → Sign In / Providers → Apple**, enable Apple. Put the **Services ID first** in **Client IDs**. Paste the generated client secret in **Secret Key (for OAuth)** and save. Renew the secret before it expires, at least every six months. The private key stays with the developer.
+1. Confirm eligibility first. [Apple requires an existing App Store app using Sign in with Apple](https://developer.apple.com/documentation/signinwithapple/configuring-your-environment-for-sign-in-with-apple) for web authentication. Have the team's Account Holder or Admin verify the associated [primary App ID](https://developer.apple.com/help/account/capabilities/about-sign-in-with-apple/) has Sign in with Apple enabled. If unavailable, leave Apple disabled and record the blocker.
+2. In **Apple Developer → Certificates, Identifiers & Profiles → Identifiers → +**, register a distinct **Services ID**. Reopen it, select **Sign in with Apple → Configure**, then choose the primary App ID. Under **Website URLs**, fill both Apple fields from the table. Choose **Done → Continue → Save**. See [Apple web configuration](https://developer.apple.com/help/account/capabilities/configure-sign-in-with-apple-for-the-web/).
+3. In **Keys → +**, name the [Sign in with Apple key](https://developer.apple.com/help/account/capabilities/create-a-sign-in-with-apple-private-key/), select that service, associate the same primary App ID and confirm. Secure the [one-time download](https://developer.apple.com/help/account/keys/revoke-edit-and-download-keys) of the `.p8` outside the repository. Find the [Key ID](https://developer.apple.com/help/account/keys/get-a-key-identifier) in the key details and the [Team ID](https://developer.apple.com/help/glossary/team-id/) in **Membership details**.
+4. The key owner generates the client-secret JWT locally using the [Supabase Apple web OAuth instructions](https://supabase.com/docs/guides/auth/social-sign-in/auth-apple). Use the Team ID, Key ID, Services ID and signing key. Keep the `.p8` with the owner. Never put it in the Dashboard.
+5. In **Supabase → Apple**, turn on **Enable Sign in with Apple**. Put the **Services ID first** in **Client IDs**. This flow needs only that ID. Paste the generated JWT in **Secret Key (for OAuth)** and save. Assign an owner to replace the JWT and retest before expiry, at most six months from issuance.
+6. If sending email to Hide My Email users, [register and authenticate outbound email sources](https://developer.apple.com/help/account/capabilities/configure-private-email-relay-service/) under **Services → Sign in with Apple for Email Communication**.
 
 ### Optional web email
 
-Under **Sign In / Providers → Email**, enable email sign-in. With **Confirm email** on, keep the default confirmation link template and open the link in the same browser profile at the original web origin. The built-in mailer restricts delivery to project team addresses. Configure custom SMTP for outside testers. See [password authentication](https://supabase.com/docs/guides/auth/passwords) and [SMTP limits](https://supabase.com/docs/guides/auth/auth-smtp).
+Enable [email and password](https://supabase.com/docs/guides/auth/passwords) in **Sign In / Providers → Email**. With **Confirm email** on, keep the [default confirmation link](https://supabase.com/docs/guides/auth/auth-email-templates) and open it in the initiating browser profile. [Built-in mail delivery](https://supabase.com/docs/guides/auth/auth-smtp) is restricted to team addresses. Use custom SMTP for outside testers.
 
 ## Supply the two public values
 
-| Client | Project URL variable | Publishable key variable |
+| Client | Project origin | Publishable key |
 | --- | --- | --- |
 | Web | `VITE_SUPABASE_URL` | `VITE_SUPABASE_PUBLISHABLE_KEY` |
 | iPhone | `SUPABASE_URL` | `SUPABASE_PUBLISHABLE_KEY` |
 
-- **Web** — Put each `NAME=value` on its own line in the ignored `web/.env.local` and restart `pnpm dev`. For a hosted build, set the two web variables at build time and rebuild. [Vite embeds public variables in the client](https://vite.dev/guide/env-and-mode). Use HTTPS or the local loopback URL above. Keep browser storage enabled.
-- **iPhone** — Use an unshared local copy of the SaunaWise or SaunaWiseTimer scheme. In **Edit Scheme → Run → Arguments → Environment Variables**, add and enable both iPhone variables. Use the HTTPS project origin without a path. Launch from Xcode with that scheme. Launching outside Xcode does not inherit Run variables. The active [web authentication session](https://developer.apple.com/documentation/authenticationservices/webauthenticationsession) captures scheme `codes.rtmav.saunawise` and accepts the exact `://login` return with a single code. No Info.plist URL type, external deep-link handler or build-setting change is needed for this session. Keep the browser open through the redirect.
+Use the bare HTTPS project origin with no credentials, path, query or fragment. Both clients accept an optional root slash and trim surrounding whitespace. Only web allows HTTP for a local Supabase endpoint on `localhost`, `127.0.0.1` or `[::1]`. Both require `sb_publishable_` followed by letters, digits, underscores or hyphens. Legacy `anon` JWTs fail this check.
+
+- **Web** — Supply the two web variables to Vite at startup or build time. For local development the ignored `web/.env.local` also works. Restart `pnpm dev` after changes. Rebuild hosted clients after changes. [Vite exposes public variables in the bundle](https://vite.dev/guide/env-and-mode). Use HTTPS or the listed loopback site with browser storage enabled.
+- **iPhone** — Duplicate **SaunaWise** or **SaunaWiseTimer** as an unshared local scheme. Enable both iPhone variables under **Edit Scheme → Run → Arguments → Environment Variables**. Launch from Xcode. Standalone launches do not inherit Run variables. The active [web authentication session](https://developer.apple.com/documentation/authenticationservices/webauthenticationsession) handles the callback. No shared scheme, bundle or URL type changes are needed.
 
 ## Check a configured build
 
-1. Leave guest mode from Profile. On web use **Settings → Sign out**. Try each provider, cancel once, then retry. The app checks [public provider settings](https://github.com/supabase/auth/blob/master/openapi.yaml) when you tap a provider. For a disabled option, check the matching Supabase toggle and project URL.
-2. Complete one flow at a time. A web callback should return to the same origin, remove the code from the address bar and open the verified user's journal. If a code expires or the browser profile changes, start again. A database load error after login points to the migration, policies or connection.
-3. Sign out and try a different test account. Web sign-out uses [local scope](https://supabase.com/docs/guides/auth/signout) for that browser session. On iPhone, **Profile → Sign out** leaves the local journal. Signing out preserves saved journals and leaves the Google or Apple account itself signed in. Use a trusted test device.
+1. On web use **Profile → Settings → Sign out** to leave guest mode. On iPhone use **Profile → Leave guest mode**. Try each enabled provider one at a time. Cancel once, then retry. The clients check [provider settings](https://github.com/supabase/auth/blob/master/internal/api/settings.go) on tap. If disabled, check the project and provider toggle.
+2. On web expect a return to the original root, removal of the code from the address bar and a verified account. Save synthetic preferences, wait for **Account synced** and reload. If account loading fails after sign-in, check migration, Data API, policies and connectivity.
+3. On iPhone keep the authentication sheet open through the return. The app expects exactly one query code on the registered URL. Extra parameters, paths or fragments fail. For an expired or reused code, restart sign-in.
+4. Sign out, switch test accounts and confirm separate journals. Web uses [local sign-out](https://supabase.com/docs/guides/auth/signout). On iPhone **Profile → Sign out** leaves the local journal. Neither clears saved journals or signs you out of the provider.
+
+## Handoff without secrets
+
+The provider owner enters the Google client secret and generated Apple JWT directly in their respective Supabase provider panels. Keep provider IDs in the consoles. Keep all secrets, including `sb_secret_`, `service_role`, database passwords and signing keys, out of app settings, arguments, bundles, repository, logs and chat. The build owner retrieves only the two public settings from the chosen project.
+
+Use this status note for each environment. Omit account details, keys, screenshots, redirect traces, codes and tokens. Keep live checks pending until the owner observes the full return.
+
+| Report | Status to share |
+| --- | --- |
+| Target | Test environment label, build and client |
+| Supabase | Signup policy, redirects, web migration and Data API checks |
+| Google and Apple | Each provider's setup status, Apple renewal owner and due date |
+| Verification | Offline result and separate live results per provider and client |
+| Remaining work | Failed step, sanitized symptom and next owner |

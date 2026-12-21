@@ -1,0 +1,40 @@
+.sw-zones {
+  min-width:min(220px,75vw);
+  margin-top:14px;
+  border-top:1px solid var(--line);
+  font-size:14px;
+  line-height:1.5;
+  overflow-wrap:anywhere;
+  font-variant-numeric:tabular-nums;
+}
+.sw-zones summary {cursor:pointer;padding:14px 0;font-weight:650}
+.sw-zones summary::marker {color:var(--accent)}
+.sw-zones summary span {float:right;font-size:13px;font-weight:500}
+.sw-zones summary::after {content:"";display:block;clear:right}
+.sw-zones :is(input,button,summary):focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+.sw-zones label {margin:0 0 6px;color:#e4e5e9;font-weight:600}
+.sw-zones input {
+  margin:0;
+  min-width:0;
+  min-height:44px;
+  padding:8px 12px;
+  border-color:#70717a;
+  font-size:16px;
+}
+.sw-zones .zone-row {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.sw-zones .zone-row input {flex:1 1 5.5rem}
+.sw-zones button {min-height:44px;padding:10px 13px}
+.sw-zones p {margin:8px 0 12px}
+.sw-zones [role=alert] {color:#ffa688}
+.sw-zones [aria-invalid=true] {border-color:#ffa688}
+.sw-zones [role=status]:not(:empty) {
+  display:grid;
+  gap:2px;
+  padding:12px;
+  margin-top:12px;
+  background:#202126;
+  border-radius:14px;
+}
+.sw-zones [role=status] b {font-size:18px;color:var(--accent)}
+.sw-zones [role=alert]:empty {margin:0}
+.sw-zones .zone-clear {background:transparent;color:#e4e5e9;border-color:#70717a}

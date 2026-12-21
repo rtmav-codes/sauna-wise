@@ -44,7 +44,7 @@
 <div id="dial"><div><small id="phase"></small><strong id="time"></strong><span id="state"></span></div></div>
 <div id="actions"></div>
 </article>
-<article id="tracking" hidden><small>SESSION METRICS</small><div id="metrics"></div><p>Heart rate unavailable in this browser.</p></article>
+<article id="tracking" hidden><small>SESSION METRICS</small><div id="metrics"></div><div id="zones"></div></article>
 <article id="stats"><small>THIS WEEK</small><h2 id="total"></h2><div id="chart"></div><p id="count"></p></article>
 </div>
 
@@ -57,7 +57,15 @@
 <small>✓ SAVED TO THIS BROWSER</small>
 <h1 id="result" tabindex="-1"></h1>
 <div id="cards"></div>
-<article><small id="source"></small><h2 id="insight"></h2><div id="breakdown"></div></article>
+<article>
+  <small id="source"></small><h2 id="insight" aria-live="polite"></h2><div id="breakdown"></div>
+  <details id="cloudSummary" hidden>
+    <summary>Summarize with OpenAI</summary>
+    <p id="summaryDisclosure">Send this session’s type, duration and previous average through SaunaWise to OpenAI once. Notes, temperature, heart rate and profile stay out of the request.</p>
+    <button id="askOpenAI" aria-describedby="summaryDisclosure">Send timing and summarize</button>
+    <p id="summaryStatus" role="status"></p>
+  </details>
+</article>
 <button class="primary" id="shareSession">Share workout</button>
 <button id="done">Return to main menu</button>
 </main>

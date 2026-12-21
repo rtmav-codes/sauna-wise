@@ -1,4 +1,7 @@
 name: SaunaWise
+packages:
+  GemmaRuntime:
+    path: Packages/GemmaRuntime
 configs:
   Debug: debug
   Release: release
@@ -30,6 +33,7 @@ targets:
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
     dependencies:
       - target: SaunaWiseWatch
+      - package: GemmaRuntime
   SaunaWiseWatch:
     type: application
     platform: watchOS
@@ -40,6 +44,18 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: codes.rtmav.SaunaWise.watchkitapp
         INFOPLIST_KEY_WKCompanionAppBundleIdentifier: codes.rtmav.SaunaWise
         INFOPLIST_KEY_WKApplication: YES
+  SaunaWiseUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [tests/iOS]
+    settings:
+      base:
+        CODE_SIGN_ENTITLEMENTS: ""
+        PRODUCT_BUNDLE_IDENTIFIER: codes.rtmav.SaunaWiseUITests
+        TEST_TARGET_NAME: SaunaWise
+    dependencies:
+      - target: SaunaWise
 schemes:
   SaunaWise:
     build:
@@ -62,3 +78,7 @@ schemes:
         SaunaWise: all
     run:
       config: TimerOnly
+    test:
+      config: TimerOnly
+      targets:
+        - SaunaWiseUITests

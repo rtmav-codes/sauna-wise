@@ -34,16 +34,20 @@ struct HeartRateZones {
         let gaps: [DateInterval]
     }
 
-    /// Use deduplicated samples from one source and half-open active intervals.
-    /// Reject overlapping coverage instead of assigning the same time twice.
-    func summary(samples: [Sample], during intervals: [DateInterval]) -> Summary? {
+    static func activeIntervals(_ intervals: [DateInterval]) -> [DateInterval]? {
         guard intervals.allSatisfy({
             $0.start.timeIntervalSinceReferenceDate.isFinite && $0.end.timeIntervalSinceReferenceDate.isFinite
                 && $0.duration.isFinite && $0.duration > 0
         }) else { return nil }
         let active = intervals.sorted { $0.start < $1.start }
         guard zip(active, active.dropFirst()).allSatisfy({ $0.end <= $1.start }) else { return nil }
+        return active
+    }
 
+    /// Use deduplicated samples from one source and half-open active intervals.
+    /// Reject overlapping coverage instead of assigning the same time twice.
+    func summary(samples: [Sample], during intervals: [DateInterval]) -> Summary? {
+        guard let active = Self.activeIntervals(intervals) else { return nil }
         let ordered = samples.filter { $0.time.timeIntervalSinceReferenceDate.isFinite }
             .sorted { $0.time < $1.time }
         var remaining = ordered[...]
@@ -70,6 +74,176 @@ struct HeartRateZones {
     }
 }
 
+/// One plain decimal per field. Keep the entered precision for range labels and editing.
+struct ZoneCutoffs {
+    let fields: [String]
+    let zones: HeartRateZones
+
+    init?(_ entries: [String], decimalSeparator: String = ".") {
+        var fields = [String]()
+        var boundaries = [Double]()
+        for entry in entries {
+            let value = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: decimalSeparator, with: ".")
+            guard value.allSatisfy({ $0 == "." || ("0"..."9").contains($0) }),
+                  let bpm = Double(value) else { return nil }
+            fields.append(value)
+            boundaries.append(bpm)
+        }
+        guard let zones = HeartRateZones(boundaries: boundaries) else { return nil }
+        self.fields = fields
+        self.zones = zones
+    }
+
+    func range(for index: Int) -> String {
+        if index == 0 { return "Below \(fields[0]) bpm" }
+        if index == fields.count { return "\(fields[index - 1]) bpm and up" }
+        return "\(fields[index - 1]) to <\(fields[index]) bpm"
+    }
+}
+
+/// Welcome supplies "" for the device guest and a UUID for a signed-in profile.
+/// A missing or invalid identity must never fall back to the guest file.
+struct ZoneFile {
+    private let url: URL
+
+    init?(account: String?, directory: URL) {
+        guard let account else { return nil }
+        let name: String
+        if account.isEmpty {
+            name = "guest"
+        } else if let id = UUID(uuidString: account) {
+            name = id.uuidString
+        } else {
+            return nil
+        }
+        url = directory.appendingPathComponent("HeartRateZones-v1").appendingPathComponent(name + ".json")
+    }
+
+    func load() throws -> ZoneCutoffs? {
+        do {
+            let entries = try JSONDecoder().decode([String].self, from: Data(contentsOf: url))
+            guard let saved = ZoneCutoffs(entries) else { throw CocoaError(.fileReadCorruptFile) }
+            return saved
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    func save(_ cutoffs: ZoneCutoffs?) throws {
+        guard let cutoffs else {
+            do { try FileManager.default.removeItem(at: url) }
+            catch CocoaError.fileNoSuchFile { }
+            return
+        }
+        var folder = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var options: Data.WritingOptions = .atomic
+        #if os(iOS) || os(watchOS)
+        var attributes = URLResourceValues()
+        attributes.isExcludedFromBackup = true
+        try folder.setResourceValues(attributes)
+        options.insert(.completeFileProtection)
+        #endif
+        try JSONEncoder().encode(cutoffs.fields).write(to: url, options: options)
+    }
+}
+
+/// A single HealthKit quantity, converted to bpm. The end checks containment
+/// and freshness only. Even a nonzero span never establishes zone coverage.
+struct PulseReading {
+    let id: UUID
+    let sourceID: String
+    let sourceName: String
+    let start: Date
+    let end: Date
+    let bpm: Double
+
+    init?(id: UUID, sourceID: String, sourceName: String, start: Date, end: Date,
+          bpm: Double, count: Int, userEntered: Bool) {
+        guard count == 1, !userEntered, !sourceID.isEmpty, bpm.isFinite, bpm > 0,
+              start.timeIntervalSinceReferenceDate.isFinite, end.timeIntervalSinceReferenceDate.isFinite,
+              start <= end else { return nil }
+        self.id = id
+        self.sourceID = sourceID
+        self.sourceName = sourceName
+        self.start = start
+        self.end = end
+        self.bpm = bpm
+    }
+
+    static let freshness: TimeInterval = 60
+
+    func isFresh(since resumed: Date?, now: Date) -> Bool {
+        guard let resumed else { return false }
+        return start >= resumed && end <= now && now.timeIntervalSince(start) < Self.freshness
+    }
+
+    static func latest(in readings: [Self], since resumed: Date?, now: Date) -> Self? {
+        readings.lazy.filter { $0.isFresh(since: resumed, now: now) }.max {
+            $0.end == $1.end ? $0.id.uuidString > $1.id.uuidString : $0.end < $1.end
+        }
+    }
+}
+
+struct PulseReport {
+    let sourceName: String
+    let samples: [HeartRateZones.Sample]
+    let intervals: [DateInterval]
+    let average: Double
+    let peak: Double
+
+    init?(readings: [PulseReading], during intervals: [DateInterval]) {
+        guard let active = HeartRateZones.activeIntervals(intervals), !active.isEmpty else { return nil }
+        var remaining = active[...]
+        var seen = Set<UUID>()
+        var sources = [String: [PulseReading]]()
+        // Keep one reading per source and instant, independent of query order.
+        let ordered = readings.sorted {
+            $0.start == $1.start ? $0.id.uuidString < $1.id.uuidString : $0.start < $1.start
+        }
+        for reading in ordered {
+            while let interval = remaining.first, interval.end <= reading.start { remaining.removeFirst() }
+            guard let interval = remaining.first else { break }
+            guard reading.start >= interval.start, reading.end < interval.end,
+                  seen.insert(reading.id).inserted,
+                  sources[reading.sourceID]?.last?.start != reading.start else { continue }
+            sources[reading.sourceID, default: []].append(reading)
+        }
+        // Prefer the source with the most usable readings. Break ties by stable ID.
+        guard let selected = sources.max(by: {
+            $0.value.count == $1.value.count ? $0.key > $1.key : $0.value.count < $1.value.count
+        })?.value, let first = selected.first else { return nil }
+        sourceName = first.sourceName
+        self.intervals = active
+        samples = selected.map { .init(time: $0.start, bpm: $0.bpm) }
+        var mean = 0.0
+        var high = 0.0
+        for (index, reading) in selected.enumerated() {
+            mean += (reading.bpm - mean) / Double(index + 1)
+            high = max(high, reading.bpm)
+        }
+        average = mean
+        peak = high
+    }
+
+    func counts(for cutoffs: ZoneCutoffs) -> [Int]? {
+        cutoffs.zones.summary(samples: samples, during: intervals)?.samplesByZone
+    }
+
+    // Only the zone editor uses this fixture. No timer, HealthKit or journal input.
+    static let syntheticPreview: PulseReport? = {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        let values: [Double] = [72, 84, 90, 108, 114, 108, 96, 84]
+        let readings = values.enumerated().compactMap { index, value in
+            let time = start.addingTimeInterval(Double(index))
+            return PulseReading(id: UUID(), sourceID: "preview", sourceName: "Synthetic",
+                                start: time, end: time, bpm: value, count: 1, userEntered: false)
+        }
+        return PulseReport(readings: readings, during: [.init(start: start, duration: Double(values.count))])
+    }()
+}
+
 #if os(iOS) || os(watchOS)
 import SwiftUI
 
@@ -91,28 +265,32 @@ import HealthKit
 
 struct HealthPanel: View {
     let unit: String
+    @EnvironmentObject private var settings: PulseSettings
     @State private var rows: [String] = []
     @State private var loading = false
-    private let store = HKHealthStore()
 
     var body: some View {
         Section("Latest Apple Health readings") {
             Button(loading ? "Reading…" : "Read Apple Health") {
-                Task { await load() }
-            }.disabled(loading)
-            ForEach(rows, id: \.self) { Text($0).font(.footnote) }
+                loading = true
+            }
+            .disabled(loading)
+            .task(id: loading) { if loading { await load() } }
+            ForEach(rows, id: \.self) { Text($0).font(.footnote).privacySensitive() }
+            Text("Also use available heart readings for timers and recaps on this device.")
+                .font(.caption)
             Text("These readings may predate your session. Wrist temperature is measured during sleep.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
 
     @MainActor private func load() async {
+        defer { loading = false }
         guard HKHealthStore.isHealthDataAvailable() else {
             rows = ["Apple Health is unavailable on this device."]
             return
         }
-        loading = true
-        defer { loading = false }
+        let store = HKHealthStore()
         let metrics: [(HKQuantityTypeIdentifier, String, HKUnit, String)] = [
             (.heartRate, "Heart rate", .count().unitDivided(by: .minute()), "bpm"),
             (.heartRateVariabilitySDNN, "HRV", .secondUnit(with: .milli), "ms"),
@@ -122,8 +300,11 @@ struct HealthPanel: View {
         do {
             let types = metrics.map { HKQuantityType($0.0) }
             try await store.requestAuthorization(toShare: [], read: Set(types))
+            guard !Task.isCancelled else { return }
+            settings.requestedHealth = true
             var values = [String]()
             for (type, metric) in zip(types, metrics) {
+                guard !Task.isCancelled else { return }
                 let query = HKSampleQueryDescriptor(
                     predicates: [.quantitySample(type: type)],
                     sortDescriptors: [SortDescriptor(\HKQuantitySample.endDate, order: .reverse)],
@@ -135,65 +316,158 @@ struct HealthPanel: View {
                     values.append("\(metric.1) · No reading available")
                 }
             }
-            rows = values
+            if !Task.isCancelled { rows = values }
         } catch {
-            rows = [error.localizedDescription]
+            if !Task.isCancelled { rows = ["Couldn’t read Apple Health. Try again."] }
         }
+    }
+}
+
+// HealthKit authorization is app-wide. Require a request in this dashboard,
+// even when another profile already completed the system prompt.
+private struct PulseAccess<Content: View>: View {
+    @EnvironmentObject private var settings: PulseSettings
+    @Environment(\.scenePhase) private var phase
+    @State private var requesting = false
+    @State private var failed = false
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if !HKHealthStore.isHealthDataAvailable() {
+            Text("Apple Health unavailable").font(.caption)
+        } else if !settings.requestedHealth {
+            Button(requesting ? "Requesting…" : "Read heart rate") { requesting = true }
+                .disabled(requesting)
+                .task(id: requesting) {
+                    guard requesting else { return }
+                    defer { requesting = false }
+                    do {
+                        try await HKHealthStore().requestAuthorization(toShare: [], read: [HKQuantityType(.heartRate)])
+                        guard !Task.isCancelled else { return }
+                        settings.requestedHealth = true
+                    } catch {
+                        if !Task.isCancelled { failed = true }
+                    }
+                }
+            Text(failed ? "Couldn’t request Apple Health. Try again." :
+                    "Use this device’s Apple Health readings for timers and recaps.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else if phase == .active {
+            content().privacySensitive()
+        }
+    }
+}
+
+private func heartReadings(in intervals: [DateInterval], store: HKHealthStore) async -> [PulseReading] {
+    let windows = intervals.map {
+        HKQuery.predicateForSamples(withStart: $0.start, end: $0.end, options: [.strictStartDate, .strictEndDate])
+    }
+    let predicate = NSCompoundPredicate(orPredicateWithSubpredicates: windows)
+    let query = HKSampleQueryDescriptor(
+        predicates: [.quantitySample(type: HKQuantityType(.heartRate), predicate: predicate)],
+        sortDescriptors: [])
+    guard let samples = try? await query.result(for: store), !Task.isCancelled else { return [] }
+    let unit = HKUnit.count().unitDivided(by: .minute())
+    return samples.compactMap { sample in
+        let source = sample.sourceRevision.source
+        let sourceID = source.bundleIdentifier + "/" + (sample.device?.localIdentifier ?? "")
+        return PulseReading(id: sample.uuid, sourceID: sourceID, sourceName: source.name,
+                            start: sample.startDate, end: sample.endDate,
+                            bpm: sample.quantity.doubleValue(for: unit), count: sample.count,
+                            userEntered: sample.metadata?[HKMetadataKeyWasUserEntered] as? Bool == true)
     }
 }
 
 struct HeartReading: View {
     let run: Session
-    @State private var reading: String?
 
     var body: some View {
-        Label(run.start == nil ? "Heart rate paused" : reading ?? "No recent heart rate", systemImage: "heart.fill")
-            .font(.footnote)
-            .task(id: run.start) {
-                reading = nil
-                guard let start = run.start, HKHealthStore.isHealthDataAvailable() else { return }
-                let store = HKHealthStore()
-                while !Task.isCancelled {
-                    let since = max(start, Date().addingTimeInterval(-60))
-                    let predicate = HKQuery.predicateForSamples(withStart: since, end: Date(), options: .strictStartDate)
-                    let query = HKSampleQueryDescriptor(
-                        predicates: [.quantitySample(type: HKQuantityType(.heartRate), predicate: predicate)],
-                        sortDescriptors: [SortDescriptor(\HKQuantitySample.endDate, order: .reverse)], limit: 1)
-                    let sample = try? await query.result(for: store).first
-                    guard !Task.isCancelled else { return }
-                    reading = sample.map {
-                        let bpm = $0.quantity.doubleValue(for: .count().unitDivided(by: .minute()))
-                        return "\(Int(bpm.rounded())) bpm · \($0.endDate.formatted(date: .omitted, time: .standard))"
+        if let start = run.start {
+            PulseAccess { ActivePulse(start: start).id(start) }
+        } else {
+            Label("Heart rate paused", systemImage: "heart.fill").font(.footnote)
+        }
+    }
+}
+
+private struct ActivePulse: View {
+    let start: Date
+    @EnvironmentObject private var settings: PulseSettings
+    @State private var reading: PulseReading?
+
+    var body: some View {
+        // Expire the label between polls, including while a query is pending.
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            VStack(alignment: .leading) {
+                if let reading, reading.isFresh(since: start, now: context.date) {
+                    Label("\(reading.bpm.formatted()) bpm", systemImage: "heart.fill")
+                    if let cutoffs = settings.cutoffs {
+                        ZoneReadout(cutoffs: cutoffs, bpm: reading.bpm)
                     }
-                    try? await Task.sleep(for: .seconds(10))
+                    Text("\(reading.sourceName) · \(reading.end.formatted(date: .omitted, time: .standard))")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Label("No recent heart rate", systemImage: "heart.fill")
                 }
             }
+            .font(.footnote)
+        }
+        .task {
+            reading = nil
+            let store = HKHealthStore()
+            while !Task.isCancelled {
+                let now = Date()
+                let since = max(start, now.addingTimeInterval(-PulseReading.freshness))
+                if since < now {
+                    let readings = await heartReadings(in: [.init(start: since, end: now)], store: store)
+                    guard !Task.isCancelled else { return }
+                    reading = PulseReading.latest(in: readings, since: start, now: Date())
+                }
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
     }
 }
 
 struct SessionPulse: View {
     let intervals: [DateInterval]
-    @State private var values: [Double] = []
+
     var body: some View {
-        VStack(alignment: .leading) {
-            if let peak = values.max() {
-                let average = values.reduce(0, +) / Double(values.count)
-                Label("Average · \(Int(average.rounded())) bpm", systemImage: "heart.fill")
-                Label("Peak · \(Int(peak.rounded())) bpm", systemImage: "waveform.path.ecg")
-                Text("Based on \(values.count) Apple Health samples").font(.caption)
+        if let active = HeartRateZones.activeIntervals(intervals), !active.isEmpty {
+            PulseAccess { CompletedPulse(intervals: active).id(active) }
+        } else {
+            Text("No active intervals for heart rate").font(.caption)
+        }
+    }
+}
+
+private struct CompletedPulse: View {
+    let intervals: [DateInterval]
+    @EnvironmentObject private var settings: PulseSettings
+    @State private var report: PulseReport?
+    @State private var loading = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if loading {
+                Text("Reading Apple Health…").font(.caption)
+            } else if let report {
+                Label("Average · \(report.average.rounded().formatted()) bpm", systemImage: "heart.fill")
+                Label("Peak · \(report.peak.rounded().formatted()) bpm", systemImage: "waveform.path.ecg")
+                Text("Individual readings from \(report.sourceName) · \(report.samples.count)").font(.caption)
+                if let cutoffs = settings.cutoffs, let counts = report.counts(for: cutoffs) {
+                    ZoneDistribution(cutoffs: cutoffs, counts: counts, title: "Readings by zone")
+                }
             } else {
-                Text("No session heart rate available").font(.caption)
+                Text("No individual heart readings available for this session.").font(.caption)
             }
-        }.task {
-            guard let first = intervals.first, let last = intervals.last, HKHealthStore.isHealthDataAvailable() else { return }
-            let predicate = HKQuery.predicateForSamples(withStart: first.start, end: last.end, options: [.strictStartDate, .strictEndDate])
-            let query = HKSampleQueryDescriptor(
-                predicates: [.quantitySample(type: HKQuantityType(.heartRate), predicate: predicate)],
-                sortDescriptors: [])
-            guard let samples = try? await query.result(for: HKHealthStore()) else { return }
-            values = samples.filter { sample in
-                intervals.contains { sample.startDate >= $0.start && sample.endDate <= $0.end }
-            }.map { $0.quantity.doubleValue(for: .count().unitDivided(by: .minute())) }
+        }
+        .task {
+            loading = true
+            let readings = await heartReadings(in: intervals, store: HKHealthStore())
+            guard !Task.isCancelled else { return }
+            report = PulseReport(readings: readings, during: intervals)
+            loading = false
         }
     }
 }

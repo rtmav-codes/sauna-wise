@@ -87,6 +87,11 @@ article{padding:20px 12px}#actions button{padding:14px}#log{padding:6px 12px}
 #metrics .metric{display:flex;align-items:center;gap:12px;background:#202126}
 #metrics b{margin-left:auto}
 #insight{line-height:1.4;letter-spacing:-.025em;font-size:21px}
+#cloudSummary{margin-top:18px;border-top:1px solid var(--line);padding-top:14px;text-align:left}
+#cloudSummary summary{cursor:pointer;color:var(--accent);font-weight:600;padding:6px 0}
+#cloudSummary p{font-size:14px;line-height:1.5}
+#cloudSummary p:empty{display:none}
+#recap #askOpenAI{background:#2a2b31;color:#fff;margin-bottom:0}
 #breakdown div{padding:10px 0;border-top:1px solid var(--line)}
 #form button{margin-top:8px}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important}}

@@ -57,6 +57,15 @@ check_app() {
     fail "Found a signature or HealthKit dependency in $app"
   fi
   grep -q '/WatchConnectivity\.framework/' "$scratch/loads" || fail "No WatchConnectivity dependency in $app"
+  if find "$app" \( -name '.env*' -o -name '*.p8' -o -name '*.litertlm' \) -print -quit | grep -q .; then
+    fail "Unexpected credentials file or model weights in app"
+  fi
+  if [[ "$2" == iphoneos ]]; then
+    [[ -f "$app/Frameworks/CLiteRTLM.framework/CLiteRTLM" ]] || fail "Missing iOS Gemma runtime"
+    grep -q '/CLiteRTLM\.framework/' "$scratch/loads" || fail "Missing iOS runtime linkage"
+  elif grep -q '/CLiteRTLM\.framework/' "$scratch/loads" || [[ -d "$app/Frameworks/CLiteRTLM.framework" ]]; then
+    fail "iOS inference framework must stay off the Watch"
+  fi
 }
 
 check_watch() {

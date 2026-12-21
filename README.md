@@ -6,7 +6,7 @@ Personal iPhone, Apple Watch and web prototype for sauna, steam room, ice bath a
 
 Start with the [iPhone and Watch SE walkthrough](docs/WATCH_TEST.md). It covers pairing, Developer Mode, signing, installation, a dry Contrast session and troubleshooting. Test at room temperature. [Apple advises against wearing the SE in a sauna or any Apple Watch in a steam room](https://support.apple.com/en-us/109522).
 
-1. Open `SaunaWise.xcodeproj` in Xcode. Use the same signing team for both targets. Regenerate the project with `xcodegen generate` after changing `project.yml`.
+1. Run `pnpm check:watch` for an offline preflight. Open `SaunaWise.xcodeproj` in Xcode. The iOS build needs Google's pinned LiteRT-LM framework. If SwiftPM stalls, run `sh scripts/prepare-gemma-runtime.sh` before building. Use the same signing team for both app targets. Regenerate the project with `xcodegen generate` after changing `project.yml`.
 2. Run **SaunaWiseTimer** on the paired iPhone, choose **Continue as guest**, then run **SaunaWiseWatchTimer** on the Watch. These schemes omit HealthKit. Save preferences on each device.
 3. Finish one two-stage Contrast timer on the Watch. After background delivery, check **Insights → History** on iPhone. Reopen both apps and look for one matching entry on each. Active timers run independently.
 
@@ -34,7 +34,11 @@ Use synthetic workouts and trusted devices. Public posts are visible to signed-i
 
 Use **SaunaWise** and **SaunaWiseWatch** with HealthKit provisioning for read-only Health access. Tap **Read Apple Health** in iPhone Insights or the Watch menu. Test access granted and denied separately. The timer looks for recent readings within the current active interval. The recap can show average and peak across unpaused intervals. Heart readings stay out of the journal. The app provides no safety monitoring.
 
-[Session summaries](docs/SUMMARIES.md) start with calculated facts. Compatible Apple devices and browsers can generate a short on-device recap when a model is available. The Watch keeps calculated results. The prompt contains mode, timing and comparison only.
+Open **Heart rate zones** under **Start** or **Insights** on iPhone or below the session choices on Watch. Try draft cutoffs in the synthetic preview before saving. The web timer includes a manual reading panel. Each device and profile has separate settings. Zone breakdowns count individual readings. No time in zone is inferred. See [how to test zones](WEARABLES.md).
+
+[Session summaries](docs/SUMMARIES.md) start with calculated facts. An iPhone with an imported [Gemma 3 270M IT model](docs/GEMMA.md) tries that first. Apple and Chrome on-device models can also generate recaps. Watch keeps the calculated result.
+
+**Optional OpenAI summaries** use the [Go backend](internal/summary). For local testing, start the API with `go run ./cmd/saunawise -env-file /absolute/path/to/private/.env` in a separate terminal, or supply `OPENAI_API_KEY` to the server process and run `pnpm dev:api`. Never include the key in web or app settings. In the local web app or iPhone simulator open a saved recap and choose **Summarize with OpenAI**. Only that explicit request shares timing facts. For physical iPhones and the hosted web app see [hosted setup](docs/SUMMARIES.md#hosted-web-and-physical-iphone).
 
 ## Reproduce the checks
 
@@ -45,10 +49,14 @@ Run commands from the repository root. All use local or synthetic data.
 | `pnpm test` and `pnpm build` | JavaScript unit tests and production web build. |
 | `pnpm browser` and `pnpm test:social` | Mobile and desktop guest journeys. Keep `pnpm dev` running with provider variables unset. Requires Chrome. |
 | `pnpm test:auth`, `pnpm test:network`, `pnpm test:ai` | Isolated Chrome checks for auth, account feed and summary behavior. No dev server required. |
+| `pnpm test:zones` and `pnpm test:summary` | Isolated zone checks and a browser test of cloud consent, retry and display. The second command uses `pnpm dev` with a simulated API. |
+| `pnpm test:go` | Server input validation, session checks, rate limits, response filtering and credential isolation with stub transports. |
+| `pnpm check:providers` and `pnpm test:preflight` | Offline provider settings check and local verification of the [read-only database preflight](supabase/checks/social_preflight.sql). |
 | `pnpm test:db` and `pnpm test:stack` | Disposable PostgreSQL policy checks. The second command adds two browsers, the Supabase client and PostgREST with simulated Auth. |
 | `pnpm test:swift` | Swift tests on Mac for zones, guest transfer, authentication and summaries. Append `ai --live` to probe the installed Apple model. |
 | `pnpm test:watch` | Unsigned generic iPhone and Watch timer builds, embedded app, identifiers, versions and linkage. Requires full Xcode with both SDKs. |
+| `pnpm test:iphone` | Zone editor, manual log and summary controls in a disposable iPhone simulator. Requires Xcode and an installed iOS runtime. The [optional live test](docs/SUMMARIES.md#verification) also calls the local Go backend. |
 
 ## Later work
 
-The [wearable plan](WEARABLES.md) covers continuous recording, live timer handoff, signed-in synchronization, zone configuration and display, and testing on SE and Ultra. The current zone helper has synthetic tests only. Before release, validate multiuser access and moderation, plan App Store distribution and review consent before adding paid features. Keep core tracking free.
+The [wearable plan](WEARABLES.md) covers continuous recording, live timer handoff, signed-in synchronization and sensor testing on SE and Ultra. Before release, measure local inference on real iPhones, validate multiuser access and moderation, plan App Store distribution and review consent before adding paid features. Keep core tracking free.

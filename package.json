@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite web --host 127.0.0.1 --port 4317 --strictPort",
+    "dev:api": "go run ./cmd/saunawise",
     "test": "node --test tests/*.test.js",
     "build": "vite build web",
     "browser": "node tests/browser.js",
@@ -12,9 +13,16 @@
     "test:db": "sh supabase/tests/run-local.sh",
     "test:stack": "sh supabase/tests/run-local.sh --with-api",
     "test:watch": "bash scripts/check-watch.sh",
+    "test:iphone": "bash scripts/test-iphone.sh",
     "test:swift": "sh scripts/test-swift.sh",
     "test:auth": "node tests/auth.js",
-    "test:ai": "node tests/ai-browser.js"
+    "test:ai": "node tests/ai-browser.js",
+    "test:summary": "node tests/summary-browser.js",
+    "test:zones": "node tests/zones-browser.js",
+    "test:go": "go test ./...",
+    "test:preflight": "sh tests/hosted-preflight.sh",
+    "check:watch": "bash scripts/watch-preflight.sh",
+    "check:providers": "node scripts/check-provider-config.mjs"
   },
   "devDependencies": {
     "playwright-core": "^1.66.1",

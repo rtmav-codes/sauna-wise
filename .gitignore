@@ -1,6 +1,12 @@
 .DS_Store
 node_modules/
 DerivedData/
+.build/
+.swiftpm/
+*.litertlm
+*.xcframework/
+*.xcframework.zip
+*.p8
 xcuserdata/
 *.xcuserstate
 .env*
@@ -13,3 +19,6 @@ tests/network-tmp-*/
 tests/swift.*/
 tests/ai-chrome.*/
 tests/auth-browser.*/
+tests/hosted-preflight.*/
+tests/zones-browser.*/
+tests/zone-check.*/

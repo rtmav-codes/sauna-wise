@@ -1,4 +1,9 @@
 Apple
+Packages
+cmd
+scripts
+**/*.litertlm
+**/*.p8
 SaunaWise.xcodeproj
 DerivedData
 supabase
@@ -7,4 +12,5 @@ tests
 *.md
 project.yml
 web/dist
+.env*
 **/.env*

@@ -3,10 +3,12 @@ import Foundation
 import FoundationModels
 #endif
 
-struct RecapAnalysis: Equatable {
+struct RecapAnalysis: Hashable {
     let count: Int
     let mode: String
     let duration: String
+    let seconds: Int
+    let averageSeconds: Int?
     let comparison: String
 
     init(record: Session, history: [Session], format: (TimeInterval) -> String) {
@@ -14,11 +16,14 @@ struct RecapAnalysis: Equatable {
         count = previous.count + 1
         mode = record.mode.rawValue.lowercased()
         duration = format(record.saved)
+        seconds = Int(record.saved)
         guard !previous.isEmpty else {
+            averageSeconds = nil
             comparison = "was your first recorded session in this mode."
             return
         }
         let mean = previous.reduce(0) { $0 + $1.saved } / Double(previous.count)
+        averageSeconds = Int(mean)
         // Use the same whole seconds as the displayed clocks, even across minute boundaries.
         let difference = Int(record.saved) - Int(mean)
         if difference == 0 {
@@ -77,11 +82,9 @@ struct Recap: View {
     let record: Session
     let history: [Session]
     let done: () -> Void
-    @State private var generated: (analysis: RecapAnalysis, text: String)?
 
     var body: some View {
         let analysis = RecapAnalysis(record: record, history: history, format: clock)
-        let summary = generated?.analysis == analysis ? generated?.text : nil
         Section("Session complete") {
             Label(record.mode.rawValue, systemImage: record.mode.icon).foregroundStyle(record.mode.color)
             Label(clock(record.saved), systemImage: "timer").font(.title2.monospacedDigit())
@@ -93,14 +96,14 @@ struct Recap: View {
                 Label(clock(record.splits[i]-start), systemImage: i.isMultiple(of: 2) ? "flame.fill" : "snowflake")
             }
         }
-        Section(summary == nil ? "Session analysis · Calculated" : "AI summary · On device") {
-            Text(summary ?? analysis.facts)
-                .task(id: analysis) {
-                    guard summary == nil, let text = await analysis.summary(), !Task.isCancelled else { return }
-                    generated = (analysis, text)
-                }
-            Button("Return to main menu", action: done)
+        #if os(iOS)
+        SummaryPanel(analysis: analysis).id(analysis)
+        #else
+        Section("Session analysis · Calculated") {
+            Text(analysis.facts)
         }
+        #endif
+        Button("Return to main menu", action: done)
     }
 }
 #endif

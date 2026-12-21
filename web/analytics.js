@@ -19,6 +19,39 @@ export function analytics(item,log){
 
 const instructions='Combine the two facts into one short English sentence addressed to the user as “you”. Keep the mode name, all mm:ss times in order and the comparison as written. Return just the sentence without adding advice or health claims.'
 
+export function localSummaryServer(){
+  return ['http://127.0.0.1:4317','http://localhost:4317'].includes(location.origin)
+}
+
+// Send only whole seconds and a known mode. Never forward an account token
+// across origins, including to the development listener.
+export async function openAIRecap(item,{mean},{client,userId,signal}){
+  const local=localSummaryServer()
+  const mode=modes[item.mode]?.toLowerCase()
+  const headers={'Content-Type':'application/json'}
+  if(!mode||![item.ms,...(mean===null?[]:[mean])].every(x=>Number.isFinite(x)&&x>=0&&x<=86400000)){
+    throw new Error('Invalid timing')
+  }
+  if(!local){
+    if(location.protocol!=='https:'||!userId||!client)throw new Error('Sign-in required')
+    const {data:{session}}=await client.auth.getSession()
+    if(!session?.access_token||session.user.id!==userId)throw Object.assign(new Error(),{status:401})
+    headers.Authorization='Bearer '+session.access_token
+  }
+  const result=await fetch(local?'http://127.0.0.1:8787/api/summary':'/api/summary',{
+    method:'POST',credentials:'omit',redirect:'error',cache:'no-store',headers,
+    signal:AbortSignal.any([signal,AbortSignal.timeout(16000)]),
+    body:JSON.stringify({mode,durationSeconds:Math.floor(item.ms/1000),
+      previousAverageSeconds:mean===null?null:Math.floor(mean/1000)})
+  })
+  if(!result.ok)throw Object.assign(new Error(),{status:result.status})
+  const {summary}=await result.json()
+  const input=`Your ${mode} session lasted ${clock(item.ms)}. It ${comparison(item.ms,mean)}`
+  const text=checkedSummary(summary,mode,input)
+  if(!text)throw new Error('Invalid recap')
+  return text
+}
+
 // Allow the model to join the facts, but keep new claims and changed times out of the recap.
 function checkedSummary(raw,mode,input){
   if(typeof raw!=='string')return

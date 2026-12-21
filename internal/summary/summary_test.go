@@ -1,0 +1,154 @@
+package summary
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+const (
+	factsJSON = `{"mode":"steam room","durationSeconds":120,"previousAverageSeconds":119}`
+	recap     = "Your steam room session lasted 02:00, which was 00:01 longer than your previous average of 01:59."
+	textPart  = `{"type":"output_text","text":" ` + recap + ` "}`
+	authURL   = "https://auth.invalid/auth/v1/user"
+	modelURL  = "https://api.openai.com/v1/responses"
+)
+
+func completed(parts string) string {
+	return `{"status":"completed","output_text":"decoy","output":[
+		{"type":"reasoning","content":[{"type":"output_text","text":"decoy"}]},
+		{"type":"message","role":"assistant","status":"completed","content":[` + parts + `]}]}`
+}
+
+type reply struct {
+	url    string
+	status int
+	body   string
+}
+
+var generated = reply{modelURL, 200, completed(textPart)}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Body != nil {
+		defer r.Body.Close()
+	}
+	return f(r)
+}
+
+func checkJSON(t *testing.T, body io.Reader, want map[string]any) {
+	t.Helper()
+	data, err := io.ReadAll(body)
+	var got map[string]any
+	if err != nil || json.Unmarshal(data, &got) != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q, want %v", data, want)
+	}
+}
+
+// Keep the handler's real client and redirect policy. Every outbound call must
+// consume exactly one scripted reply in order, including on rejection paths.
+func serve(t *testing.T, h http.Handler, r *http.Request, want int, replies ...reply) http.Header {
+	t.Helper()
+	h.(*service).client.Transport = roundTrip(func(out *http.Request) (*http.Response, error) {
+		if len(replies) == 0 || out.URL.String() != replies[0].url {
+			t.Fatalf("unexpected %s %s", out.Method, out.URL)
+		}
+		next := replies[0]
+		replies = replies[1:]
+		if next.url == authURL {
+			headers := http.Header{"Apikey": {publicFixture}, "Authorization": {r.Header.Get("Authorization")}}
+			if out.Method != "GET" || out.Body != nil || !reflect.DeepEqual(out.Header, headers) {
+				t.Fatal("unexpected auth request")
+			}
+		} else {
+			headers := http.Header{"Authorization": {"Bearer fixture"}, "Content-Type": {"application/json"}}
+			if out.Method != "POST" || !reflect.DeepEqual(out.Header, headers) {
+				t.Fatal("unexpected Responses request")
+			}
+			checkJSON(t, out.Body, map[string]any{
+				"model": "gpt-5.4-mini", "instructions": instruction, "store": false,
+				"max_output_tokens": float64(96), "reasoning": map[string]any{"effort": "none"},
+				"input": "Your steam room session lasted 02:00. It was 00:01 longer than your previous average of 01:59.",
+			})
+		}
+		if next.status == 0 {
+			return nil, io.ErrUnexpectedEOF
+		}
+		res := &http.Response{StatusCode: next.status, Body: io.NopCloser(strings.NewReader(next.body))}
+		if next.status == 307 {
+			res.Header = http.Header{"Location": {"https://redirect.invalid/"}}
+		}
+		return res, nil
+	})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != want || len(replies) != 0 {
+		t.Fatalf("got HTTP %d, want %d, %d unused replies", w.Code, want, len(replies))
+	}
+	if w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("missing response safeguards")
+	}
+	if want == 200 {
+		if w.Header().Get("Content-Type") != "application/json" {
+			t.Fatal("expected JSON")
+		}
+		checkJSON(t, w.Body, map[string]any{"summary": recap, "model": "gpt-5.4-mini"})
+	} else if w.Body.Len() != 0 {
+		t.Fatal("unexpected response body")
+	}
+	return w.Header()
+}
+
+func TestTimingFacts(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"mode":"sauna","durationSeconds":0,"previousAverageSeconds":null}`:   "Your sauna session lasted 00:00. It was your first recorded session in this mode.",
+		`{"mode":"contrast","durationSeconds":86400}`:                          "Your contrast session lasted 1440:00. It was your first recorded session in this mode.",
+		`{"mode":"ice bath","durationSeconds":59,"previousAverageSeconds":60}`: "Your ice bath session lasted 00:59. It was 00:01 shorter than your previous average of 01:00.",
+		`{"mode":"sauna","durationSeconds":0,"previousAverageSeconds":0}`:      "Your sauna session lasted 00:00. It matched your previous average.",
+	} {
+		f, err := parse(strings.NewReader(body))
+		if err != nil || f.input() != want {
+			t.Errorf("wrong timing facts for %s, want %q", body, want)
+		}
+	}
+}
+
+func TestGenerationFailures(t *testing.T) {
+	const refusal = `{"type":"refusal","refusal":"private"}`
+	const blank = `{"type":"output_text","text":" "}`
+	for _, tc := range []struct {
+		name string
+		code int
+		body string
+		want int
+	}{
+		{"transport", 0, "", 502},
+		{"redirect", 307, "", 502},
+		{"provider error", 429, generated.body, 502},
+		{"malformed", 200, "{", 502},
+		{"trailing", 200, generated.body + "{}", 502},
+		{"oversized", 200, generated.body + strings.Repeat(" ", 64<<10), 502},
+		{"incomplete", 200, strings.Replace(generated.body, "completed", "incomplete", 1), 502},
+		{"wrong role", 200, strings.Replace(generated.body, "assistant", "user", 1), 422},
+		{"partial message", 200, strings.Replace(generated.body, `"status":"completed","content"`, `"status":"incomplete","content"`, 1), 422},
+		{"no text", 200, completed(""), 422},
+		{"refusal", 200, completed(refusal), 422},
+		{"mixed refusal", 200, completed(textPart + "," + refusal), 422},
+		{"multiple parts", 200, completed(textPart + "," + textPart), 422},
+		{"blank", 200, completed(blank), 422},
+		{"leading blank", 200, completed(blank + "," + textPart), 422},
+		{"missing mode", 200, completed(strings.Replace(textPart, "steam room ", "", 1)), 422},
+		{"reversed", 200, completed(strings.NewReplacer("02:00", "01:59", "01:59", "02:00").Replace(textPart)), 422},
+		{"wrong comparison", 200, completed(strings.Replace(textPart, "longer", "shorter", 1)), 422},
+		{"advice", 200, completed(strings.Replace(textPart, ".", " for better health.", 1)), 422},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			serve(t, Local("fixture"), post(factsJSON), tc.want, reply{modelURL, tc.code, tc.body})
+		})
+	}
+}

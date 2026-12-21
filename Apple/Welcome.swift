@@ -15,16 +15,23 @@ struct Welcome: View {
     @State private var busy = false
     #if os(iOS)
     @Environment(\.webAuthenticationSession) private var browser
+    @State private var summaryAccess: String?
     #endif
 
     var body: some View {
         Group {
             if ready, let account {
                 Dashboard(account: account) {
+                    #if os(iOS)
+                    summaryAccess = nil
+                    #endif
                     guest = false
                     message = ""
                     self.account = nil
                 }.id(account)
+                #if os(iOS)
+                .environment(\.summaryAccess, summaryAccess)
+                #endif
             } else {
                 ScrollView {
                     VStack(spacing: 16) {
@@ -91,10 +98,11 @@ struct Welcome: View {
             let url = try await request.authorization(provider)
             let callback = try await browser.authenticate(using: url, callbackURLScheme: ProviderSignIn.scheme,
                                                           preferredBrowserSession: .ephemeral)
-            let id = try await request.exchange(callback)
+            let login = try await request.exchange(callback)
             try Task.checkCancellation()
             guest = false
-            account = id
+            summaryAccess = CloudSummary.configured?.local == false ? login.accessToken : nil
+            account = login.user.id.uuidString
         } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
             message = "Sign-in canceled."
         } catch is CancellationError {
@@ -166,7 +174,17 @@ struct ProviderSignIn {
         ])
     }
 
-    func exchange(_ callback: URL, session: URLSession = .shared) async throws -> String {
+    struct Login: Decodable {
+        struct User: Decodable { let id: UUID }
+        let user: User
+        let accessToken: String?
+        enum CodingKeys: String, CodingKey {
+            case user
+            case accessToken = "access_token"
+        }
+    }
+
+    func exchange(_ callback: URL, session: URLSession = .shared) async throws -> Login {
         // A successful Supabase PKCE return has one query code and no error fragment.
         guard var parts = URLComponents(url: callback, resolvingAgainstBaseURL: false),
               let items = parts.queryItems, items.count == 1, items[0].name == "code",
@@ -176,12 +194,7 @@ struct ProviderSignIn {
         guard parts.string == Self.redirect else { throw Failure.callback }
         let url = endpoint.appending(path: "token").appending(queryItems: [URLQueryItem(name: "grant_type", value: "pkce")])
         let data = try await send(url, body: ["auth_code": code, "code_verifier": verifier], session: session)
-        // The iPhone uses only the stable user ID to select a local journal.
-        struct Login: Decodable {
-            struct User: Decodable { let id: UUID }
-            let user: User
-        }
-        return try JSONDecoder().decode(Login.self, from: data).user.id.uuidString
+        return try JSONDecoder().decode(Login.self, from: data)
     }
 }
 #endif

@@ -81,10 +81,10 @@ private final class AuthStub: URLProtocol {
                 let expected = hash.base64EncodedString().replacingOccurrences(of: "+", with: "-")
                     .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
                 precondition(challenge == expected)
-                return (200, #"{"user":{"id":"\#(id.uuidString.lowercased())"}}"#)
+                return (200, #"{"user":{"id":"\#(id.uuidString.lowercased())"},"access_token":"\#(challenge)"}"#)
             }
             let selected = try await attempt.exchange(callback, session: session)
-            precondition(selected == id.uuidString)
+            precondition(selected.user.id == id && selected.accessToken == challenge)
         }
         for response in [(400, "{}"), (200, #"{"user":{"id":"invalid"}}"#)] {
             AuthStub.respond = { _ in response }

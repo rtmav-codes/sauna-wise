@@ -179,6 +179,8 @@ struct Dashboard: View {
     @AppStorage private var goal: Int
     @AppStorage private var onboarded: Bool
     @StateObject private var store: JournalStore
+    @StateObject private var pulse: PulseSettings
+    @Environment(\.scenePhase) private var scenePhase
     private var journal: Journal {
         get { store.journal }
         nonmutating set { store.journal = newValue }
@@ -193,6 +195,7 @@ struct Dashboard: View {
         _community = State(initialValue: Community.read(account))
         #endif
         _store = StateObject(wrappedValue: account.isEmpty ? JournalStore.guest : JournalStore(account: account))
+        _pulse = StateObject(wrappedValue: PulseSettings(account: account))
         _unit = AppStorage(wrappedValue: "", "unit" + account)
         _goal = AppStorage(wrappedValue: 3, "goal" + account)
         _favorite = AppStorage(wrappedValue: Mode.sauna.rawValue, "favorite" + account)
@@ -250,6 +253,14 @@ struct Dashboard: View {
     #endif
 
     var body: some View {
+        dashboard
+            .environmentObject(pulse)
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active && pulse.loadFailed { pulse.reload() }
+            }
+    }
+
+    @ViewBuilder private var dashboard: some View {
         #if os(iOS)
         if needsOnboarding {
             tracker.tint(.orange)
@@ -356,6 +367,9 @@ struct Dashboard: View {
                             }
                         }
                     }
+                    if !(setup && manual) {
+                        Section { ZoneSettingsLink() }
+                    }
                     #if os(watchOS)
                     if !setup && journal.current == nil {
                         Section("This week") {
@@ -370,14 +384,16 @@ struct Dashboard: View {
                         Section("History") {
                             if journal.history.isEmpty { Text("No saved sessions yet").foregroundStyle(.secondary) }
                             ForEach(journal.history) { item in
-                                VStack(alignment: .leading) {
-                                    Text(item.mode.rawValue + " · " + clock(item.saved)).foregroundStyle(item.mode.color)
-                                    Text(item.date.formatted() + " " + item.temperature).font(.caption)
-                                    ForEach(item.splits.indices, id: \.self) { i in
-                                        let duration = item.splits[i] - (i == 0 ? 0 : item.splits[i - 1])
-                                        Text((i.isMultiple(of: 2) ? "Sauna " : "Ice bath ") + clock(duration)).font(.caption)
+                                Button { recap = item } label: {
+                                    VStack(alignment: .leading) {
+                                        Text(item.mode.rawValue + " · " + clock(item.saved)).foregroundStyle(item.mode.color)
+                                        Text(item.date.formatted() + " " + item.temperature).font(.caption)
+                                        ForEach(item.splits.indices, id: \.self) { i in
+                                            let duration = item.splits[i] - (i == 0 ? 0 : item.splits[i - 1])
+                                            Text((i.isMultiple(of: 2) ? "Sauna " : "Ice bath ") + clock(duration)).font(.caption)
+                                        }
                                     }
-                                }
+                                }.accessibilityHint("Open session recap")
                             }
                         }
                         HealthPanel(unit: unit).id(unit)
@@ -566,6 +582,7 @@ extension Dashboard {
                     }
                 }
                 HealthPanel(unit: unit).id(unit)
+                Section { ZoneSettingsLink() }
                 Section("History") { historyRows(journal.history) }
             }.navigationTitle("Insights")
             .toolbar { dashboardToolbar }

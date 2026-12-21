@@ -2,7 +2,7 @@ import Foundation
 
 @main
 enum HealthZoneTests {
-    static func main() {
+    static func main() throws {
         var checks = 0
         func check(_ condition: Bool, _ description: String, line: Int = #line) {
             guard condition else {
@@ -74,6 +74,108 @@ enum HealthZoneTests {
         check(zones.summary(samples: [], during: [interval(0, 5), interval(4, 6)]) == nil, "Overlapping timers")
         check(zones.summary(samples: [], during: [interval(1, 1)]) == nil, "Empty interval")
         check(zones.summary(samples: [], during: [interval(0, .infinity)]) == nil, "Nonfinite interval")
+
+        // The same parser handles fresh drafts and previously saved fields.
+        for invalid in [[], [""], [" "], ["0"], ["-1"], ["nan"], ["inf"], ["1e3"], ["10 bpm"],
+                        ["10,20"], ["10", ""], ["10", "10.0"], ["21", "20"], ["10.0.1"]] {
+            check(ZoneCutoffs(invalid) == nil, "Reject invalid entries \(invalid)")
+        }
+        let draft = ZoneCutoffs([" 10 ", "20,50"], decimalSeparator: ",")!
+        check(draft.fields == ["10", "20.50"], "Trim input and normalize a local decimal separator")
+        check(draft.zones.boundaries == zones.boundaries, "Use the entered values without rounding")
+        check(draft.range(for: 0) == "Below 10 bpm", "First range")
+        check(draft.range(for: 1) == "10 to <20.50 bpm", "Interior range")
+        check(draft.range(for: 2) == "20.50 bpm and up", "Open final range")
+
+        func reading(_ bpm: Double, at start: Double, end: Double? = nil, source: String = "A",
+                     id: UUID = UUID(), count: Int = 1, manual: Bool = false) -> PulseReading? {
+            PulseReading(id: id, sourceID: source, sourceName: "Source \(source)", start: time(start),
+                         end: time(end ?? start), bpm: bpm, count: count, userEntered: manual)
+        }
+        for bpm in [0.0, -1, .infinity, .nan] {
+            check(reading(bpm, at: 0) == nil, "Invalid reading cannot affect mean or peak")
+        }
+        check(reading(10, at: 1, count: 2) == nil, "A series is not a single reading")
+        check(reading(10, at: 1, manual: true) == nil, "Exclude user-entered Health records")
+        check(reading(10, at: 1, source: "") == nil, "Require a source")
+        check(reading(10, at: .nan) == nil && reading(10, at: 0, end: .infinity) == nil, "Finite times only")
+        check(reading(10, at: 1, end: 0) == nil, "Reject reversed times")
+        let fresh = reading(20.49, at: 20, end: 22)!
+        check(fresh.isFresh(since: time(20), now: time(79.9)), "A reading may start at resume")
+        check(!fresh.isFresh(since: time(0), now: time(80)), "Expire at one minute from sample start")
+        check(!fresh.isFresh(since: time(21), now: time(23)), "No reading straddling resume")
+        check(!fresh.isFresh(since: nil, now: time(23)), "Never show a paused reading")
+        check(!fresh.isFresh(since: time(0), now: time(21)), "Reject a future end")
+        let recent = [reading(10, at: 19)!, reading(40, at: 32)!, fresh, reading(5, at: 1)!]
+        let latest = PulseReading.latest(in: recent, since: time(10), now: time(30))
+        check(latest?.id == fresh.id, "Latest usable reading regardless of query order")
+        check(latest.flatMap { draft.zones.zoneIndex(for: $0.bpm) } == 1, "Classify before display rounding")
+        check(PulseReading.latest(in: recent, since: time(23), now: time(30)) == nil, "Empty after resume")
+
+        let first = reading(9.51, at: 0)!
+        let records = [
+            fresh, first, first, reading(9.51, at: 0)!, reading(90, at: 1, id: first.id)!,
+            reading(10, at: 5)!, reading(20.5, at: 29)!,
+            reading(90, at: -1)!, reading(90, at: 9, end: 10)!, reading(90, at: 10)!,
+            reading(90, at: 12)!, reading(90, at: 19, end: 21)!, reading(90, at: 30)!,
+            reading(80, at: 0, source: "B")!, reading(80, at: 3, source: "B")!
+        ]
+        let report = PulseReport(readings: records, during: active.reversed())!
+        check(report.sourceName == "Source A", "Prefer the source with most eligible readings")
+        check(report.samples.map(\.bpm) == [9.51, 10, 20.49, 20.5], "Deduplicate IDs and instants inside active windows")
+        check(report.counts(for: draft) == [1, 2, 1], "Recap includes exact cutoffs and excludes pauses")
+        check(abs(report.average - 15.125) < 1e-10 && report.peak == 20.5, "Same readings for average and peak")
+        check(report.samples.allSatisfy { $0.coveredUntil == nil }, "No duration inferred from Health end dates")
+        check(zones.summary(samples: report.samples, during: active)?.gaps == active, "All timer time stays uncovered")
+        check(PulseReport(readings: records, during: []) == nil, "Manual sessions have no distribution")
+        check(PulseReport(readings: [], during: active) == nil, "Missing readings have no distribution")
+        check(PulseReport(readings: records, during: active + active) == nil, "Invalid session intervals")
+        let tied = [reading(20, at: 2, source: "B")!, first]
+        check(PulseReport(readings: tied, during: active)?.sourceName == "Source A" &&
+              PulseReport(readings: tied.reversed(), during: active)?.sourceName == "Source A", "Stable source ties")
+        let edited = ZoneCutoffs(["18"])!
+        check(report.counts(for: edited) == [2, 2], "Past recaps use current cutoffs")
+        let preview = PulseReport.syntheticPreview!
+        check(preview.counts(for: ZoneCutoffs(["90", "110"])!) == [3, 4, 1], "Local synthetic preview")
+        check(preview.counts(for: draft) == [0, 0, 8], "Include empty zones in the distribution")
+        check(preview.samples.allSatisfy { $0.coveredUntil == nil }, "Preview also uses only points")
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        check(ZoneFile(account: nil, directory: root) == nil, "Signed out has no profile")
+        check(ZoneFile(account: "../guest", directory: root) == nil, "Invalid identity cannot use a guest file")
+        let guest = ZoneFile(account: "", directory: root)!
+        let id = UUID().uuidString
+        let alice = ZoneFile(account: id, directory: root)!
+        let bob = ZoneFile(account: UUID().uuidString, directory: root)!
+        check(try guest.load() == nil, "No health defaults")
+        try guest.save(draft)
+        check(try alice.load() == nil, "New accounts never inherit guest settings")
+        try alice.save(edited)
+        check(try bob.load() == nil, "New accounts never inherit another account’s settings")
+        let reopened = ZoneFile(account: id, directory: root)!
+        check(try reopened.load()?.fields == edited.fields, "Local persistence across launches")
+        try reopened.save(draft)
+        check(try alice.load()?.fields == draft.fields, "Edit an existing configuration")
+        try alice.save(nil)
+        check(try reopened.load() == nil, "Clear deletes this profile’s configuration")
+        check(try guest.load()?.fields == draft.fields, "Clearing an account leaves guest settings alone")
+        let folder = root.appendingPathComponent("HeartRateZones-v1")
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        check(files.count == 1, "Only guest preferences remain")
+        let data = try Data(contentsOf: files[0])
+        check(try JSONDecoder().decode([String].self, from: data) == draft.fields, "Store only cutoffs")
+        try Data(#"["12","12"]"#.utf8).write(to: files[0])
+        do {
+            _ = try guest.load()
+            check(false, "Malformed stored cutoffs must not enable zones")
+        } catch CocoaError.fileReadCorruptFile {
+            check(true, "Reject malformed stored cutoffs")
+        }
+        try guest.save(nil)
+        check(try guest.load() == nil, "A broken file can still be cleared")
+        try guest.save(nil)
+        check(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty, "Clearing again leaves no data")
         print("Heart rate zones · \(checks) checks passed")
     }
 }
