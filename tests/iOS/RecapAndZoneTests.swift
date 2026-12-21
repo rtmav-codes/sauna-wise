@@ -1,6 +1,42 @@
 import XCTest
 
 final class RecapAndZoneTests: XCTestCase {
+    @MainActor func testGuestTimerRecovery() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        // Supply a pending Start as a data-valued launch default. A simulator
+        // has no original Watch, so the normal status check cannot unlock it.
+        let fixture = """
+        {"history":[],"handoff":{"host":"AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+        "sessionID":"BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB",
+        "pending":{"id":"CCCCCCCC-CCCC-4CCC-8CCC-CCCCCCCCCCCC","sequence":1,
+        "issuedAt":800000000,"action":{"start":{"_0":"Sauna"}}}}}
+        """
+        let encoded = fixture.utf8.map { String(format: "%02x", $0) }.joined()
+        app.launchArguments = ["-guest", "YES", "-onboarded", "YES", "-unit", "C",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+                               "-journal.v1", "<\(encoded)>"]
+        app.launch()
+        let disconnect = app.buttons["Disconnect Watch timer"]
+        XCTAssertTrue(disconnect.waitForExistence(timeout: 15))
+        XCTAssertTrue(disconnect.isEnabled)
+        XCTAssertFalse(app.buttons["Check Watch status"].isEnabled)
+        disconnect.tap()
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertTrue(disconnect.exists)
+        XCTAssertFalse(app.buttons["Sauna"].exists)
+        disconnect.tap()
+        app.alerts.buttons["Disconnect"].tap()
+        XCTAssertTrue(app.buttons["Sauna"].waitForExistence(timeout: 5))
+        XCTAssertFalse(disconnect.exists)
+        app.buttons["Sauna"].tap()
+        XCTAssertTrue(app.buttons["Start timer"].isEnabled)
+        #else
+        throw XCTSkip("Use a fresh simulator for this synthetic journal.")
+        #endif
+    }
+
     @MainActor func testGuestZonesAndSummaryChoices() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false

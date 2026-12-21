@@ -90,6 +90,12 @@ final class JournalStore: ObservableObject {
         if updated != journal { journal = updated }
         return true
     }
+
+    func disconnect(_ link: WatchHandoff) -> Bool {
+        guard let updated = journal.disconnecting(link, account: account, persist: persist) else { return false }
+        journal = updated
+        return true
+    }
 }
 
 final class GuestTransfer: NSObject, WCSessionDelegate {
@@ -295,6 +301,7 @@ struct Dashboard: View {
 
     #if os(iOS)
     @ObservedObject private var watch = WatchTimerLink.shared
+    @State private var timerToDisconnect: WatchHandoff?
     enum Tab { case home, feed, start, insights }
     @State private var tab = Tab.home
     @State private var community: Community
@@ -339,7 +346,10 @@ struct Dashboard: View {
             }
             #else
             .onDisappear { if account.isEmpty { watch.cancelRequest() } }
-            .onChange(of: journal.handoff?.sessionID) { _, id in if id != nil { setup = false } }
+            .onChange(of: journal.handoff) { _, link in
+                timerToDisconnect = nil
+                if link != nil { setup = false }
+            }
             #endif
     }
 
@@ -431,7 +441,7 @@ struct Dashboard: View {
                         SessionPulseReader(run: run) { reading in
                             controls(run, reading: reading)
                         }
-                    } else if let handoff = journal.handoff {
+                    } else if account.isEmpty, let handoff = journal.handoff {
                         #if os(iOS)
                         watchControls(handoff)
                         #endif
@@ -565,9 +575,23 @@ struct Dashboard: View {
             }
             Button("Check Watch status") { watch.check() }
             if !watch.reachable {
-                Text("Disconnected. Check or finish on your Watch. Reopen both apps to sync.")
+                Text("Watch offline. Check or finish on your Watch. Reopen both apps to sync.")
             }
         }.disabled(!watch.reachable || watch.busy)
+        Section {
+            Button("Disconnect Watch timer", role: .destructive) { timerToDisconnect = link }
+                .alert("Disconnect Watch timer?", isPresented: Binding(
+                    get: { timerToDisconnect != nil },
+                    set: { if !$0 { timerToDisconnect = nil } }
+                ), presenting: timerToDisconnect) { timer in
+                    Button("Cancel", role: .cancel) {}
+                    Button("Disconnect", role: .destructive) { watch.disconnect(timer) }
+                } message: { _ in
+                    Text("You can start a new timer on this iPhone. The Watch timer may keep running. A finished session can still sync later.")
+                }
+        } footer: {
+            Text("Use this if the original Watch is lost or unavailable.")
+        }
     }
     #endif
 

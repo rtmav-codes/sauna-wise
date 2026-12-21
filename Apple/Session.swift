@@ -34,11 +34,27 @@ struct WatchHandoff: Codable, Equatable {
     var snapshot: Session?
     var pending: TimerCommand?
 
+    // A disconnected timer still needs the same origin checks for a late
+    // completion, but has no active controls, pending work or session snapshot.
+    struct Origin: Codable, Equatable {
+        let host: UUID
+        let confirmed: [TimerTimeline.Event]?
+        let proposedStart: TimerCommand?
+
+        func accepts(_ run: Session) -> Bool {
+            guard let timeline = run.timeline, timeline.host == host else { return false }
+            if let confirmed { return timeline.events.starts(with: confirmed) }
+            // The Watch may finish before Start is acknowledged.
+            return timeline.events.first?.command == proposedStart
+        }
+    }
+
+    var origin: Origin {
+        Origin(host: host, confirmed: snapshot?.timeline?.events, proposedStart: snapshot == nil ? pending : nil)
+    }
+
     func accepts(_ run: Session) -> Bool {
-        guard run.id == sessionID, let timeline = run.timeline, timeline.host == host else { return false }
-        // The Watch may already have finished by the time Start is acknowledged.
-        if let confirmed = snapshot?.timeline { return timeline.events.starts(with: confirmed.events) }
-        return timeline.events.first?.command == pending
+        run.id == sessionID && origin.accepts(run)
     }
 }
 
@@ -114,6 +130,19 @@ struct Journal: Codable, Equatable {
     var current: Session?
     var history: [Session] = []
     var handoff: WatchHandoff?
+    private(set) var disconnected: [UUID: WatchHandoff.Origin]?
+
+    // Confirm the exact link shown in the alert. A reply or a background
+    // completion may already have changed the journal while it was open.
+    func disconnecting(_ link: WatchHandoff, account: String, persist: (Journal) -> Bool) -> Journal? {
+        guard account.isEmpty, current == nil, handoff == link else { return nil }
+        var updated = self
+        var origins = disconnected ?? [:]
+        origins[link.sessionID] = link.origin
+        updated.disconnected = origins
+        updated.handoff = nil
+        return persist(updated) ? updated : nil
+    }
 
     // Acknowledged Watch entries may never replay. Repair older duplicates on
     // either device at launch as well, preserving the first copy and row order.
@@ -134,6 +163,10 @@ struct Journal: Codable, Equatable {
         if let handoff, handoff.sessionID == record.id {
             guard handoff.accepts(record) else { return .rejected }
             self.handoff = nil
+        } else if let origin = disconnected?[record.id] {
+            guard origin.accepts(record) else { return .rejected }
+            disconnected?[record.id] = nil
+            if disconnected?.isEmpty == true { disconnected = nil }
         }
         if let first = history.firstIndex(where: { $0.id == record.id }) {
             // Repair older duplicate rows on replay, retaining the original.

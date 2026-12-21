@@ -52,8 +52,9 @@ enum TimerHandoffTests {
         try lostReplies()
         try offlineFinish()
         try remoteFinish()
+        try lostWatch()
         replay()
-        print("Passed timer handoff tests (single host, ordering, timeouts, relaunch, clock changes and offline finish)")
+        print("Passed timer handoff tests (single host, ordering, timeouts, relaunch, clock changes, offline finish and lost Watch)")
     }
 
     static func staleStart() throws {
@@ -165,6 +166,75 @@ enum TimerHandoffTests {
         precondition(!pair.phone.reconcile(reply))
         precondition(pair.phone.history == pair.watch.history && pair.phone.history.count == 1)
         precondition(pair.phone.history.first?.temperature == "10°C")
+    }
+
+    static func lostWatch() throws {
+        for state in ["pending start", "running", "paused", "pending finish"] {
+            var pair = Pair()
+            let earlier = Session(date: base.addingTimeInterval(-600), mode: .steam, saved: 120)
+            pair.phone.history = [earlier]
+            let start = pair.prepare(.start(.sauna, rounds: nil))
+            let pending = pair.phone.handoff!
+            let reply = pair.deliver(start)
+            if state != "pending start" {
+                precondition(pair.phone.reconcile(reply))
+                precondition(pair.phone.disconnecting(pending, account: "") { _ in true } == nil,
+                             "A stale prompt cannot disconnect a newly confirmed timer")
+            }
+            if state == "paused" { pair.confirm(.pause, seconds: 10) }
+            if state == "pending finish" { _ = pair.prepare(.finish) }
+            pair.host.disconnect()
+            try pair.restart()
+
+            let locked = pair.phone
+            let link = locked.handoff!
+            precondition(!pair.phone.reconcile(TimerReply(sessionID: pair.id, host: UUID(), status: .missing)))
+            precondition(pair.phone == locked, "A replacement Watch cannot clear the lock")
+            precondition(locked.disconnecting(link, account: "profile") { _ in true } == nil)
+            precondition(locked.disconnecting(link, account: "") { _ in false } == nil, "Write failure")
+            let local = TimerCommand(sequence: 1, issuedAt: base, action: .start(.ice, rounds: nil))
+            precondition(!pair.phone.apply(local, to: UUID(), host: UUID(), at: base))
+            pair.phone = locked.disconnecting(link, account: "") { _ in true }!
+            try pair.restart()
+            precondition(pair.phone.handoff == nil && pair.phone.current == nil && pair.phone.history == [earlier])
+            precondition(!pair.phone.acceptsReceipt(for: pair.id) && !pair.phone.reconcile(reply))
+            precondition(!pair.phone.prepare(local, with: TimerReply(sessionID: pair.id, host: pair.host.id,
+                                                                     status: .missing, permit: UUID())))
+            precondition(!pair.phone.apply(local, to: pair.id, host: UUID(), at: base), "Reserved ID")
+
+            // Both a fresh local timer and a new Watch handoff must survive
+            // delayed status replies and a valid completion from the old host.
+            var next = Pair()
+            next.phone = pair.phone
+            next.confirm(.start(.steam, rounds: nil), seconds: 60)
+            let newLink = next.phone.handoff!
+            precondition(next.phone.disconnecting(link, account: "") { _ in true } == nil)
+            precondition(!next.phone.reconcile(reply))
+            precondition(pair.phone.apply(local, to: UUID(), host: UUID(), at: base))
+            let fresh = pair.phone.current!
+            let finish = pair.watch.current!.command(.finish, at: base.addingTimeInterval(30))
+            precondition(pair.watch.apply(finish, to: pair.id, host: pair.host.id, at: finish.issuedAt))
+            let record = pair.watch.history[0]
+            var other = record
+            other.timeline = TimerTimeline(host: UUID(), events: record.timeline!.events)
+            precondition(pair.phone.merge(GuestCompletion(other)!, account: "") == .rejected)
+            other = record
+            let differentStart = TimerCommand(sequence: 1, issuedAt: base, action: .start(.sauna, rounds: nil))
+            other.timeline?.events[0] = .init(command: differentStart, appliedAt: base)
+            precondition(pair.phone.merge(GuestCompletion(other)!, account: "") == .rejected)
+            other.timeline = nil
+            precondition(pair.phone.merge(GuestCompletion(other)!, account: "") == .rejected)
+            let completion = GuestCompletion(record)!
+            var arrivedFirst = locked
+            precondition(arrivedFirst.merge(completion, account: "") == .inserted)
+            precondition(arrivedFirst.disconnecting(link, account: "") { _ in true } == nil)
+            precondition(pair.phone.receiving(completion, account: "") { _ in false } == nil)
+            precondition(pair.phone.merge(completion, account: "") == .inserted)
+            precondition(pair.phone.merge(completion, account: "") == .duplicate)
+            precondition(pair.phone.current == fresh && pair.phone.history == [record, earlier])
+            precondition(pair.phone.disconnected == nil)
+            precondition(next.phone.merge(completion, account: "") == .inserted && next.phone.handoff == newLink)
+        }
     }
 
     static func replay() {

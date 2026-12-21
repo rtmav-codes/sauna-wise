@@ -12,7 +12,7 @@ extension Journal {
     @discardableResult
     mutating func apply(_ command: TimerCommand, to id: UUID, host: UUID, at now: Date,
                         defaultRounds: Int = 2, temperature: String = "") -> Bool {
-        guard handoff == nil, !history.contains(where: { $0.id == id }),
+        guard handoff == nil, disconnected?[id] == nil, !history.contains(where: { $0.id == id }),
               (.distantPast ... Date.distantFuture).contains(command.issuedAt) else { return false }
         if case let .start(mode, rounds) = command.action {
             guard current == nil, command.sequence == 1,
@@ -123,7 +123,7 @@ extension Journal {
     // Persist the proposed command before sending. A stale phone control
     // cannot operate on another stage or a different paired Watch.
     mutating func prepare(_ command: TimerCommand, with reply: TimerReply) -> Bool {
-        guard current == nil, reply.permit != nil, handoff?.pending == nil,
+        guard current == nil, reply.permit != nil, handoff?.pending == nil, disconnected?[reply.sessionID] == nil,
               !history.contains(where: { $0.id == reply.sessionID }) else { return false }
         switch reply.status {
         case .missing:
@@ -180,6 +180,17 @@ final class WatchTimerLink: ObservableObject {
     // Leaving the app during preparation must not cause a start on return.
     // Commands already sent remain pending until the Watch confirms its state.
     func cancelRequest() { requestID = nil }
+
+    func disconnect(_ link: WatchHandoff) {
+        guard store.journal.handoff == link else { return }
+        guard store.disconnect(link) else {
+            message = "Couldn’t disconnect the Watch timer. Try again."
+            return
+        }
+        // Ignore any outstanding reply. Never send a command to a replacement Watch.
+        cancelRequest()
+        message = "Watch timer disconnected on this iPhone."
+    }
 
     func check() {
         guard let link = store.journal.handoff, !busy else { return }
