@@ -65,9 +65,9 @@ Only completed Watch guest records queue for the iPhone guest journal. Timers ru
 
 ## Check the layout on both Watch sizes
 
-Compare the TimerOnly simulator screenshots for the [40 mm SE](design/watch-se.png), [49 mm Ultra](design/watch-ultra.png) and [paused Ice bath stage](design/watch-paused.png). These use synthetic local sessions. The center shows total elapsed time. The inner marks count through each minute. The lower left shows the stage timer in Contrast and total seconds in a single-mode session. A dash under the heart means no recent pulse is available. The small **—°** at bottom right means the session has no recorded temperature.
+Compare the TimerOnly simulator screenshots for the [40 mm SE](design/watch-se.png), [49 mm Ultra](design/watch-ultra.png) and [paused Ice bath stage](design/watch-paused.png). These use synthetic local sessions. Check that only the total elapsed time in the center uses seven-segment digits. The inner marks count through each minute. The lower left shows the stage timer in Contrast and total seconds in a single-mode session. A dash under the heart means no recent pulse is available. The small **—°** at bottom right means the session has no recorded temperature.
 
-Check that the dial markings, heart above the pulse and steam logo below the timer are light blue for [Ice bath](design/watch-ice-bath.png) and the [Ice bath stage of Contrast](design/watch-contrast-ice-bath.png). Both previews use synthetic pulse readings. The same elements should be orange-red in Sauna, Steam room and the Sauna stage of Contrast.
+Check that the dial markings, heart above the pulse and steam logo below the timer are light blue for Ice bath on the [SE](design/watch-se-ice-bath.png) and [Ultra](design/watch-ice-bath.png) and during the [Ice bath stage of Contrast](design/watch-contrast-ice-bath.png). These previews use synthetic pulse readings. The same elements should be orange-red in Sauna, Steam room and the Sauna stage of Contrast.
 
 During a running session the heart beats and rings spread outward from the logo and fade. The beat is decorative. With **Reduce Motion** on, both marks should stay still while the timer advances.
 

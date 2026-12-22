@@ -79,13 +79,8 @@ struct WatchSessionDial: View {
 
     private func elapsed(_ time: TimeInterval, diameter d: CGFloat) -> some View {
         ZStack {
-            Text(verbatim: clock(time))
-                .font(.system(size: d * 0.3, weight: .medium).monospacedDigit())
-                .minimumScaleFactor(0.45)
-                // Keep the digits tall on watchOS, where SF Compact has a
-                // different natural width from the phone and desktop fonts.
-                .frame(width: d * 0.69)
-                .scaleEffect(x: 0.82, y: 1)
+            SevenSegmentTime(text: clock(time))
+                .frame(width: d * 0.55, height: d * 0.19)
             if paused {
                 Label("PAUSED", systemImage: "pause.fill")
                     .font(.system(size: d * 0.076, weight: .bold, design: .rounded))
@@ -164,6 +159,66 @@ struct WatchSessionDial: View {
         .accessibilityLabel("\(run.stage.rawValue), stage \(stageNumber) of \(stages)")
         .accessibilityValue(spokenDuration(time))
         .accessibilitySortPriority(3)
+    }
+}
+
+private struct SevenSegmentTime: Shape {
+    let text: String
+
+    // Each 36 × 64 digit uses the same beveled bar, rotated for the sides.
+    private static let glyphs: [Character: Path] = {
+        var bar = Path()
+        bar.addLines([
+            CGPoint(x: -13, y: 0), CGPoint(x: -9, y: -4), CGPoint(x: 9, y: -4),
+            CGPoint(x: 13, y: 0), CGPoint(x: 9, y: 4), CGPoint(x: -9, y: 4)
+        ])
+        bar.closeSubpath()
+        let side = bar.applying(CGAffineTransform(rotationAngle: .pi / 2))
+        let top = bar.offsetBy(dx: 18, dy: 4)
+        let middle = bar.offsetBy(dx: 18, dy: 32)
+        let bottom = bar.offsetBy(dx: 18, dy: 60)
+        let upperLeft = side.offsetBy(dx: 4, dy: 18)
+        let upperRight = side.offsetBy(dx: 32, dy: 18)
+        let lowerLeft = side.offsetBy(dx: 4, dy: 46)
+        let lowerRight = side.offsetBy(dx: 32, dy: 46)
+
+        // Extend exposed ends to the same height as digits with top and bottom bars.
+        let tall = side.applying(CGAffineTransform(scaleX: 1, y: 15.0 / 13))
+        let foot = tall.offsetBy(dx: 32, dy: 48)
+        let dot = Path(roundedRect: CGRect(x: 0, y: 14, width: 9, height: 9), cornerRadius: 2)
+        return [
+            "0": [top, upperLeft, upperRight, lowerLeft, lowerRight, bottom],
+            "1": [tall.offsetBy(dx: 18, dy: 16), tall.offsetBy(dx: 18, dy: 48)],
+            "2": [top, upperRight, middle, lowerLeft, bottom],
+            "3": [top, upperRight, middle, lowerRight, bottom],
+            "4": [tall.offsetBy(dx: 4, dy: 16), tall.offsetBy(dx: 32, dy: 16), middle, foot],
+            "5": [top, upperLeft, middle, lowerRight, bottom],
+            "6": [top, upperLeft, middle, lowerLeft, lowerRight, bottom],
+            "7": [top, upperRight, foot],
+            "8": [top, upperLeft, upperRight, middle, lowerLeft, lowerRight, bottom],
+            "9": [top, upperLeft, upperRight, middle, lowerRight, bottom],
+            ":": [dot, dot.offsetBy(dx: 0, dy: 27)]
+        ].mapValues { segments in
+            Path { path in
+                for segment in segments { path.addPath(segment) }
+            }
+        }
+    }()
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let spacing: CGFloat = 7
+        var x: CGFloat = 0
+        for character in text {
+            guard let glyph = Self.glyphs[character] else { continue }
+            path.addPath(glyph, transform: CGAffineTransform(translationX: x, y: 0))
+            x += (character == ":" ? 9 : 36) + spacing
+        }
+        // Keep the colon fixed as seconds tick and fit extra minutes past 99:59.
+        let width = x - spacing
+        let scale = min(rect.width / width, rect.height / 64)
+        let origin = CGAffineTransform(translationX: rect.midX - width * scale / 2, y: rect.midY - 32 * scale)
+        return path.applying(origin.scaledBy(x: scale, y: scale))
     }
 }
 
