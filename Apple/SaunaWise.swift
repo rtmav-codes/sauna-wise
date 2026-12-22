@@ -1,5 +1,8 @@
 import SwiftUI
 import WatchConnectivity
+#if os(watchOS)
+import Combine
+#endif
 #if os(iOS)
 import PhotosUI
 import UIKit
@@ -10,6 +13,11 @@ import UIKit
 
     var body: some Scene {
         WindowGroup { Welcome() }
+        #if os(watchOS)
+        .backgroundTask(.watchConnectivity) {
+            await GuestTransfer.shared.drainBackgroundDelivery()
+        }
+        #endif
     }
 }
 
@@ -51,26 +59,34 @@ func clock(_ seconds: TimeInterval) -> String {
     return String(format: "%02d:%02d", n / 60, n % 60)
 }
 
-extension Journal {
-    static let key = "journal.v1"
-    static func read(_ account: String) -> Journal {
-        guard let data = UserDefaults.standard.data(forKey: key + account),
-              let journal = try? Journal.restore(data) else { return Journal() }
-        return journal
-    }
-}
-
 // The guest dashboard and background imports share one main-thread journal.
 // Signed-in dashboards always have their own store.
 @MainActor
 final class JournalStore: ObservableObject {
     static let guest = JournalStore(account: "")
     private let account: String
-    @Published var journal: Journal
+    private let file = GuestJournalFile(directory: .applicationSupportDirectory)
+    private var defaultsKey: String { "journal.v1" + account }
+    @Published private(set) var journal = Journal()
+    @Published private(set) var loadFailed = true
 
     init(account: String) {
         self.account = account
-        journal = Journal.read(account)
+        retryLoad()
+    }
+
+    func retryLoad() {
+        guard loadFailed else { return }
+        do {
+            let data = UserDefaults.standard.data(forKey: defaultsKey)
+            if account.isEmpty { journal = try file.read(legacy: data) }
+            else if let data { journal = try Journal.restore(data) }
+            loadFailed = false
+        } catch {
+            // Protected storage may be unavailable on a background launch.
+            // Never acknowledge a row or replace an unreadable journal.
+            loadFailed = true
+        }
     }
 
     func save(_ updated: Journal) -> Bool {
@@ -80,13 +96,20 @@ final class JournalStore: ObservableObject {
     }
 
     private func persist(_ value: Journal) -> Bool {
-        guard let data = try? JSONEncoder().encode(value) else { return false }
-        UserDefaults.standard.set(data, forKey: Journal.key + account)
-        return true
+        guard !loadFailed else { return false }
+        do {
+            if account.isEmpty {
+                try file.write(value)
+            } else {
+                UserDefaults.standard.set(try JSONEncoder().encode(value), forKey: defaultsKey)
+            }
+            return true
+        } catch { return false }
     }
 
     func receive(_ completion: GuestCompletion) -> Bool {
-        guard let updated = journal.receiving(completion, account: account, persist: persist) else { return false }
+        retryLoad()
+        guard !loadFailed, let updated = journal.receiving(completion, account: account, persist: persist) else { return false }
         if updated != journal { journal = updated }
         return true
     }
@@ -112,12 +135,17 @@ final class GuestTransfer: NSObject, WCSessionDelegate {
     }()
 
     @MainActor func start() {
+        JournalStore.guest.retryLoad()
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
         session.delegate = self
-        if session.activationState != .activated {
+        if session.activationState == .notActivated {
+            #if os(watchOS)
+            guard !activating else { return }
+            activating = true
+            #endif
             session.activate()
-        } else {
+        } else if session.activationState == .activated {
             #if os(watchOS)
             flush(session)
             #else
@@ -129,8 +157,9 @@ final class GuestTransfer: NSObject, WCSessionDelegate {
     func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState,
                  error: Error?) {
         #if os(watchOS)
-        if state == .activated {
-            DispatchQueue.main.async { self.flush(session) }
+        DispatchQueue.main.async {
+            self.activating = false
+            if state == .activated { self.flush(session) }
         }
         #else
         DispatchQueue.main.async { WatchTimerLink.shared.refresh(session) }
@@ -141,6 +170,7 @@ final class GuestTransfer: NSObject, WCSessionDelegate {
         DispatchQueue.main.async {
             #if os(watchOS)
             self.timerHost.disconnect()
+            if session.isReachable { self.flush(session) }
             #else
             WatchTimerLink.shared.refresh(session)
             #endif
@@ -148,6 +178,21 @@ final class GuestTransfer: NSObject, WCSessionDelegate {
     }
 
     #if os(watchOS)
+    @MainActor @Published private var activating = false
+
+    // SwiftUI ends the background task when this returns. Let the delegate
+    // consume queued receipts first, even on a cold Watch launch.
+    @MainActor func drainBackgroundDelivery() async {
+        guard WCSession.isSupported() else { return }
+        start()
+        let session = WCSession.default
+        let drained = $activating.combineLatest(session.publisher(for: \.hasContentPending))
+            .first { connecting, pending in
+                !connecting && (!pending || session.activationState != .activated)
+            }
+        for await _ in drained.values { return }
+    }
+
     @MainActor private var timerHost = WatchTimerHost(id: GuestTransfer.timerHostID)
     @MainActor var acceptsTimerStart = false {
         didSet {
@@ -172,8 +217,26 @@ final class GuestTransfer: NSObject, WCSessionDelegate {
         }
     }
 
-    private static let deliveredKey = "guest.delivered.v1"
-    @MainActor private var outbox = GuestOutbox(delivered: UserDefaults.standard.stringArray(forKey: GuestTransfer.deliveredKey) ?? [])
+    private static let outboxKey = "guest.outbox.v2"
+    @MainActor private var outbox: GuestOutbox = {
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: GuestTransfer.outboxKey),
+           let restored = try? JSONDecoder().decode(GuestOutbox.self, from: data) { return restored }
+        return GuestOutbox(delivered: defaults.stringArray(forKey: "guest.delivered.v1") ?? [])
+    }()
+
+    @MainActor private func persistOutbox() {
+        if let data = try? JSONEncoder().encode(outbox) {
+            UserDefaults.standard.set(data, forKey: Self.outboxKey)
+        }
+    }
+
+    // A change of pairing alone must not replay acknowledged history.
+    @MainActor func resendHistory() {
+        outbox = GuestOutbox(delivered: [], replay: UUID())
+        persistOutbox()
+        start()
+    }
 
     @MainActor private func flush(_ session: WCSession) {
         guard session.activationState == .activated, session.isCompanionAppInstalled else { return }
@@ -189,36 +252,39 @@ final class GuestTransfer: NSObject, WCSessionDelegate {
 
     func session(_ session: WCSession, didFinish userInfoTransfer: WCSessionUserInfoTransfer,
                  error: Error?) {
-        guard let id = GuestCompletion(userInfo: userInfoTransfer.userInfo)?.record.id else { return }
+        guard let receipt = GuestCompletion(userInfo: userInfoTransfer.userInfo)?.receipt else { return }
         DispatchQueue.main.async {
-            guard let delay = self.outbox.scheduleRetry(for: id, failed: error != nil) else { return }
+            guard let delay = self.outbox.scheduleRetry(for: receipt, failed: error != nil) else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                if self.outbox.retryDue(for: id) { self.flush(session) }
+                if self.outbox.retryDue(for: receipt) { self.flush(session) }
             }
         }
     }
 
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
-        guard let id = GuestCompletion.receiptID(from: userInfo) else { return }
-        DispatchQueue.main.async {
-            if self.outbox.acknowledge(id, in: JournalStore.guest.journal) {
-                UserDefaults.standard.set(Array(self.outbox.delivered), forKey: Self.deliveredKey)
-            }
+        guard let receipt = GuestReceipt(userInfo: userInfo) else { return }
+        // WCSession calls its delegate on a serial, non-main queue. Complete
+        // this update before watchOS marks the delivery as drained.
+        DispatchQueue.main.sync {
+            if self.outbox.acknowledge(receipt, in: JournalStore.guest.journal) { self.persistOutbox() }
         }
     }
     #else
-    func sessionDidBecomeInactive(_ session: WCSession) {}
+    func sessionDidBecomeInactive(_ session: WCSession) {
+        DispatchQueue.main.async { WatchTimerLink.shared.cancelRequest() }
+    }
     func sessionDidDeactivate(_ session: WCSession) { session.activate() }
 
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
         guard let completion = GuestCompletion(userInfo: userInfo) else { return }
-        DispatchQueue.main.async {
-            guard JournalStore.guest.receive(completion), session.activationState == .activated,
-                  !session.outstandingUserInfoTransfers.contains(where: {
-                      GuestCompletion.receiptID(from: $0.userInfo) == completion.record.id
-                  }) else { return }
-            session.transferUserInfo(completion.receipt)
-        }
+        // Commit before this callback returns. The serial delegate queue
+        // keeps reactivation for a replacement Watch behind this callback.
+        let saved = DispatchQueue.main.sync { JournalStore.guest.receive(completion) }
+        guard saved, session.activationState == .activated,
+              !session.outstandingUserInfoTransfers.contains(where: {
+                  GuestReceipt(userInfo: $0.userInfo) == completion.receipt
+              }) else { return }
+        session.transferUserInfo(completion.receipt.userInfo)
     }
     #endif
 }
@@ -235,6 +301,9 @@ struct Dashboard: View {
     @Environment(\.scenePhase) private var scenePhase
     private var journal: Journal { store.journal }
     @State private var recap: Session?
+    #if os(watchOS)
+    @State private var confirmingResend = false
+    #endif
 
     init(account: String, logout: @escaping () -> Void) {
         self.account = account
@@ -318,7 +387,10 @@ struct Dashboard: View {
         dashboard
             .environmentObject(pulse)
             .onChange(of: scenePhase, initial: true) { _, phase in
-                if phase == .active && pulse.loadFailed { pulse.reload() }
+                if phase == .active {
+                    store.retryLoad()
+                    if pulse.loadFailed { pulse.reload() }
+                }
                 #if os(iOS)
                 if account.isEmpty {
                     // The connection may have stayed reachable while the app
@@ -348,6 +420,15 @@ struct Dashboard: View {
     }
 
     @ViewBuilder private var dashboard: some View {
+        if store.loadFailed {
+            Text("Couldn’t open your journal. Unlock this device and try again.")
+            Button("Try again") { store.retryLoad() }
+        } else {
+            loadedDashboard
+        }
+    }
+
+    @ViewBuilder private var loadedDashboard: some View {
         #if os(iOS)
         if needsOnboarding {
             tracker.tint(.orange)
@@ -513,6 +594,15 @@ struct Dashboard: View {
                                 Text("\(Int(seconds / 60)) min").font(.title.bold()).foregroundStyle(Color.watchIce)
                                 Text("Weekly goal · \(recent.count) / \(goal) sessions").font(.caption)
                             }
+                        }
+                        if account.isEmpty && !journal.history.isEmpty {
+                            Button("Resend to iPhone") { confirmingResend = true }
+                                .alert("Resend history?", isPresented: $confirmingResend) {
+                                    Button("Cancel", role: .cancel) {}
+                                    Button("Resend") { GuestTransfer.shared.resendHistory() }
+                                } message: {
+                                    Text("Send all saved sessions and temperatures to the paired iPhone’s guest journal. Existing entries stay unchanged.")
+                                }
                         }
                         Section("History") {
                             if journal.history.isEmpty { Text("No saved sessions yet").foregroundStyle(.secondary) }

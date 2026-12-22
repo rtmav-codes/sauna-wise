@@ -14,6 +14,7 @@ Run from the repository root on a Mac. If disk space is tight, use only the firs
 | --- | --- |
 | `./scripts/watch-preflight.sh` | Read-only, offline. Checks both Run schemes for `TimerOnly`, the `TIMER_ONLY` flag, empty or absent `CODE_SIGN_ENTITLEMENTS`, deployment targets and companion IDs. Reports free space. Uses macOS tools without launching Xcode, listing devices or querying accounts or Keychain. |
 | `sh scripts/test-swift.sh transfer` | Offline Swift test with synthetic sessions. Covers a paused timer restored mid-round, cumulative stage splits after resume, message validation, replay and guest journal isolation. |
+| `bash scripts/test-transfer-simulators.sh` | Runs the transfer tests in fresh iPhone 16 Pro and Watch SE 3 (40 mm) simulator processes. Exercises real file writes and synthetic messages, including lost receipts, retries and replacement-phone recovery. |
 | `sh scripts/test-swift.sh handoff` | Simulates lost messages, restarts, a lost or replaced Watch, offline finish and late delivery during a new session. |
 | `sh scripts/test-swift.sh health` | Offline Swift test of sample eligibility, expiry at 60 seconds, pause and resume boundaries, and zones. Uses synthetic data only. |
 | `./scripts/check-watch.sh` | Separate unsigned builds with full Xcode and both SDKs. Checks versions, IDs, compiled icons, privacy manifests and WatchConnectivity in the phone, embedded Watch and standalone Watch apps. TimerOnly should omit HealthKit. |
@@ -66,6 +67,14 @@ Check [Apple’s pairing chart](https://support.apple.com/en-us/118490) alongsid
 Compare corresponding clocks across devices. Each clock drops fractional seconds independently, so the two displayed stages can add up to one second less than the total. Older pending entries can arrive too.
 
 Only completed Watch guest records queue for the iPhone guest journal. The phone acknowledges new and duplicate records by session ID. The UI shows no receipt status, so a single matching row verifies the visible result only. Phone history, signed-in journals and the web app stay separate.
+
+## Recover guest history on a replacement iPhone
+
+1. Confirm the trusted iPhone is paired and both devices have the updated SaunaWise app. Open the iPhone guest journal and check **Insights → History**. The Watch retries unacknowledged sessions on its own. Previously acknowledged records stay on the Watch until you choose to resend them.
+2. If records are missing after replacing the iPhone or restoring its journal, choose **Resend to iPhone** above **History** on the Watch. **Cancel** leaves the queue alone. **Resend** requeues all completed guest sessions still stored on this Watch, including logged temperatures. Each resend uses a new identifier so older receipts cannot cancel it. This cannot restore sessions lost from both devices.
+3. Check the same session once in the iPhone guest journal, then repeat the resend and relaunch both apps. Expect one entry per session ID, even if two sessions started in the same minute. A signed-in profile should show no imported entries.
+
+For a separate background check, launch both apps outside the debugger, put the phone app in the background and finish a dry session on the Watch. Let the Watch sleep, then reopen both apps. Retry delays start at 30 seconds after transfer failure and two minutes after a transfer with no receipt, doubling up to one hour while the app is running. Suspension can delay retries. Relaunch scans saved history again and skips transfers still queued by the system.
 
 ## Recover a guest timer after losing the Watch
 
