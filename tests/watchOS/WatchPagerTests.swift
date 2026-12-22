@@ -83,6 +83,11 @@ final class WatchPagerTests: XCTestCase {
         app.terminate()
         app.launch()
         XCTAssertTrue(app.buttons["Contrast"].waitForExistence(timeout: 10))
+        // This action is available only if a completed entry survived relaunch.
+        scrollAndTap("Resend to iPhone")
+        XCTAssertTrue(item("Resend history?").waitForExistence(timeout: 5))
+        scrollAndTap("Cancel")
+        XCTAssertTrue(item("Resend history?").waitForNonExistence(timeout: 5))
         #else
         throw XCTSkip("Use a fresh Watch simulator for the synthetic guest journal.")
         #endif

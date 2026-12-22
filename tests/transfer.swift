@@ -29,18 +29,19 @@ enum TransferTests {
         guard let message = GuestCompletion(watch)?.userInfo,
               let received = GuestCompletion(userInfo: message) else { fatalError("Watch round trip") }
         precondition(received.record == watch)
-        precondition(received.receipt["guest.received.v1"] as? String == watchID.uuidString)
-        precondition(GuestCompletion.receiptID(from: received.receipt) == watchID)
+        precondition(received.receipt.userInfo["guest.received.v1"] as? String == watchID.uuidString)
+        precondition(GuestReceipt(userInfo: received.receipt.userInfo)?.id == watchID)
         precondition(Journal(history: [watch]).acceptsReceipt(for: watchID))
         precondition(!Journal().acceptsReceipt(for: watchID))
         try testRestoredTimer()
         try testSessionTemperature()
         try testMerge(received)
         try testRecovery(received)
+        try testNewPhone(received)
         testRetries(received)
         testIsolation(received)
         try testInvalidMessages(message)
-        print("Passed Watch guest transfer tests (v1, replay, lost receipts, retries, ordering, timers, temperature, isolation, invalid messages)")
+        print("Passed Watch guest transfer tests (v1, relaunch, lost receipts, retries, repair, re-pairing, ordering, timers, temperature, isolation, invalid messages)")
     }
 
     static func testSessionTemperature() throws {
@@ -96,18 +97,18 @@ enum TransferTests {
         }
         precondition(saved?.history == [completion.record])
         let reloaded = try JSONDecoder().decode(Journal.self, from: storage!)
-        precondition(outbox.scheduleRetry(for: watchID, failed: false) == 120)
+        precondition(outbox.scheduleRetry(for: completion.receipt, failed: false) == 120)
         precondition(outbox.pending(in: watch, outstanding: []).isEmpty)
-        precondition(outbox.retryDue(for: watchID))
+        precondition(outbox.retryDue(for: completion.receipt))
         let retry = outbox.pending(in: watch, outstanding: []).first!
         let replayed = reloaded.receiving(retry, account: "") { _ in fatalError("A replay needs no write") }
         precondition(replayed?.history == [completion.record])
 
         // The second receipt arrives before the transport callback.
-        let id = GuestCompletion.receiptID(from: retry.receipt)!
-        precondition(outbox.acknowledge(id, in: watch))
-        precondition(!outbox.acknowledge(id, in: watch))
-        precondition(outbox.scheduleRetry(for: id, failed: false) == nil)
+        let receipt = GuestReceipt(userInfo: retry.receipt.userInfo)!
+        precondition(outbox.acknowledge(receipt, in: watch))
+        precondition(!outbox.acknowledge(receipt, in: watch))
+        precondition(outbox.scheduleRetry(for: receipt, failed: false) == nil)
         let restarted = GuestOutbox(delivered: Array(outbox.delivered))
         precondition(restarted.pending(in: watch, outstanding: []).isEmpty)
 
@@ -123,6 +124,65 @@ enum TransferTests {
         precondition(repaired?.history == [completion.record, other])
     }
 
+    static func testNewPhone(_ old: GuestCompletion) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("SaunaWise-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phone = GuestJournalFile(directory: root.appendingPathComponent("Phone"))
+        let watch = GuestJournalFile(directory: root.appendingPathComponent("Watch"))
+        let previous = Session(date: start.addingTimeInterval(-60), mode: .ice, saved: 60)
+        let legacy = try JSONEncoder().encode(Journal(history: [previous]))
+        let active = Session(date: start, mode: .sauna, start: start)
+        try watch.write(Journal(current: active, history: [old.record]))
+        let source = try watch.read(legacy: nil)
+        let original = GuestOutbox(delivered: [watchID.uuidString])
+        precondition(original.pending(in: source, outstanding: []).isEmpty, "Pairing alone cannot replay history")
+
+        // Explicit resend after replacing the iPhone. Simulate an outstanding
+        // transfer and a receipt from the previous receiver.
+        var outbox = GuestOutbox(delivered: [], replay: UUID())
+        let message = outbox.pending(in: source, outstanding: [old.userInfo!]).first!.userInfo!
+        precondition(outbox.pending(in: source, outstanding: [message]).isEmpty)
+        let current = GuestCompletion(userInfo: message)!
+        let receipt = GuestReceipt(userInfo: current.receipt.userInfo)!
+        precondition(receipt.replay != nil && receipt.replay == outbox.replay)
+        precondition(!outbox.acknowledge(old.receipt, in: source))
+        precondition(outbox.scheduleRetry(for: old.receipt, failed: true) == nil)
+        precondition(outbox.scheduleRetry(for: receipt, failed: false) == 120)
+        precondition(!outbox.retryDue(for: old.receipt))
+        precondition(outbox.pending(in: source, outstanding: []).isEmpty)
+
+        // A background callback migrates the old journal. Terminate both apps
+        // after committing but before the receipt or retry can run.
+        let existing = try phone.read(legacy: legacy)
+        precondition(existing.history == [previous])
+        let first = existing.receiving(current, account: "") { (try? phone.write($0)) != nil }
+        precondition(first?.history == [old.record, previous])
+        let stored = try JSONEncoder().encode(outbox)
+        var restarted = try JSONDecoder().decode(GuestOutbox.self, from: stored)
+        let retry = restarted.pending(in: source, outstanding: []).first!
+        precondition(retry.receipt == receipt)
+        let reloaded = try phone.read(legacy: legacy)
+        precondition(reloaded == first)
+        for packet in [retry, old, current, retry] {
+            let handled = reloaded.receiving(packet, account: "") { _ in fatalError("Repeated write") }
+            precondition(handled?.history == [old.record, previous])
+            precondition(reloaded.receiving(packet, account: UUID().uuidString) { _ in fatalError() } == nil)
+        }
+        precondition(!restarted.acknowledge(GuestReceipt(id: watchID, replay: UUID()), in: source))
+        precondition(restarted.acknowledge(receipt, in: source))
+        let final = try JSONDecoder().decode(GuestOutbox.self, from: JSONEncoder().encode(restarted))
+        precondition(final.pending(in: source, outstanding: []).isEmpty)
+        precondition(source.current == active)
+
+        // A damaged journal must never be treated as empty or silently
+        // replaced by the pre-migration defaults during a background import.
+        try Data("bad data".utf8).write(to: phone.directory.appendingPathComponent("GuestJournal-v1.json"))
+        do {
+            _ = try phone.read(legacy: legacy)
+            fatalError("An unreadable journal must fail closed")
+        } catch is DecodingError { }
+    }
+
     static func testRetries(_ completion: GuestCompletion) {
         let record = completion.record
         let manual = Session(mode: .ice, saved: 5)
@@ -131,25 +191,25 @@ enum TransferTests {
         let outstanding = [completion.userInfo!]
         precondition(outbox.pending(in: watch, outstanding: outstanding).map(\.record) == [manual])
         precondition(outbox.pending(in: watch, outstanding: []).map(\.record) == [record, manual])
-        precondition(!outbox.acknowledge(UUID(), in: watch))
+        precondition(!outbox.acknowledge(GuestReceipt(id: UUID()), in: watch))
         watch.current = record
-        precondition(!outbox.acknowledge(watchID, in: watch))
+        precondition(!outbox.acknowledge(completion.receipt, in: watch))
         precondition(outbox.pending(in: watch, outstanding: []).map(\.record) == [manual])
         watch.current = nil
 
-        precondition(outbox.scheduleRetry(for: watchID, failed: true) == 30)
-        precondition(outbox.scheduleRetry(for: watchID, failed: true) == nil,
+        precondition(outbox.scheduleRetry(for: completion.receipt, failed: true) == 30)
+        precondition(outbox.scheduleRetry(for: completion.receipt, failed: true) == nil,
                      "Duplicate callbacks cannot schedule overlapping retries")
         precondition(outbox.pending(in: watch, outstanding: []).map(\.record) == [manual])
         let relaunch = GuestOutbox(delivered: Array(outbox.delivered))
         precondition(relaunch.pending(in: watch, outstanding: []).map(\.record) == [record, manual])
         precondition(relaunch.pending(in: watch, outstanding: outstanding).map(\.record) == [manual])
         for delay: TimeInterval in [60, 120, 240, 480, 960, 1920, 3600, 3600] {
-            precondition(outbox.retryDue(for: watchID))
-            precondition(outbox.scheduleRetry(for: watchID, failed: true) == delay)
+            precondition(outbox.retryDue(for: completion.receipt))
+            precondition(outbox.scheduleRetry(for: completion.receipt, failed: true) == delay)
         }
-        precondition(outbox.acknowledge(watchID, in: watch))
-        precondition(!outbox.retryDue(for: watchID), "A late receipt cancels the pending retry")
+        precondition(outbox.acknowledge(completion.receipt, in: watch))
+        precondition(!outbox.retryDue(for: completion.receipt), "A late receipt cancels the pending retry")
         precondition(outbox.pending(in: watch, outstanding: []).map(\.record) == [manual])
     }
 
@@ -249,11 +309,13 @@ enum TransferTests {
             [:], [id: uuid], [payload: data], [id: 42, payload: data], [id: uuid, payload: "text"],
             [id: uuid, payload: Data("{".utf8)], [id: "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB", payload: data],
             [id: uuid, payload: data, receipt: uuid], [id: uuid, payload: data, "account": "profile"],
-            [receipt: "broken"], [receipt: 42]
+            [receipt: "broken"], [receipt: 42], [receipt: uuid, GuestReceipt.replayKey: "broken"],
+            [id: uuid, payload: data, GuestReceipt.replayKey: 123],
+            [receipt: uuid, GuestReceipt.replayKey: UUID().uuidString, "extra": true]
         ]
         for envelope in invalid {
             precondition(GuestCompletion(userInfo: envelope) == nil)
-            precondition(GuestCompletion.receiptID(from: envelope) == nil)
+            precondition(GuestReceipt(userInfo: envelope) == nil)
         }
 
         let fields = try JSONSerialization.jsonObject(with: data) as! [String: Any]

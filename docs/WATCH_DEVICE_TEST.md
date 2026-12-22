@@ -35,6 +35,6 @@ Tap **Continue as guest** on iPhone if prompted. Choose °F or °C and **Save pr
 2. Tap the dial, enter a test temperature and tap the elapsed time to return. Check the value and unit at bottom right, or **—°** when empty.
 3. Turn the Digital Crown down one page or swipe up for **Heart Rate**. In the timer build expect **No readings yet**, a dash and no Health prompt.
 4. In the live build, tap **Read heart rate** if offered and allow access. Keep the app active. Check that fresh samples add points automatically and BPM matches the dial. SaunaWise starts no workout. If no sample arrives, mark live readings **untested**.
-5. Choose **Finish and save** in controls. Repeat with **Ice bath** for light blue on the dial, heart and chart. **Steam room** should match Sauna. In a one-round **Contrast** session, **Next stage** should switch orange-red to light blue while total time continues.
+5. Choose **Finish and save** in controls. Repeat with **Ice bath** for light blue on the dial and chart. The animated heart on the dial stays orange. **Steam room** should match Sauna. In a one-round **Contrast** session, **Next stage** should switch orange-red to light blue while total time continues.
 
 For the paired history check and troubleshooting, see [the full dry test](WATCH_TEST.md). Record results without personal identifiers or health data.

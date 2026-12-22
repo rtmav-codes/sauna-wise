@@ -14,6 +14,7 @@ Run from the repository root on a Mac. If disk space is tight, use only the firs
 | --- | --- |
 | `./scripts/watch-preflight.sh` | Read-only, offline. Checks both Run schemes for `TimerOnly`, the `TIMER_ONLY` flag, empty or absent `CODE_SIGN_ENTITLEMENTS`, deployment targets and companion IDs. Reports free space. Uses macOS tools without launching Xcode, listing devices or querying accounts or Keychain. |
 | `sh scripts/test-swift.sh transfer` | Offline Swift test with synthetic sessions. Covers a paused timer restored mid-round, cumulative stage splits after resume, message validation, replay and guest journal isolation. |
+| `bash scripts/test-transfer-simulators.sh` | Runs the transfer tests in fresh iPhone 16 Pro and Watch SE 3 (40 mm) simulator processes. Exercises real file writes and synthetic messages, including lost receipts, retries and replacement-phone recovery. |
 | `sh scripts/test-swift.sh handoff` | Simulates lost messages, restarts, a lost or replaced Watch, offline finish and late delivery during a new session. |
 | `sh scripts/test-swift.sh health` | Offline Swift test of sample eligibility, expiry at 60 seconds, pause and resume boundaries, and zones. Uses synthetic data only. |
 | `./scripts/check-watch.sh` | Separate unsigned builds with full Xcode and both SDKs. Checks versions, IDs, compiled icons, privacy manifests and WatchConnectivity in the phone, embedded Watch and standalone Watch apps. TimerOnly should omit HealthKit. |
@@ -57,8 +58,8 @@ Check [Apple’s pairing chart](https://support.apple.com/en-us/118490) alongsid
 
 1. Start with both timers idle. Note recent Contrast rows on the Watch and in **Insights → History** on iPhone. Use a distinct start minute for each run. Leave the iPhone timer idle throughout.
 2. On Watch choose **Contrast**, set **1** round and tap **Start timer**. Read **Leave your phone outside** and tap **I understand, start timer**. The black dial with orange-red markings should appear at the top without scrolling. Check the centered total, **Sauna**, stage 1 of 2 and the stage clock. The TimerOnly session screen must never show a numeric pulse or a **Read heart rate** button.
-3. Turn the Digital Crown down one page to **Heart Rate**. Expect **No readings yet** on an empty orange-red grid with the elapsed time advancing. Return to the dial and swipe up to check the same page. Continue down to controls or tap **Controls**. Tap the blue elapsed time to return directly to the dial. Tapping the dial still jumps to controls. Open **Heart rate zones**, wait a few seconds and go back. The timer should advance without showing any preview readings.
-4. Tap **Pause** and confirm **Next stage** is disabled. Tap the blue elapsed time to return to the dial. Check that the total and stage clocks hold for five seconds. Tap the dial again, choose **Resume** and check both clocks continue from the held times, excluding the pause.
+3. Turn the Digital Crown down one page to **Heart Rate**. Expect **No readings yet** on an empty orange-red grid with the elapsed time advancing. Return to the dial and swipe up to check the same page. Continue down to controls or tap **Controls**. Tap the elapsed time to return directly to the dial. Tapping the dial still jumps to controls. Open **Heart rate zones**, wait a few seconds and go back. The timer should advance without showing any preview readings.
+4. Tap **Pause** and confirm **Next stage** is disabled. Tap the elapsed time to return to the dial. Check that the total and stage clocks hold for five seconds. Tap the dial again, choose **Resume** and check both clocks continue from the held times, excluding the pause.
 5. Tap **Next stage**. Verify **Ice bath**, stage 2 of 2 and a stage clock starting near zero. The dial and chart should now use light blue. The center total keeps counting. There should be no further **Next stage** button. Let the total cross a minute boundary and check that neither clock resets. Lower and raise your wrist, then return to the app if needed. The clocks should reflect the time away.
 6. Tap **Finish and save** once. Note the save time. Record the Watch recap total and stage durations in order (flame, snowflake). Tap **Return to main menu**. Find the new row under **History** and note its start time.
 7. Allow time for background delivery. In **Insights → History** on iPhone, find **Contrast** at that start time. Tap it and compare all three clocks with the Watch. Leave and reopen both apps, then count matching rows again. Record this run before switching Watches. Restore **Auto Switch** when done if you changed it.
@@ -66,6 +67,14 @@ Check [Apple’s pairing chart](https://support.apple.com/en-us/118490) alongsid
 Compare corresponding clocks across devices. Each clock drops fractional seconds independently, so the two displayed stages can add up to one second less than the total. Older pending entries can arrive too.
 
 Only completed Watch guest records queue for the iPhone guest journal. The phone acknowledges new and duplicate records by session ID. The UI shows no receipt status, so a single matching row verifies the visible result only. Phone history, signed-in journals and the web app stay separate.
+
+## Recover guest history on a replacement iPhone
+
+1. Confirm the trusted iPhone is paired and both devices have the updated SaunaWise app. Open the iPhone guest journal and check **Insights → History**. The Watch retries unacknowledged sessions on its own. Previously acknowledged records stay on the Watch until you choose to resend them.
+2. If records are missing after replacing the iPhone or restoring its journal, choose **Resend to iPhone** above **History** on the Watch. **Cancel** leaves the queue alone. **Resend** requeues all completed guest sessions still stored on this Watch, including logged temperatures. Each resend uses a new identifier so older receipts cannot cancel it. This cannot restore sessions lost from both devices.
+3. Check the same session once in the iPhone guest journal, then repeat the resend and relaunch both apps. Expect one entry per session ID, even if two sessions started in the same minute. A signed-in profile should show no imported entries.
+
+For a separate background check, launch both apps outside the debugger, put the phone app in the background and finish a dry session on the Watch. Let the Watch sleep, then reopen both apps. Retry delays start at 30 seconds after transfer failure and two minutes after a transfer with no receipt, doubling up to one hour while the app is running. Suspension can delay retries. Relaunch scans saved history again and skips transfers still queued by the system.
 
 ## Recover a guest timer after losing the Watch
 
@@ -86,7 +95,7 @@ Start with the [current dial and chart screenshots](design/watch-ready/README.md
 
 Compare the TimerOnly simulator screenshots for the [40 mm SE](design/watch-se.png), [49 mm Ultra](design/watch-ultra.png) and [paused Ice bath stage](design/watch-paused.png). These use synthetic local sessions. Check that only the total elapsed time in the center uses seven-segment digits. The inner marks count through each minute. The lower left shows the stage timer in Contrast and total seconds in a single-mode session. A dash under the heart means no recent pulse is available. The small **—°** at bottom right means the session has no recorded temperature.
 
-Check that the dial markings, heart above the pulse and steam logo below the timer are light blue for Ice bath on the [SE](design/watch-se-ice-bath.png) and [Ultra](design/watch-ice-bath.png) and during the [Ice bath stage of Contrast](design/watch-contrast-ice-bath.png). These previews use synthetic pulse readings. The same elements should be orange-red in Sauna, Steam room and the Sauna stage of Contrast.
+Check that the dial markings and steam logo below the timer are light blue for Ice bath on the [SE](design/watch-se-ice-bath.png) and [Ultra](design/watch-ice-bath.png) and during the [Ice bath stage of Contrast](design/watch-contrast-ice-bath.png). These previews use synthetic pulse readings and predate the orange heart. Verify that the heart above the pulse stays orange across stages. The markings and logo should be orange-red in Sauna, Steam room and the Sauna stage of Contrast.
 
 During a running session the heart beats and rings spread outward from the logo and fade. The beat is decorative. With **Reduce Motion** on, both marks should stay still while the timer advances.
 
@@ -117,9 +126,7 @@ Use the regular **SaunaWise** and **SaunaWiseWatch** schemes with HealthKit prov
 2. Repeat with the phone app in the background. As soon as the phone entry appears, reopen both apps twice. Allow time for retries, then verify one row on each device. A signed-in phone journal must never receive the guest row. Check it separately if a test profile is available.
 3. Run `sh scripts/test-swift.sh transfer` for deterministic lost receipts, failed writes and duplicate deliveries. The physical steps alone cannot prove that a receipt was lost.
 
-The Watch skips transfers already in flight. While the app can execute, it schedules a retry after 30 seconds for an error or two minutes for a successful transfer without a receipt. Repeated delays double up to one hour. Suspension can postpone retries. Relaunching rebuilds the queue from unacknowledged Watch history. The phone keeps the first saved copy per session ID and can acknowledge a replay.
-
-Keep the same journal and pairing during these tests. Acknowledged rows stay retired on the Watch, even if the phone journal is later erased. Re-pairing or reinstalling the phone app is not a restore mechanism.
+The phone keeps the first saved copy per session ID and can acknowledge a replay. Keep the pairing unchanged for this check. For an erased or replacement phone, use the [explicit resend procedure](#recover-guest-history-on-a-replacement-iphone).
 
 ## Check timer handoff
 
@@ -130,7 +137,7 @@ Use both TimerOnly apps at room temperature. Keep the same Watch selected throug
 3. Disconnect the pair. Verify phone commands are disabled. Finish on the Watch and reopen both apps. Reconnect and use **Check Watch status** if the handoff still appears. Expect the phone to return to session choices and one matching history row on each device, including after background delivery and a second relaunch.
 4. Repeat with a distinct session. Interrupt connectivity immediately after confirming **Start on Apple Watch** or tapping **Pause**. Reopen both apps and check status. An accepted command must take effect exactly once. A missing command must stay canceled. While the outcome is unknown, the phone must prevent another start. Verify reconnecting never starts a timer by itself.
 
-If a reply goes missing, the phone asks for status on timeout, reconnect or return to the foreground. **Check Watch status** repeats that check without resending the command. A different Watch cannot resolve the original Watch’s pending commands. Losing or reinstalling the host before its completion reaches the phone can leave that guest timer locked. Finish and verify delivery before switching devices.
+If a reply goes missing, the phone asks for status on timeout, reconnect or return to the foreground. **Check Watch status** repeats that check without resending the command. A different Watch cannot resolve the original Watch’s pending commands. If the host is permanently unavailable, [disconnect the lost timer](#recover-a-guest-timer-after-losing-the-watch) on the iPhone.
 
 ## Record the result
 

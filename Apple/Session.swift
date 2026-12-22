@@ -212,15 +212,77 @@ struct Journal: Codable, Equatable {
     }
 }
 
+// Receiving a completion must commit to disk before releasing a receipt.
+// Older installs use the UserDefaults journal until the first successful write.
+struct GuestJournalFile {
+    let directory: URL
+    private var file: URL { directory.appendingPathComponent("GuestJournal-v1.json") }
+
+    func read(legacy: Data?) throws -> Journal {
+        let data: Data
+        do {
+            data = try Data(contentsOf: file)
+        } catch CocoaError.fileReadNoSuchFile {
+            guard let legacy else { return Journal() }
+            data = legacy
+        }
+        return try Journal.restore(data)
+    }
+
+    func write(_ journal: Journal) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var options: Data.WritingOptions = .atomic
+        #if os(iOS) || os(watchOS)
+        // Permit locked-screen deliveries after the first unlock following a reboot.
+        options.insert(.completeFileProtectionUntilFirstUserAuthentication)
+        #endif
+        try JSONEncoder().encode(journal).write(to: file, options: options)
+    }
+}
+
+// An explicit replay to a newly paired phone gets a fresh token. A delayed
+// receipt from the old phone cannot retire a session from the new replay.
+struct GuestReceipt: Equatable {
+    private static let key = "guest.received.v1"
+    static let replayKey = "guest.replay.v1"
+    let id: UUID
+    let replay: UUID?
+
+    init(id: UUID, replay: UUID? = nil) {
+        self.id = id
+        self.replay = replay
+    }
+
+    init?(userInfo: [String: Any]) {
+        guard let text = userInfo[Self.key] as? String,
+              let id = UUID(uuidString: text), id.uuidString == text else { return nil }
+        let replay = Self.replayID(in: userInfo)
+        guard userInfo.count == (replay == nil ? 1 : 2) else { return nil }
+        self.init(id: id, replay: replay)
+    }
+
+    static func replayID(in userInfo: [String: Any]) -> UUID? {
+        guard let text = userInfo[replayKey] as? String,
+              let id = UUID(uuidString: text), id.uuidString == text else { return nil }
+        return id
+    }
+
+    var userInfo: [String: Any] {
+        var values = [Self.key: id.uuidString]
+        values[Self.replayKey] = replay?.uuidString
+        return values
+    }
+}
+
 // Both sides of the v1 transfer use the same checks. Local journal decoding
 // stays independent so it can also restore in-progress sessions.
 struct GuestCompletion {
     static let identifier = "guest.id.v1"
     private static let payload = "guest.completed.v1"
-    private static let receiptKey = "guest.received.v1"
     let record: Session
+    let receipt: GuestReceipt
 
-    init?(_ record: Session) {
+    init?(_ record: Session, replay: UUID? = nil) {
         guard record.start == nil, record.saved.isFinite, record.saved >= 0,
               record.timeline == nil || record.hasValidTimeline(finished: true),
               record.date >= .distantPast, record.date.addingTimeInterval(record.saved) <= .distantFuture,
@@ -246,46 +308,49 @@ struct GuestCompletion {
         }
         guard tracked <= record.saved else { return nil }
         self.record = record
+        receipt = GuestReceipt(id: record.id, replay: replay)
     }
 
     init?(userInfo: [String: Any]) {
-        guard userInfo.count == 2, let id = userInfo[Self.identifier] as? String,
+        let replay = GuestReceipt.replayID(in: userInfo)
+        guard userInfo.count == (replay == nil ? 2 : 3), let id = userInfo[Self.identifier] as? String,
               let data = userInfo[Self.payload] as? Data,
               let record = try? JSONDecoder().decode(Session.self, from: data),
               id == record.id.uuidString else { return nil }
-        self.init(record)
+        self.init(record, replay: replay)
     }
 
     var userInfo: [String: Any]? {
         guard let data = try? JSONEncoder().encode(record) else { return nil }
-        return [Self.identifier: record.id.uuidString, Self.payload: data]
-    }
-
-    var receipt: [String: Any] { [Self.receiptKey: record.id.uuidString] }
-
-    static func receiptID(from userInfo: [String: Any]) -> UUID? {
-        guard userInfo.count == 1, let text = userInfo[receiptKey] as? String,
-              let id = UUID(uuidString: text), id.uuidString == text else { return nil }
-        return id
+        var values: [String: Any] = [Self.identifier: record.id.uuidString, Self.payload: data]
+        values[GuestReceipt.replayKey] = receipt.replay?.uuidString
+        return values
     }
 }
 
 // Watch history is the durable queue. Retry delays are process-local so a
 // relaunch can recover even if it interrupted a scheduled retry.
-struct GuestOutbox {
+struct GuestOutbox: Codable {
+    private enum CodingKeys: CodingKey { case delivered, replay }
     private(set) var delivered: Set<String>
+    let replay: UUID?
     private var waiting = Set<UUID>()
     private var delays: [UUID: TimeInterval] = [:]
 
-    init(delivered: [String]) {
+    init(delivered: [String], replay: UUID? = nil) {
         self.delivered = Set(delivered)
+        self.replay = replay
     }
 
     func pending(in journal: Journal, outstanding: [[String: Any]]) -> [GuestCompletion] {
-        var queued = Set(outstanding.compactMap { GuestCompletion(userInfo: $0)?.record.id })
+        var queued = Set(outstanding.compactMap { packet -> UUID? in
+            guard let completion = GuestCompletion(userInfo: packet),
+                  completion.receipt.replay == replay else { return nil }
+            return completion.record.id
+        })
         return journal.history.compactMap { record in
             guard record.id != journal.current?.id, !delivered.contains(record.id.uuidString),
-                  !waiting.contains(record.id), let completion = GuestCompletion(record),
+                  !waiting.contains(record.id), let completion = GuestCompletion(record, replay: replay),
                   queued.insert(record.id).inserted else { return nil }
             return completion
         }
@@ -293,19 +358,23 @@ struct GuestOutbox {
 
     // A successful transport still needs a phone receipt. Give it longer to
     // arrive than an explicit failure, then back off up to an hour.
-    mutating func scheduleRetry(for id: UUID, failed: Bool) -> TimeInterval? {
-        guard !delivered.contains(id.uuidString), waiting.insert(id).inserted else { return nil }
+    mutating func scheduleRetry(for receipt: GuestReceipt, failed: Bool) -> TimeInterval? {
+        let id = receipt.id
+        guard receipt.replay == replay, !delivered.contains(id.uuidString),
+              waiting.insert(id).inserted else { return nil }
         let delay = min(3600, max(failed ? 30 : 120, (delays[id] ?? 0) * 2))
         delays[id] = delay
         return delay
     }
 
-    mutating func retryDue(for id: UUID) -> Bool {
-        waiting.remove(id) != nil
+    mutating func retryDue(for receipt: GuestReceipt) -> Bool {
+        receipt.replay == replay && waiting.remove(receipt.id) != nil
     }
 
-    mutating func acknowledge(_ id: UUID, in journal: Journal) -> Bool {
-        guard journal.acceptsReceipt(for: id), delivered.insert(id.uuidString).inserted else { return false }
+    mutating func acknowledge(_ receipt: GuestReceipt, in journal: Journal) -> Bool {
+        let id = receipt.id
+        guard receipt.replay == replay, journal.acceptsReceipt(for: id),
+              delivered.insert(id.uuidString).inserted else { return false }
         waiting.remove(id)
         delays.removeValue(forKey: id)
         return true
