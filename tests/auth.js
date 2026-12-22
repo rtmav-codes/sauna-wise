@@ -15,45 +15,51 @@ assert.equal(site,'https://sauna-wise.vercel.app/')
 const project='https://auth.example.test'
 const key='sb_publishable_'+crypto.randomUUID()
 const user={id:crypto.randomUUID()}
-const pageHTML=`<section id="signin" hidden>
-  <button id="google">Google</button><button id="apple">Apple</button>
-  <button id="guest">Guest</button><p id="authInfo"></p></section>
-  <button id="leave" hidden></button>
-  <script type="module">
-    import {enter,leave} from './auth.js'
-    const button=document.getElementById('leave')
-    button.onclick=leave
-    enter(id=>{button.hidden=false;button.textContent=id||'Guest';document.getElementById('signin').hidden=true})
-  </script>`
+const legacy={
+  'saunawise.v1':JSON.stringify({name:'Old journal',mode:2,log:[{notes:'Local only'}],run:{saved:1000}}),
+  'zones.saunawise.v1':'[85,110]'
+}
 
-async function bundle(url){
-  const [{output}]=await build({
-    configFile:false,envDir:false,envPrefix:[],cacheDir:temp,logLevel:'error',
-    define:{'import.meta.env.VITE_SUPABASE_URL':JSON.stringify(url),
+// Build only from this checkout. Never read the developer's provider settings.
+async function buildSite(project) {
+  const result=await build({
+    root:'web',configFile:false,envDir:false,envPrefix:[],publicDir:false,logLevel:'error',
+    cacheDir:temp,
+    define:{'import.meta.env.VITE_SUPABASE_URL':JSON.stringify(project),
       'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY':JSON.stringify(key)},
-    build:{write:false,lib:{entry:'web/auth.js',formats:['es'],fileName:'auth'}}
+    build:{write:false}
   })
-  return output[0].code
+  const assets=new Map([result].flat().flatMap(bundle=>bundle.output).map(asset=>['/'+asset.fileName,asset]))
+  return (route,path)=>{
+    const asset=assets.get(path==='/'?'/index.html':path)
+    if(!asset)return route.fulfill({status:404})
+    const contentType=asset.type==='chunk'?'text/javascript':path.endsWith('.css')?'text/css':'text/html'
+    return route.fulfill({body:asset.code??asset.source,contentType})
+  }
 }
 
 let browser
 try{
-  let script=await bundle('malformed')
+  let serve=await buildSite('malformed')
   browser=await chromium.launch({channel:'chrome',env:{HOME:temp,TMPDIR:temp,PATH:process.env.PATH},
     args:['--host-resolver-rules=MAP * ~NOTFOUND']})
-  const page=await browser.newPage({serviceWorkers:'block'})
+  const page=await browser.newPage({serviceWorkers:'block',reducedMotion:'reduce'})
   page.setDefaultTimeout(5000)
   const errors=[],requests=[]
   page.on('pageerror',error=>errors.push(error.message))
-  let enabled=false,verified=true,settingsOffline=false
+  let enabled=false,verified=true,settingsOffline=false,journalOffline=true
   const fixture=async route=>{
     const req=route.request(),url=new URL(req.url())
-    if(url.origin+'/'===site){
-      if(url.pathname==='/auth.js')return route.fulfill({body:script,contentType:'text/javascript'})
-      if(url.pathname==='/')return route.fulfill({body:pageHTML,contentType:'text/html'})
-      return route.fulfill({status:404})
-    }
+    if(url.origin+'/'===site)return serve(route,url.pathname)
     const json=(payload,status=200)=>route.fulfill({status,json:payload,headers:{'access-control-allow-origin':site.slice(0,-1)}})
+    if(url.origin===project&&url.pathname.startsWith('/rest/v1/')){
+      if(req.method()!=='GET')errors.push('Unexpected account write')
+      if(url.pathname==='/rest/v1/profiles'){
+        if(journalOffline)return json({message:'Unavailable'},403)
+        return json([{id:user.id,unit:'C',goal:3}])
+      }
+      return json([])
+    }
     if(url.origin!==project||!url.pathname.startsWith('/auth/v1/')){
       errors.push('Unexpected origin or path')
       return route.abort()
@@ -86,25 +92,42 @@ try{
   }
   await page.route('**/*',fixture)
   async function probe(provider){
-    const target=await browser.newPage({serviceWorkers:'block'})
+    const target=await browser.newPage({serviceWorkers:'block',reducedMotion:'reduce'})
     target.setDefaultTimeout(5000)
     await target.route('**/*',fixture)
     try{return await checkProvider(target,site,provider)}
     finally{await target.close()}
   }
   assert.match(await probe('google'),/VITE_SUPABASE_URL/)
-  await page.goto(site)
+  async function signOut(){
+    await page.click('#profile')
+    await page.getByRole('button',{name:'Settings',exact:true}).click()
+    await page.getByRole('button',{name:'Sign out',exact:true}).click()
+    await page.waitForSelector('#guest')
+    assert.equal(page.url(),site+'?app=1')
+  }
+  async function journalIntact(){
+    for(const [name,value] of Object.entries(legacy)){
+      assert.equal(await page.evaluate(key=>localStorage.getItem(key),name),value)
+    }
+  }
+  await page.goto(site+'?app=1')
   await page.waitForSelector('#signin')
   assert.ok(await page.isDisabled('#apple')&&await page.isDisabled('#google'))
   assert.match(await page.innerText('#authInfo'),/not configured/)
   await page.click('#guest')
-  assert.equal(await page.innerText('#leave'),'Guest')
+  await page.fill('[name=nickname]','Guest')
+  await page.selectOption('[name=unit]','C')
+  await page.getByRole('button',{name:'Save preferences'}).click()
   await page.reload()
-  await page.click('#leave')
-  await page.waitForSelector('#signin')
+  await page.getByText('Welcome, Guest').waitFor()
+  await signOut()
+  await page.evaluate(data=>{
+    for(const [key,value] of Object.entries(data))localStorage.setItem(key,value)
+  },legacy)
   assert.deepEqual(requests,[])
 
-  script=await bundle(' '+project+'/ ')
+  serve=await buildSite(' '+project+'/ ')
   for(const suffix of ['?code=a&code=b','?code=x#error=access_denied','?error_description=private',
     '#access_token=private','?code=valid&provider_token=private','?code=valid&id_token=private',
     '?code=valid&sb_flow_id=a&sb_flow_id=b','?code=valid#sb_flow_id=other','?provider_refresh_token=private']){
@@ -134,7 +157,7 @@ try{
     await page.waitForSelector('#signin')
     assert.equal(page.url(),site)
     assert.ok(await page.isEnabled('#google')&&await page.isEnabled('#apple'))
-    assert.ok(await page.isHidden('#leave'))
+    assert.ok(await page.isHidden('#app'))
   }
   // A different flow's code must not consume the last verifier.
   await page.click('#google')
@@ -161,25 +184,35 @@ try{
     assert.equal(new URL(page.url()).searchParams.get('redirect_to'),site)
     const start=requests.length
     await page.goto(site+'?code=valid')
-    await page.waitForSelector('#leave')
-    assert.equal(await page.innerText('#leave'),user.id)
+    await page.waitForSelector('#retryAccount')
+    assert.deepEqual(await page.locator('#signin button:visible').allTextContents(),
+      ['Retry loading journal','Sign out'])
     assert.equal(page.url(),site)
-    await page.click('#leave')
-    await page.waitForSelector('#signin')
+    await page.click('#signOutAccount')
+    await page.waitForSelector('#guest')
+    assert.ok(await page.isEnabled('#guest'))
     assert.deepEqual(requests.slice(start),['token','user','logout'])
+    await journalIntact()
   }
-  await page.click('summary')
-  await page.click('form button[type=button]')
+  await page.click('[data-email-auth] summary')
+  await page.click('[data-email-auth] form button[type=button]')
   await page.fill('[name=email]','test@example.test')
   await page.fill('[name=password]',crypto.randomUUID())
-  await page.click('form button[type=submit]')
+  await page.click('[data-email-auth] form button[type=submit]')
   await page.getByText(/Check your inbox/).waitFor()
   assert.equal(await page.inputValue('[name=password]'),'')
   assert.ok(await page.isEnabled('#guest'))
   await page.fill('[name=password]',crypto.randomUUID())
-  await page.click('form button[type=submit]')
-  await page.waitForSelector('#leave')
-  assert.equal(await page.innerText('#leave'),user.id)
+  await page.click('[data-email-auth] form button[type=submit]')
+  await page.waitForSelector('#retryAccount')
+  journalOffline=false
+  await page.click('#retryAccount')
+  await page.waitForSelector('#welcome')
+  const cache=await page.evaluate(id=>JSON.parse(localStorage.getItem('saunawise.v1.'+id)),user.id)
+  assert.deepEqual(cache.log,[])
+  assert.equal(cache.run,null)
+  assert.equal(cache.mode,0)
+  await journalIntact()
   // A rejected return must win over the signed-in session in this browser.
   const beforeFailure=requests.length
   await page.goto(site+'?error=access_denied&error_description=fixture_detail&state=fixture_state')
@@ -188,7 +221,7 @@ try{
     assert.equal(page.url(),site)
     assert.match(await page.innerText('#authInfo'),/canceled/)
     assert.doesNotMatch(await page.innerText('#authInfo'),/fixture_/)
-    assert.ok(await page.isHidden('#leave')&&await page.isEnabled('#google'))
+    assert.ok(await page.isHidden('#app')&&await page.isEnabled('#google'))
   }
   await checkRejectedReturn()
   await page.reload()
@@ -198,12 +231,17 @@ try{
   await page.goto(site+'?app=1')
   await page.getByText(/Unable to restore/).waitFor()
   verified=true
+  user.is_anonymous=true
   await page.reload()
-  await page.click('#leave')
-  await page.waitForSelector('#signin')
+  await page.getByText(/Unable to restore/).waitFor()
+  assert.ok(await page.isHidden('#app'))
+  user.is_anonymous=false
+  await page.reload()
+  await signOut()
+  await journalIntact()
   assert.equal(requests.at(-1),'logout')
   assert.deepEqual(errors,[])
-  console.log('Google and Apple checks passed at the intercepted production origin, including preflight, PKCE, cancellation, retry, sign-out and email.')
+  console.log('Simulated Google, Apple, email and guest checks passed, including PKCE, cancellation, journal retry, both sign-out paths and cache isolation.')
 }finally{
   await browser?.close()
   await rm(temp,{recursive:true,force:true})

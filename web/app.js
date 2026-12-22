@@ -84,26 +84,30 @@ function save(){
   return true
 }
 async function openJournal(id){
-  storageKey='saunawise.v1'+(id?'.'+id:'')
-  data=JSON.parse(localStorage.getItem(storageKey))??{mode:0,rounds:2,log:[],run:null}
   if(id){
-    userId=id
-    const remote=createCloud(client,id)
+    // A signed-in journal must never use the unscoped guest cache.
+    storageKey='saunawise.v1.'+id
     try{
-      data=await remote.load(data)
+      const remote=createCloud(client,id)
+      data=await remote.load(JSON.parse(localStorage.getItem(storageKey))??{})
+      userId=id
+      cloud=remote
     }catch{
       $('signin').hidden=false
-      $('authInfo').textContent='You’re signed in, but your journal couldn’t load. Check the connection or Supabase database setup.'
+      $('authInfo').textContent='You’re signed in, but your journal couldn’t load. Try again or sign out to continue as a guest.'
       $('retryAccount').hidden=false
       $('retryAccount').onclick=()=>location.replace('/')
-      $('guest').textContent='Sign out'
-      $('guest').onclick=leave
+      $('guest').hidden=true
+      $('signOutAccount').hidden=false
+      $('signOutAccount').onclick=leave
       return
     }
-    cloud=remote
     $('sync').hidden=false
     $('composeLabel').textContent='ACCOUNT FEED'
     $('postDisclosure').textContent='Sharing publishes mode, duration, date, caption and photo to the selected audience. Anyone who can follow you can see followers posts. Notes and readings stay private.'
+  }else{
+    storageKey='saunawise.v1'
+    data=JSON.parse(localStorage.getItem(storageKey))??{mode:0,rounds:2,log:[],run:null}
   }
   data.posts??=[]
   data.following??=[]
