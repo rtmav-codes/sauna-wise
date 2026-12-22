@@ -380,8 +380,8 @@ struct Dashboard: View {
         TabView(selection: $tab) {
             home.tabItem { Label("Home", systemImage: "house.fill") }.tag(Tab.home)
             feed.tabItem { Label("Feed", systemImage: "person.2.fill") }.tag(Tab.feed)
-            tracker.tabItem { Label("Start", systemImage: "play.circle.fill") }.tag(Tab.start)
             insights.tabItem { Label("Insights", systemImage: "chart.bar.fill") }.tag(Tab.insights)
+            tracker.tabItem { Label("Start", systemImage: "play.circle.fill") }.tag(Tab.start)
         }
         .tint(.orange)
         .onAppear { if journal.current != nil || journal.handoff != nil { tab = .start } }
