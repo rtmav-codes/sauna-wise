@@ -103,8 +103,18 @@ try{
     await page.click('#profile')
     await page.getByRole('button',{name:'Settings',exact:true}).click()
     await page.getByRole('button',{name:'Sign out',exact:true}).click()
-    await page.waitForSelector('#guest')
+    await page.waitForSelector('#signin:not([hidden])')
+    await noGuest()
     assert.equal(page.url(),site+'?app=1')
+  }
+  async function noGuest(){
+    assert.equal(await page.locator('#guest').count(),0)
+    assert.equal(await page.getByRole('button',{name:'Continue as guest'}).count(),0)
+    assert.doesNotMatch(await page.locator('#signin').innerText(),/guest/i)
+    // The account options stay available on the sign-in screen.
+    assert.ok(await page.isVisible('#google')&&await page.isVisible('#apple'))
+    if(await page.locator('[data-email-auth]').count())
+      assert.equal(await page.locator('[data-email-auth] summary').innerText(),'Continue with email')
   }
   async function journalIntact(){
     for(const [name,value] of Object.entries(legacy)){
@@ -115,13 +125,18 @@ try{
   await page.waitForSelector('#signin')
   assert.ok(await page.isDisabled('#apple')&&await page.isDisabled('#google'))
   assert.match(await page.innerText('#authInfo'),/not configured/)
-  await page.click('#guest')
-  await page.fill('[name=nickname]','Guest')
-  await page.selectOption('[name=unit]','C')
-  await page.getByRole('button',{name:'Save preferences'}).click()
+  await noGuest()
+  // An old guest choice must not open the local journal without an account.
+  await page.evaluate(data=>{
+    localStorage.setItem('sw.guest','yes')
+    localStorage.setItem('saunawise.v1',JSON.stringify({name:'Guest',unit:'C',goal:3,log:[]}))
+    for(const [key,value] of Object.entries(data))localStorage.setItem(key,value)
+  },legacy)
   await page.reload()
-  await page.getByText('Welcome, Guest').waitFor()
-  await signOut()
+  await page.waitForSelector('#signin:not([hidden])')
+  await noGuest()
+  assert.ok(await page.isHidden('#app'))
+  await page.evaluate(()=>localStorage.removeItem('saunawise.v1'))
   await page.evaluate(data=>{
     for(const [key,value] of Object.entries(data))localStorage.setItem(key,value)
   },legacy)
@@ -144,7 +159,8 @@ try{
   settingsOffline=true
   await page.click('#google')
   await page.getByText(/could not start/).waitFor()
-  assert.ok(await page.isEnabled('#apple')&&await page.isEnabled('#guest'))
+  assert.ok(await page.isEnabled('#apple')&&await page.isEnabled('#google'))
+  await noGuest()
   settingsOffline=false
   enabled=true
   for(const name of ['google','apple'])assert.equal(await probe(name),null)
@@ -189,8 +205,8 @@ try{
       ['Retry loading journal','Sign out'])
     assert.equal(page.url(),site)
     await page.click('#signOutAccount')
-    await page.waitForSelector('#guest')
-    assert.ok(await page.isEnabled('#guest'))
+    await page.waitForSelector('#signin:not([hidden]) #google:not([hidden])')
+    await noGuest()
     assert.deepEqual(requests.slice(start),['token','user','logout'])
     await journalIntact()
   }
@@ -201,7 +217,7 @@ try{
   await page.click('[data-email-auth] form button[type=submit]')
   await page.getByText(/Check your inbox/).waitFor()
   assert.equal(await page.inputValue('[name=password]'),'')
-  assert.ok(await page.isEnabled('#guest'))
+  await noGuest()
   await page.fill('[name=password]',crypto.randomUUID())
   await page.click('[data-email-auth] form button[type=submit]')
   await page.waitForSelector('#retryAccount')
@@ -241,7 +257,7 @@ try{
   await journalIntact()
   assert.equal(requests.at(-1),'logout')
   assert.deepEqual(errors,[])
-  console.log('Simulated Google, Apple, email and guest checks passed, including PKCE, cancellation, journal retry, both sign-out paths and cache isolation.')
+  console.log('Simulated Google, Apple and email checks passed with no guest entry, including PKCE, cancellation, journal retry, both sign-out paths and cache isolation.')
 }finally{
   await browser?.close()
   await rm(temp,{recursive:true,force:true})

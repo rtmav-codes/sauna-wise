@@ -15,8 +15,7 @@ function openApp() {
   if (traversing && (history.state?.swLanding || location.hash)) return false
 
   try {
-    return localStorage.getItem('sw.guest') === 'yes' ||
-      Object.keys(localStorage).some(key => /^sb-.+-auth-token$/.test(key))
+    return Object.keys(localStorage).some(key => /^sb-.+-auth-token$/.test(key))
   } catch {
     return false
   }

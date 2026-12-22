@@ -30,12 +30,12 @@ export async function enter(open){
     for(const field of signin.querySelectorAll('input,button'))field.disabled=busy
   }
   const providers=['apple','google']
-  if(!callback&&localStorage.getItem('sw.guest')==='yes')return open()
+  // Guest entry is removed: an old sw.guest flag never opens the journal without an account.
   if(!auth){
     for(const provider of providers)document.getElementById(provider).disabled=true
-    info.textContent='Sign-in is not configured yet. Guest sessions stay in this browser.'
+    info.textContent='Sign-in is not configured yet.'
   }else if(callback&&!callback.code){
-    info.textContent='Sign-in was canceled or unsuccessful. Try again or continue as guest.'
+    info.textContent='Sign-in was canceled or unsuccessful. Try again.'
   }else{
     try{
       const {data:{session},error}=callback
@@ -61,12 +61,6 @@ export async function enter(open){
   }
 
   if(auth)setupEmail(signin,auth,setBusy)
-  document.getElementById('guest').onclick=()=>{
-    signin.querySelector('form')?.reset()
-    clearCallback()
-    localStorage.setItem('sw.guest','yes')
-    return open()
-  }
   for(const provider of providers){
     const button=document.getElementById(provider)
     button.onclick=async()=>{
@@ -83,7 +77,7 @@ export async function enter(open){
         if(!response.ok)throw new Error()
         const {external}=await response.json()
         if(external?.[provider]!==true){
-          info.textContent=name+' sign-in is not enabled. Try another option or continue as guest.'
+          info.textContent=name+' sign-in is not enabled. Try another option.'
           setBusy(false)
           return
         }
@@ -91,7 +85,7 @@ export async function enter(open){
         const {error}=await auth.signInWithOAuth({provider,options:{redirectTo}})
         if(error)throw error
       }catch{
-        info.textContent='Sign-in could not start. Check your connection or continue as guest.'
+        info.textContent='Sign-in could not start. Check your connection and try again.'
         setBusy(false)
       }
     }

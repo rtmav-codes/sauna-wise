@@ -1,5 +1,6 @@
 import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
+import {journalKey,openTestSite} from './browser-site.js'
 const browser=await chromium.launch({channel:'chrome'})
 try {
   for(const width of [375,1280]){
@@ -8,11 +9,11 @@ try {
     const click=name=>p.getByRole('button',{name,exact:true}).click()
     const errors=[]
     p.on('pageerror',e=>errors.push(e.message))
-    await p.goto('http://127.0.0.1:4317/?app=1')
-    await p.waitForSelector('#signin')
-    assert.ok(await p.isDisabled('#apple')&&await p.isDisabled('#google'))
-    assert.match(await p.innerText('#authInfo'),/not configured/)
-    await click('Continue as guest')
+    await openTestSite(p)
+    assert.equal(await p.locator('#guest').count(),0)
+    assert.deepEqual(await p.locator('#signin button:visible').allTextContents(),
+      ['Continue with Google','Continue with Apple'])
+    await click('Continue with Google')
     await p.selectOption('[name=unit]','C')
     await p.selectOption('[name=favorite]','2')
     await p.fill('[name=goal]','4')
@@ -48,7 +49,7 @@ try {
     await p.getByLabel('Manual reading (bpm)').fill('84')
     await click('Show zone')
     assert.match(await p.innerText('#zones'),/Zone 2 of 3/)
-    assert.ok(!await p.evaluate(()=>localStorage['saunawise.v1'].includes('bpm')))
+    assert.ok(!await p.evaluate(key=>localStorage[key].includes('bpm'),journalKey))
     await click('Next')
     assert.doesNotMatch(await p.innerText('#zones'),/Zone 2 of 3/)
     await click('Pause')
@@ -83,7 +84,7 @@ try {
     assert.match(await p.innerText('#social'),/Morning steam/)
     assert.doesNotMatch(await p.innerText('#social'),/42°C|Private note/)
     assert.equal(await p.locator('#social img.picture').count(),1)
-    const post=await p.evaluate(()=>JSON.parse(localStorage.getItem('saunawise.v1')).posts[0])
+    const post=await p.evaluate(key=>JSON.parse(localStorage.getItem(key)).posts[0],journalKey)
     assert.deepEqual(Object.keys(post).sort(),['caption','date','id','mode','ms','photo','visibility'])
     await click('Insights')
     await p.selectOption('#analysis select','28')

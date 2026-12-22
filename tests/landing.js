@@ -62,7 +62,9 @@ async function landing(page, path) {
 }
 
 async function signIn(page) {
-  await page.locator('#signin #guest').waitFor()
+  await page.locator('#signin #google').waitFor()
+  assert.equal(await page.locator('#guest').count(), 0)
+  assert.equal(await page.getByRole('button', { name: 'Continue as guest' }).count(), 0)
 }
 
 // Also run against Vite preview. A missing production gesture handler can be
@@ -90,10 +92,6 @@ test('Both landing routes, sign-in and the journal keep touch zoom off', async t
   await openApp(page.locator('.hero')).tap()
   await signIn(page)
   await checkGestures()
-  await page.getByRole('button', { name: 'Continue as guest' }).tap()
-  await page.selectOption('[name=unit]', 'C')
-  await page.getByRole('button', { name: 'Save preferences' }).tap()
-  await page.locator('#welcome').waitFor()
   await checkGestures()
 })
 
@@ -114,36 +112,36 @@ async function directSignIn(page, suffix = '') {
   }
 }
 
-test('A new visitor can open the app and return directly to their guest journal', async t => {
+test('A new visitor can open the app and a returning account skips the landing page', async t => {
   const page = await newPage(t)
   await landing(page, '/')
   await openApp(page.locator('.hero')).click()
   await signIn(page)
-  await page.getByRole('button', { name: 'Continue as guest' }).click()
-  await page.fill('[name=nickname]', 'Alex')
-  await page.selectOption('[name=unit]', 'C')
-  await page.getByRole('button', { name: 'Save preferences' }).click()
-  await page.locator('#modal').waitFor({ state: 'hidden' })
-
   // Going back to the page the visitor opened is different from a fresh visit.
   await page.goBack()
   await openApp(page.locator('.hero')).waitFor()
   assert.equal(page.url(), origin + '/')
   await page.goForward()
-  await page.locator('#welcome').waitFor()
+  await signIn(page)
 
-  // A new tab shares the journal but has no app query or session storage.
+  // An old guest choice must not skip the landing page or open a local journal.
+  await page.evaluate(() => localStorage.setItem('sw.guest', 'yes'))
   const returning = await page.context().newPage()
-  await returning.goto('/')
-  await returning.locator('#welcome').waitFor()
-  assert.match(await returning.innerText('#greeting'), /Alex/)
-  // A provider callback must still reach auth when a guest journal exists.
+  await landing(returning, '/')
+  await openApp(returning.locator('.hero')).click()
+  await signIn(returning)
+  assert.equal(await returning.locator('#app').isVisible(), false)
+  // A provider callback must still reach auth when an old guest journal exists.
   await directSignIn(returning, '?code=test')
   await returning.reload()
   await signIn(returning)
-  await returning.locator('#guest').click()
-  await returning.reload()
-  await returning.locator('#welcome').waitFor()
+  assert.equal(await returning.locator('#app').isVisible(), false)
+
+  // A stored account session still opens the app directly in a new tab.
+  await returning.evaluate(() => {
+    localStorage.setItem('sb-landing_test_only-auth-token', JSON.stringify({ access_token: 'test' }))
+  })
+  await directSignIn(await returning.context().newPage())
 })
 
 test('A failed sign-in stays on sign-in through reload and history traversal', async t => {
@@ -198,7 +196,7 @@ test('A browser storage error after the splash leaves a working retry', async t 
     sessionStorage.setItem('simulatedFailure', 'yes')
     const read = Storage.prototype.getItem
     Storage.prototype.getItem = function (key) {
-      if (key === 'sw.guest') throw new Error('Storage temporarily unavailable')
+      throw new Error('Storage temporarily unavailable')
       return read.call(this, key)
     }
   })

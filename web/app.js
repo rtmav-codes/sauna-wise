@@ -109,10 +109,9 @@ async function openJournal(id){
       cloud=remote
     }catch{
       $('signin').hidden=false
-      $('authInfo').textContent='You’re signed in, but your journal couldn’t load. Try again or sign out to continue as a guest.'
+      $('authInfo').textContent='You’re signed in, but your journal couldn’t load. Try again or sign out.'
       $('retryAccount').hidden=false
       $('retryAccount').onclick=()=>location.replace('/')
-      $('guest').hidden=true
       $('signOutAccount').hidden=false
       $('signOutAccount').onclick=leave
       return

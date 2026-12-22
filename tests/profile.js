@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {chromium} from 'playwright-core'
+import {openTestSite} from './browser-site.js'
 
 for (const width of [375, 1280]) {
-  test(`Guest profile in Chrome at ${width}px`, async t => {
+  test(`Account profile in Chrome at ${width}px`, async t => {
     const browser = await chromium.launch({channel:'chrome'})
     t.after(() => browser.close())
     const page = await browser.newPage({viewport:{width,height:850}, reducedMotion:'reduce'})
@@ -20,8 +21,8 @@ for (const width of [375, 1280]) {
       await click('Profile')
     }
 
-    await page.goto('http://127.0.0.1:4317/?app=1')
-    await click('Continue as guest')
+    await openTestSite(page)
+    await click('Continue with Google')
     await dialog.locator('[name=unit]').selectOption('C')
     await click('Save preferences')
     await click('Notifications')
@@ -122,9 +123,10 @@ for (const width of [375, 1280]) {
 
     await click('Settings')
     await click('Sign out')
-    await button('Continue as guest').waitFor()
+    await button('Continue with Google').waitFor()
     await page.reload()
-    await button('Continue as guest').waitFor()
+    await button('Continue with Apple').waitFor()
+    assert.equal(await page.locator('#guest').count(), 0)
     assert.equal(await page.locator('#app').isVisible(), false)
   })
 }

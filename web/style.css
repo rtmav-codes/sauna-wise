@@ -71,7 +71,6 @@ input,select{border-radius:10px}
 #signin button,#recap button{display:block;width:100%;margin:12px auto;padding:16px}
 #google{background:white;color:#111}
 #apple{background:black;border-color:#555}
-#guest{background:transparent;color:#ffa37a}
 #signin button:disabled{background:#1c1d22;border-color:#383940;color:#afb1bb;-webkit-text-fill-color:currentColor;opacity:1;filter:none;cursor:not-allowed}
 #recap{max-width:720px}
 #cards{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));margin:22px 0}

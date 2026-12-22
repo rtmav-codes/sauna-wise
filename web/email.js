@@ -20,8 +20,8 @@ export function setupEmail(container,auth,setBusy){
   const {email,password}=form.elements
   const [submit,toggle]=form.querySelectorAll('button')
   const status=panel.querySelector('[role=status]')
-  const guest=container.querySelector('#guest')
-  if(guest)guest.before(panel)
+  const info=container.querySelector('#authInfo')
+  if(info)info.before(panel)
   else container.append(panel)
 
   if(!auth){
@@ -72,9 +72,9 @@ export function setupEmail(container,auth,setBusy){
       if(error?.code==='email_not_confirmed'){
         status.textContent='Verify your email using the link in your inbox, then sign in.'
       }else if(error?.code==='email_provider_disabled'){
-        status.textContent='Email sign-in is not enabled. Try another option or continue as guest.'
+        status.textContent='Email sign-in is not enabled. Try another option.'
       }else if(error?.code==='signup_disabled'){
-        status.textContent='New accounts are disabled. Sign in with an existing account or continue as guest.'
+        status.textContent='New accounts are disabled. Sign in with an existing account.'
       }else if(error?.status===429){
         status.textContent='Too many attempts. Please wait and try again.'
       }else if(error?.code==='weak_password'){

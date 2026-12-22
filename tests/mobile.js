@@ -1,11 +1,12 @@
-// Run against the guest pnpm dev server with node tests/mobile.js.
-// Set MOBILE_ORIGIN for a different local port and MOBILE_SHOTS to save screenshots.
+// Run with node tests/mobile.js against an isolated in-memory build with simulated sign-in.
+// Set MOBILE_SHOTS to save screenshots.
 // Set MOBILE_WEBKIT to the Playwright WebKit executable to repeat the journeys there.
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium, webkit } from 'playwright-core'
+import { openTestSite } from './browser-site.js'
 
 const origin = new URL(process.env.MOBILE_ORIGIN || 'http://127.0.0.1:4317').origin
 assert.match(origin, /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/)
@@ -84,7 +85,7 @@ function measure({ width, visible = [], atBottom, atTop, insets = {} }) {
 }
 
 for (const [width, height] of [[390, 844], [320, 568], [844, 390], [568, 320]]) {
-  test(`Guest phone layout at ${width}x${height}`, async t => {
+  test(`Account phone layout at ${width}x${height}`, async t => {
     const page = await browser.newPage({
       viewport: { width, height }, isMobile: true, hasTouch: true, reducedMotion: 'reduce',
       locale: 'en-US', timezoneId: 'America/New_York'
@@ -114,26 +115,25 @@ for (const [width, height] of [[390, 844], [320, 568], [844, 390], [568, 320]]) 
       assert.equal(await selected.getAttribute('id'), id)
     }
     const weekly = ['#welcome', '#calendar', '#greeting', '#goalRing', '#stats', '#total', '#chart', '#count']
-    const home = (screen, insets) => check(screen, { visible: weekly, atTop: true, insets })
+    // Signed-in accounts have a sync row above the weekly summary.
+    const home = (screen, insets) => check(screen, { visible: ['#sync', ...weekly], atTop: true, insets })
 
     await page.clock.setFixedTime(new Date('2026-12-19T14:00Z'))
-    await page.goto(origin+'/?app=1')
-    await page.waitForSelector('#guest')
+    await openTestSite(page)
+    await page.waitForSelector('#signin:not([hidden]) #google')
+    assert.equal(await page.locator('#guest').count(), 0)
+    assert.equal(await page.getByRole('button', { name: 'Continue as guest' }).count(), 0)
     const viewport = await page.locator('meta[name=viewport]').getAttribute('content')
     assert.match(viewport, /maximum-scale\s*=\s*1(,|$)/)
     assert.match(viewport, /user-scalable\s*=\s*no/)
     assert.match(viewport, /viewport-fit\s*=\s*cover/)
     await check('Sign in')
-    // Keep the guest choice and logo in the same shot on short screens.
-    await page.locator('#guest').evaluate(el => el.scrollIntoView({ block: 'nearest' }))
+    // Keep the sign-in choices and logo in the same shot on short screens.
+    await page.locator('#apple').evaluate(el => el.scrollIntoView({ block: 'nearest' }))
     await shot('sign-in')
 
-    // The guest build omits email. Mount the real component without a provider
-    // and exercise both form layouts without entering or submitting credentials.
-    await page.evaluate(async () => {
-      const { setupEmail } = await import('/email.js')
-      setupEmail(document.querySelector('#signin'), {}, () => {})
-    })
+    // Exercise both email form layouts without entering or submitting credentials.
+    await page.waitForSelector('#signin [data-email-auth] summary')
     await page.locator('[data-email-auth] summary').tap()
     await page.waitForSelector('#signin [name=email]')
     await page.waitForSelector('#signin [name=password]')
@@ -145,7 +145,7 @@ for (const [width, height] of [[390, 844], [320, 568], [844, 390], [568, 320]]) 
     // ancestor previously shifted both bars on the first frame.
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     await page.addStyleTag({ content: '#app{animation-play-state:paused;animation-delay:-100ms}' })
-    await tap('Continue as guest')
+    await tap('Continue with Google')
     assert.ok(await page.locator('#form h2').evaluate(el => document.activeElement === el),
       'Opening preferences should focus its heading without bringing up the keyboard')
     await page.fill('[name=nickname]', 'Rotem')
@@ -176,7 +176,12 @@ for (const [width, height] of [[390, 844], [320, 568], [844, 390], [568, 320]]) 
         })
         visualViewport.dispatchEvent(new Event('resize'))
       }, visible)
-      await home('Inset browser viewport')
+      await check('Inset browser viewport', { visible: ['#sync', ...weekly.filter(s => s !== '#stats')] })
+      // The sync row can push the weekly stats just past the shortened visible area.
+      await page.locator('#stats').evaluate(el => el.scrollIntoView({ block: 'nearest' }))
+      await page.locator('#app > main').evaluate(el => el.scrollBy({ top: 1, behavior: 'instant' }))
+      await check('Inset browser viewport stats', { visible: ['#stats'] })
+      await page.locator('#app > main').evaluate(el => el.scrollTo({ top: 0, behavior: 'instant' }))
       await shot('visible-viewport', visible)
       await page.evaluate(() => {
         delete visualViewport.offsetTop
@@ -203,7 +208,13 @@ for (const [width, height] of [[390, 844], [320, 568], [844, 390], [568, 320]]) 
       await home(`Return from ${mode} recap`)
     }
     await tap('Home')
-    await check('Home', { visible: height > width ? [...weekly, '#modes'] : weekly, atTop: true })
+    await check('Home', { visible: ['#sync', ...weekly], atTop: true })
+    if (height > width) {
+      // Small screens can require a scroll to reach the last mode.
+      await page.locator('#modes').evaluate(el => el.scrollIntoView({ block: 'nearest' }))
+      await check('Home modes', { visible: ['#stats', '#modes'] })
+      await page.locator('#app > main').evaluate(el => el.scrollTo({ top: 0, behavior: 'instant' }))
+    }
     assert.equal(await page.locator('#chart i:visible').count(), 7)
     assert.equal(await page.innerText('#total'), '28 min')
     assert.ok(await page.locator('#chart').evaluate(chart => {
@@ -256,16 +267,24 @@ for (const [width, height] of [[390, 844], [320, 568], [844, 390], [568, 320]]) 
     await bottom('Start', '#modes button:last-child')
     await tap('Contrast')
     const timer = { visible: ['#title', '#dial', '#time', '#actions'], atTop: true }
-    await check('Timer setup', timer)
+    // With the account sync row, the smallest screens scroll to reach the timer controls.
+    const fitTimer = async screen => {
+      await check(screen, { atTop: true })
+      await page.locator('#actions').evaluate(el => el.scrollIntoView({ block: 'nearest' }))
+      await page.locator('#dial').evaluate(el => el.scrollIntoView({ block: 'nearest' }))
+      await page.locator('#app > main').evaluate(el => el.scrollBy({ top: 1, behavior: 'instant' }))
+      await check(screen, { visible: timer.visible })
+    }
+    await fitTimer('Timer setup')
     await shot('timer-setup')
     await tap('Start timer')
     await check('Timer warning')
     await tap('I understand, start timer')
-    await check('Running timer', timer)
+    await fitTimer('Running timer')
     await page.reload()
     await page.getByRole('button', { name: 'Finish', exact: true }).waitFor()
     await activeTab('start')
-    await check('Restored timer', timer)
+    await fitTimer('Restored timer')
     await page.clock.setFixedTime(new Date('2026-12-19T14:12Z'))
     await page.locator('#zones summary').tap()
     await page.fill('#zone-bounds', '85, 110')
@@ -282,7 +301,7 @@ for (const [width, height] of [[390, 844], [320, 568], [844, 390], [568, 320]]) 
     await page.fill('[name=caption]', 'A quiet start to the weekend')
     await page.selectOption('[name=visibility]', 'followers')
     await check('Share workout')
-    assert.match(await page.innerText('#composeLabel'), /local/i)
+    assert.match(await page.innerText('#composeLabel'), /account/i)
     await tap('Share to feed')
 
     await activeTab('feed')
