@@ -26,7 +26,7 @@ function fitPhoneViewport(){
 viewport?.addEventListener('resize',fitPhoneViewport)
 viewport?.addEventListener('scroll',fitPhoneViewport)
 
-const colors=['#ff7943','#bd9cff','#60cdff','#88e9be']
+const colors=['#ff7943','#ff723d','#7ec8f0','#88e9be']
 const paths=['M5 22Q9 18 5 13T5 4M12 20Q16 16 12 11T12 2M19 22Q23 18 19 13T19 4','M2 8H16Q23 8 20 3Q17 1 16 4M2 12H20M2 16H13Q20 16 17 21Q14 23 13 20','M12 2V22M3 7L21 17M3 17L21 7M9 4L12 7L15 4M9 20L12 17L15 20','M3 12A9 9 0 0 1 20 8L20 3M20 8H15M21 12A9 9 0 0 1 4 16V21M4 16H9']
 let data,storageKey,cloud,userId
 let revision=0

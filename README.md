@@ -72,7 +72,7 @@ Run commands from the repository root. All use local or synthetic data.
 
 Run the guest dev server and set `MOBILE_SHOTS` to a directory when running `pnpm test:mobile`. Set `MOBILE_ORIGIN` if the server uses a different port. To repeat the journeys in WebKit, set `MOBILE_WEBKIT` to the Playwright WebKit executable.
 
-The iPhone 16e simulator shows the empty guest journal in [Safari](docs/mobile/ios-safari-390x844.png) and [an in-app browser using SafariServices](docs/mobile/ios-in-app-390x844.png). The Chrome captures below use synthetic sessions.
+Before the tab swap, the iPhone 16e simulator showed the empty guest journal in [Safari](docs/mobile/ios-safari-390x844.png) and [an in-app browser using SafariServices](docs/mobile/ios-in-app-390x844.png). The Chrome captures below show the updated tab order with synthetic sessions.
 
 | Viewport | Home | End of history |
 | --- | --- | --- |
