@@ -63,6 +63,7 @@ Run commands from the repository root. All use local or synthetic data.
 | `pnpm test:db` and `pnpm test:stack` | Disposable PostgreSQL policy checks. The second command adds two browsers, the Supabase client and PostgREST with simulated Auth. |
 | `pnpm test:swift` | Swift tests on Mac for zones, guest transfer, authentication and summaries. Append `ai --live` to probe the installed Apple model. |
 | `pnpm test:watch` | Unsigned generic iPhone and Watch timer builds, embedded app, identifiers, versions and linkage. Requires full Xcode with both SDKs. |
+| `pnpm test:watch-ui` | Dry Contrast sessions on fresh Watch SE and Ultra simulators. Requires XcodeGen and the [Watch simulator models](docs/WATCH_TEST.md). |
 | `pnpm test:iphone` | Zone editor, manual log and summary controls in a disposable iPhone simulator. Requires Xcode and an installed iOS runtime. The [optional live test](docs/SUMMARIES.md#verification) also calls the local Go backend. |
 
 ### Mobile screenshots

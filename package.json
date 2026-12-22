@@ -15,6 +15,7 @@
     "test:db": "sh supabase/tests/run-local.sh",
     "test:stack": "sh supabase/tests/run-local.sh --with-api",
     "test:watch": "bash scripts/check-watch.sh",
+    "test:watch-ui": "bash scripts/test-watch-ui.sh",
     "test:iphone": "bash scripts/test-iphone.sh",
     "test:swift": "sh scripts/test-swift.sh",
     "test:auth": "node tests/auth.js",

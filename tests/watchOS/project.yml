@@ -1,0 +1,25 @@
+include:
+  - ../../project.yml
+targets:
+  SaunaWiseWatchUITests:
+    type: bundle.ui-testing
+    platform: watchOS
+    deploymentTarget: "10.0"
+    sources: [WatchPagerTests.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: codes.rtmav.SaunaWiseWatchUITests
+        TEST_TARGET_NAME: SaunaWiseWatch
+    dependencies:
+      - target: SaunaWiseWatch
+schemes:
+  SaunaWiseWatchTimer:
+    test:
+      config: TimerOnly
+      targets:
+        - SaunaWiseWatchUITests
+  SaunaWiseWatch:
+    test:
+      config: Debug
+      targets:
+        - SaunaWiseWatchUITests
