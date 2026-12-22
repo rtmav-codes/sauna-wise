@@ -1,5 +1,7 @@
 # SaunaWise dry test on Apple Watch SE and Ultra
 
+For a first install, follow the [physical Watch checklist](WATCH_DEVICE_TEST.md). Use this walkthrough to check session timing, paired history and Apple Health in detail.
+
 Save one **Contrast** session per available Watch in **TimerOnly**. A run passes when the dial and controls work and **exactly one** matching guest entry remains on each device after reopening both apps. The total and both stage times must match across devices. Check Apple Health separately in a regular build.
 
 **Stay dry at room temperature on both models.** Sauna and Ice bath are screen labels. Keep the iPhone and Watch away from heat, steam and water. [Apple advises against](https://support.apple.com/en-us/109522) any Watch in a steam room, an SE in a sauna and an Ultra in a sauna above 55°C (130°F). Never test these limits. This timer provides no safety monitoring.
@@ -64,6 +66,8 @@ Compare corresponding clocks across devices. Each clock drops fractional seconds
 Only completed Watch guest records queue for the iPhone guest journal. Timers run independently. There is no live control, reverse history sync, signed-in import or web delivery. The phone acknowledges new and duplicate records by session ID. The UI shows no receipt status, so a single matching row verifies the visible result only.
 
 ## Check the layout on both Watch sizes
+
+Start with the [current dial and chart screenshots](design/watch-ready/README.md). The 40 mm SE and 49 mm Ultra captures use synthetic readings and temperatures in a separate simulator test app. Check that both pages use the same colors and current BPM. In TimerOnly, expect a dash and an empty chart.
 
 Compare the TimerOnly simulator screenshots for the [40 mm SE](design/watch-se.png), [49 mm Ultra](design/watch-ultra.png) and [paused Ice bath stage](design/watch-paused.png). These use synthetic local sessions. Check that only the total elapsed time in the center uses seven-segment digits. The inner marks count through each minute. The lower left shows the stage timer in Contrast and total seconds in a single-mode session. A dash under the heart means no recent pulse is available. The small **—°** at bottom right means the session has no recorded temperature.
 
