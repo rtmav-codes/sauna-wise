@@ -274,9 +274,9 @@ struct Dashboard: View {
         #else
         if let run = journal.current {
             NavigationStack {
-                SessionPulseReader(run: run) { reading in
-                    WatchTracking(run: run, rounds: rounds, reading: reading) {
-                        controls(run, reading: reading)
+                WatchPulseReader(run: run) { pulse in
+                    WatchTracking(run: run, rounds: rounds, pulse: pulse) {
+                        controls(run, reading: pulse.latest)
                         Section { ZoneSettingsLink() }
                     }
                 }

@@ -337,18 +337,19 @@ struct HealthPanel: View {
 
 // HealthKit authorization is app-wide. Require a request in this dashboard,
 // even when another profile already completed the system prompt.
-private struct PulseAccess<Content: View>: View {
+struct PulseAccess<Content: View>: View {
     @EnvironmentObject private var settings: PulseSettings
     @Environment(\.scenePhase) private var phase
     @State private var requesting = false
     @State private var failed = false
+    var compact = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         if !HKHealthStore.isHealthDataAvailable() {
             Text("Apple Health unavailable").font(.caption)
         } else if !settings.requestedHealth {
-            Button(requesting ? "Requesting…" : "Read heart rate") {
+            Button(requesting ? "Requesting…" : (compact && failed ? "Try again" : "Read heart rate")) {
                 requesting = true
                 // Finish this explicit request for the same dashboard even if
                 // the user returns to the Watch dial during the system prompt.
@@ -363,33 +364,46 @@ private struct PulseAccess<Content: View>: View {
                 }
             }
             .disabled(requesting)
-            Text(failed ? "Couldn’t request Apple Health. Try again." :
-                    "Use this device’s Apple Health readings for timers and recaps.")
-                .font(.caption).foregroundStyle(.secondary)
+            if !compact {
+                Text(failed ? "Couldn’t request Apple Health. Try again." :
+                        "Use this device’s Apple Health readings for timers and recaps.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         } else if phase == .active {
             content().privacySensitive()
         }
     }
 }
 
-private func heartReadings(in intervals: [DateInterval], store: HKHealthStore) async -> [PulseReading] {
-    let windows = intervals.map {
+// Completed intervals are bounded on both sides. Only a running Watch
+// session also listens for new samples after the most recent resume.
+func heartRatePredicate(in intervals: [DateInterval], since start: Date? = nil) -> HKSamplePredicate<HKQuantitySample> {
+    var windows = intervals.map {
         HKQuery.predicateForSamples(withStart: $0.start, end: $0.end, options: [.strictStartDate, .strictEndDate])
     }
+    if let start {
+        windows.append(HKQuery.predicateForSamples(withStart: start, end: nil, options: .strictStartDate))
+    }
     let predicate = NSCompoundPredicate(orPredicateWithSubpredicates: windows)
-    let query = HKSampleQueryDescriptor(
-        predicates: [.quantitySample(type: HKQuantityType(.heartRate), predicate: predicate)],
-        sortDescriptors: [])
-    guard let samples = try? await query.result(for: store), !Task.isCancelled else { return [] }
-    let unit = HKUnit.count().unitDivided(by: .minute())
-    return samples.compactMap { sample in
+    return .quantitySample(type: HKQuantityType(.heartRate), predicate: predicate)
+}
+
+extension PulseReading {
+    init?(_ sample: HKQuantitySample) {
+        let unit = HKUnit.count().unitDivided(by: .minute())
         let source = sample.sourceRevision.source
         let sourceID = source.bundleIdentifier + "/" + (sample.device?.localIdentifier ?? "")
-        return PulseReading(id: sample.uuid, sourceID: sourceID, sourceName: source.name,
-                            start: sample.startDate, end: sample.endDate,
-                            bpm: sample.quantity.doubleValue(for: unit), count: sample.count,
-                            userEntered: sample.metadata?[HKMetadataKeyWasUserEntered] as? Bool == true)
+        self.init(id: sample.uuid, sourceID: sourceID, sourceName: source.name,
+                  start: sample.startDate, end: sample.endDate,
+                  bpm: sample.quantity.doubleValue(for: unit), count: sample.count,
+                  userEntered: sample.metadata?[HKMetadataKeyWasUserEntered] as? Bool == true)
     }
+}
+
+private func heartReadings(in intervals: [DateInterval], store: HKHealthStore) async -> [PulseReading] {
+    let query = HKSampleQueryDescriptor(predicates: [heartRatePredicate(in: intervals)], sortDescriptors: [])
+    guard let samples = try? await query.result(for: store), !Task.isCancelled else { return [] }
+    return samples.compactMap(PulseReading.init)
 }
 
 struct HeartReading: View {
@@ -475,8 +489,7 @@ private struct CompletedPulse: View {
 
 #endif
 
-// One poller per visible session. On Watch both pages use the same snapshot,
-// even when the heart rate details have scrolled off the screen.
+// The phone timer only needs the latest reading. Watch pages share WatchPulseReader.
 struct SessionPulseReader<Content: View>: View {
     let run: Session
     @ViewBuilder let content: (PulseReading?) -> Content

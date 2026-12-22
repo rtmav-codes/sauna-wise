@@ -1,6 +1,6 @@
 import SwiftUI
 
-private struct DialInk {
+struct DialInk {
     let white, glow, scale, stroke: Color
 
     static let warm = DialInk(
@@ -19,6 +19,10 @@ private struct DialInk {
     )
 }
 
+extension Session {
+    var dialInk: DialInk { stage == .ice ? .ice : .warm }
+}
+
 /// The parent supplies the timeline date and a fresh reading (nil when expired).
 struct WatchSessionDial: View {
     let run: Session
@@ -30,7 +34,7 @@ struct WatchSessionDial: View {
 
     @Environment(\.isLuminanceReduced) private var dimmed
 
-    private var ink: DialInk { run.stage == .ice ? .ice : .warm }
+    private var ink: DialInk { run.dialInk }
     private var paused: Bool { run.start == nil }
     private var stageNumber: Int { run.splits.count + 1 }
     private var stages: Int { run.stageCount(defaultRounds: rounds) }
