@@ -67,7 +67,7 @@ async function signIn(page) {
 
 // Also run against Vite preview. A missing production gesture handler can be
 // masked by Chrome honoring the viewport even when no JavaScript runs.
-test('Both landing routes and sign-in keep touch zoom off', async t => {
+test('Both landing routes, sign-in and the journal keep touch zoom off', async t => {
   const page = await newPage(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
   const cdp = await page.context().newCDPSession(page)
   async function checkGestures() {
@@ -89,6 +89,11 @@ test('Both landing routes and sign-in keep touch zoom off', async t => {
   }
   await openApp(page.locator('.hero')).tap()
   await signIn(page)
+  await checkGestures()
+  await page.getByRole('button', { name: 'Continue as guest' }).tap()
+  await page.selectOption('[name=unit]', 'C')
+  await page.getByRole('button', { name: 'Save preferences' }).tap()
+  await page.locator('#welcome').waitFor()
   await checkGestures()
 })
 
