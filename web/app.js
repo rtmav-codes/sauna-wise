@@ -131,8 +131,8 @@ let tab='home', setup=false
 const tabs={
   home:'M3 10 12 3 21 10V21H15V14H9V21H3Z',
   feed:'M3 4H21V16H10L5 20V16H3ZM7 8H17M7 12H13',
-  start:'M12 4V20M4 12H20',
   insights:'M4 19V13M10 19V5M16 19V10M22 19V3',
+  start:'M12 4V20M4 12H20',
 
 }
 for(const [id,path] of Object.entries(tabs)){
