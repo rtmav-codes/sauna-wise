@@ -24,7 +24,7 @@ compile() {
         -module-cache-path "$work/modules" "$@" -o "$work/check"
 }
 if [ "$suite" = all ] || [ "$suite" = health ]; then
-    compile Apple/Health.swift Apple/Session.swift Apple/WatchPulse.swift tests/health-zones.swift
+    compile Apple/Health.swift Apple/ZoneViews.swift Apple/Session.swift Apple/WatchPulse.swift tests/health-zones.swift
     "$work/check"
 fi
 if [ "$suite" = all ] || [ "$suite" = transfer ]; then

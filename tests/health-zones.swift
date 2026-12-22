@@ -2,7 +2,8 @@ import Foundation
 
 @main
 enum HealthZoneTests {
-    static func main() throws {
+    @MainActor
+    static func main() async throws {
         var checks = 0
         func check(_ condition: Bool, _ description: String, line: Int = #line) {
             guard condition else {
@@ -86,6 +87,19 @@ enum HealthZoneTests {
         check(draft.range(for: 0) == "Below 10 bpm", "First range")
         check(draft.range(for: 1) == "10 to <20.50 bpm", "Interior range")
         check(draft.range(for: 2) == "20.50 bpm and up", "Open final range")
+
+        let displayCutoffs = ZoneCutoffs(["110", "120.125", "130.001"])!
+        func displayed(_ value: Double, locale: String = "en_US") -> String {
+            PulseReading.displayBPM(value, cutoffs: displayCutoffs, locale: Locale(identifier: locale))
+        }
+        check(displayed(109.6) == "109.6", "A whole-bpm label would imply the next zone")
+        check(displayed(109.6, locale: "fr_FR") == "109,6", "Use the local decimal separator")
+        check(displayed(110.0.nextDown) == "<110", "Do not round up to the next zone")
+        check(displayed(110) == "110", "Exact boundary is the start of the next zone")
+        check(displayed(120.1249) == "120.12", "Keep a compact reading inside its zone")
+        check(displayed(120.125) == "≥120.125", "Rounding down at a fractional cutoff can imply the prior zone")
+        check(displayed(130.001) == "≥130.001", "Respect fine-grained cutoffs")
+        check(displayed(130.01) == "130.01", "Keep two useful decimal places")
 
         func reading(_ bpm: Double, at start: Double, end: Double? = nil, source: String = "A",
                      id: UUID = UUID(), count: Int = 1, manual: Bool = false) -> PulseReading? {
@@ -206,6 +220,61 @@ enum HealthZoneTests {
         check(try guest.load() == nil, "A broken file can still be cleared")
         try guest.save(nil)
         check(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty, "Clearing again leaves no data")
+
+        #if canImport(Combine)
+        // Exercise the same settings object that each account's dashboard owns.
+        let firstProfile = PulseSettings(account: id, directory: root)
+        let original = ZoneCutoffs(["84"])!
+        check(firstProfile.save(original), "Save one cutoff")
+        firstProfile.requestHealth { throw CancellationError() }
+        await firstProfile.healthRequest?.value
+        check(!firstProfile.requestedHealth && firstProfile.healthRequestFailed && firstProfile.healthRequest == nil,
+              "An interrupted request leaves the button available for retry")
+
+        // Cancel the originating row's task as if the Watch timer paused.
+        // The dashboard still owns one prompt and records its completion.
+        var prompts = 0
+        let row = Task { @MainActor in
+            firstProfile.requestHealth { prompts += 1 }
+            firstProfile.requestHealth(includingMetrics: true) { prompts += 1 }
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
+        await row.value
+        await firstProfile.healthRequest?.value
+        check(prompts == 1 && firstProfile.requestedHealth && !firstProfile.healthRequestFailed,
+              "A dismissed row cannot cancel the request or cause a second prompt")
+        check(firstProfile.metricsRequestID == nil, "Heart rate alone does not trigger other metric queries")
+        firstProfile.requestHealth(includingMetrics: true) {}
+        await firstProfile.healthRequest?.value
+        check(firstProfile.metricsRequestID != nil, "A separate metrics request starts the latest readings panel")
+
+        var leaving: PulseSettings? = PulseSettings(account: id, directory: root)
+        leaving?.requestHealth { prompts += 1 }
+        let abandoned = leaving?.healthRequest
+        leaving = nil
+        await abandoned?.value
+        check(abandoned?.isCancelled == true && prompts == 1,
+              "A queued request cannot open after its dashboard is released")
+        let secondID = UUID().uuidString
+        let secondProfile = PulseSettings(account: secondID, directory: root)
+        check(!secondProfile.requestedHealth && secondProfile.cutoffs == nil, "Start a separate profile with zones off")
+        check(secondProfile.save(ZoneCutoffs(["90", "110"])), "Save the second profile independently")
+        let reopenedProfile = PulseSettings(account: id.lowercased(), directory: root)
+        check(!reopenedProfile.requestedHealth, "A new dashboard requires its own Health request")
+        check(reopenedProfile.cutoffs?.fields == original.fields, "Reopening the same UUID restores only its cutoffs")
+        check(reopenedProfile.cutoffs.flatMap { preview.counts(for: $0) } == [1, 7], "Restored synthetic distribution")
+
+        let unknown = PulseSettings(account: "invalid", directory: root)
+        check(unknown.loadFailed && !unknown.save(original) && !unknown.save(nil), "Invalid profiles cannot write or clear")
+        check(try guest.load() == nil, "A bad identity never writes the guest file")
+        check(reopenedProfile.save(nil), "Clear the first profile")
+        let cleared = PulseSettings(account: id, directory: root)
+        check(cleared.cutoffs == nil && !cleared.loadFailed, "Clearing survives a relaunch")
+        let unchanged = PulseSettings(account: secondID, directory: root)
+        check(unchanged.cutoffs.flatMap { preview.counts(for: $0) } == [3, 4, 1],
+              "Other profile retains its saved cutoffs after clear and relaunch")
+        #endif
+
         print("Heart rate zones · \(checks) checks passed")
     }
 }

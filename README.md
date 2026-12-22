@@ -14,7 +14,7 @@ Start with the [physical Watch installation checklist](docs/WATCH_DEVICE_TEST.md
 
 1. Run `pnpm check:watch` for an offline preflight. Open `SaunaWise.xcodeproj` in Xcode. The iOS build needs Google's pinned LiteRT-LM framework. If SwiftPM stalls, run `sh scripts/prepare-gemma-runtime.sh` before building. Use the same signing team for both app targets. Regenerate the project with `xcodegen generate` after changing `project.yml`.
 2. Run **SaunaWiseTimer** on the paired iPhone, choose **Continue as guest**, then run **SaunaWiseWatchTimer** on the Watch. These schemes omit HealthKit. Save preferences on each device.
-3. Finish one two-stage Contrast timer on the Watch. After background delivery, check **Insights → History** on iPhone. Reopen both apps and look for one matching entry on each.
+3. Finish one two-stage Contrast timer on the Watch. After background delivery, check **Insights → History** on iPhone. Reopen both apps and look for one matching entry on each. Then check [delivery recovery](docs/WATCH_TEST.md#check-recovery-on-the-same-pair).
 
 For live guest control, choose **Start on Apple Watch** from the iPhone while the Watch session menu is open. If the Watch is lost, use **Start → Disconnect Watch timer** on iPhone. The Watch can still finish and sync later. See [guest recovery](docs/WATCH_TEST.md#recover-a-guest-timer-after-losing-the-watch) and [unsigned app resources](docs/WATCH_TEST.md#check-the-unsigned-app-resources).
 
@@ -28,7 +28,7 @@ Home shows weekly progress. Start opens the session menu. Insights contains hist
 
 | Where | What persists |
 | --- | --- |
-| Watch | Local guest journal. Completed guest entries queue for the paired iPhone guest journal. Acknowledgements and session IDs protect against replay. |
+| Watch | A reachable Watch can host a guest timer requested from iPhone. Completed guest entries queue for the paired iPhone guest journal. Acknowledgements and session IDs protect against replay. |
 | iPhone | Local journals by guest or signed-in user. The feed is a local preview. A provider user signs in again after relaunch. |
 | Web guest | Journal, sample feed, profile, photos and interactions in this browser only. Guest records never upload automatically. |
 | Signed-in web | Configured Supabase journal, profile and account feed. Explicitly shared posts appear for their audience on refresh. Active timers stay in the browser. |
@@ -76,6 +76,11 @@ These guest sessions use synthetic data.
 | --- | --- | --- |
 | 390 × 844 | [Weekly chart](docs/mobile/390x844-weekly-chart.png) | [Bottom tabs](docs/mobile/390x844-home-bottom.png) |
 | 320 × 568 | [Weekly chart](docs/mobile/320x568-weekly-chart.png) | [Bottom tabs](docs/mobile/320x568-home-bottom.png) |
+
+## Release checks
+
+- [iPhone and Watch TestFlight preparation](docs/TESTFLIGHT.md) covers signing, app resources, matching identifiers and versions, and how to inspect the archive.
+- [Landing page release checks](docs/LANDING_RELEASE.md) cover clean builds, browser history, sign-in returns and page load failures.
 
 ## Later work
 

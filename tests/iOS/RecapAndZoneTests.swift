@@ -37,33 +37,125 @@ final class RecapAndZoneTests: XCTestCase {
         #endif
     }
 
-    @MainActor func testGuestZonesAndSummaryChoices() throws {
-        #if targetEnvironment(simulator)
-        continueAfterFailure = false
+    @MainActor private func guestApp() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-guest", "YES", "-onboarded", "YES", "-unit", "C",
                                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        return app
+    }
+
+    @MainActor func testLocalTimerRestoresPausedStage() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = guestApp()
+        app.launchArguments += ["-rounds", "1"]
         app.launch()
         let start = app.tabBars.buttons["Start"]
         XCTAssertTrue(start.waitForExistence(timeout: 15))
+        XCTAssertEqual(app.tabBars.buttons.allElementsBoundByIndex.map(\.label), ["Home", "Feed", "Insights", "Start"])
         start.tap()
+        app.buttons["Contrast"].tap()
+        app.buttons["Start timer"].tap()
+        app.buttons["I understand, start timer"].tap()
+        let pause = app.buttons["Pause"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        pause.tap()
+        let resume = app.buttons["Resume"]
+        let next = app.buttons["Next stage"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        XCTAssertTrue(next.exists && !next.isEnabled)
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(resume.waitForExistence(timeout: 15), "Reopen the paused timer on Start")
+        XCTAssertTrue(next.exists && !next.isEnabled)
+        resume.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        next.tap()
+        XCTAssertTrue(next.waitForNonExistence(timeout: 5), "One round ends with the second stage")
+        app.buttons["Finish and save"].tap()
+        XCTAssertTrue(app.staticTexts["Session 1 in this mode"].waitForExistence(timeout: 5))
+        #else
+        throw XCTSkip("Use a fresh simulator for this synthetic journal.")
+        #endif
+    }
+
+    @MainActor func testGuestZonesAndSummaryChoices() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = guestApp()
+        func launchStart() {
+            app.launch()
+            let start = app.tabBars.buttons["Start"]
+            XCTAssertTrue(start.waitForExistence(timeout: 15))
+            start.tap()
+        }
         let zones = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Heart rate zones")).firstMatch
-        XCTAssertTrue(zones.waitForExistence(timeout: 5))
-        zones.tap()
         let cutoff = app.textFields.firstMatch
-        XCTAssertTrue(cutoff.waitForExistence(timeout: 4))
+        let editor = app.navigationBars["Heart rate zones"]
+        let save = app.buttons["Save zones"]
+        func openEditor() {
+            XCTAssertTrue(zones.waitForExistence(timeout: 5))
+            zones.tap()
+            XCTAssertTrue(cutoff.waitForExistence(timeout: 4))
+        }
+        func preview(_ count: String) {
+            let result = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", count)).firstMatch
+            app.swipeUp()
+            for _ in 0..<3 where !result.isHittable { app.swipeUp() }
+            XCTAssertTrue(result.waitForExistence(timeout: 3), "Expected synthetic count " + count)
+            app.swipeDown()
+        }
+
+        launchStart()
+        openEditor()
+        XCTAssertFalse(save.isEnabled)
         cutoff.tap()
         cutoff.typeText("84")
-        app.swipeUp()
-        let preview = app.staticTexts["7 of 8"]
-        for _ in 0..<3 where !preview.isHittable { app.swipeUp() }
-        XCTAssertTrue(preview.waitForExistence(timeout: 3))
-        let save = app.buttons["Save zones"]
-        app.swipeDown()
+        preview("7 of 8")
         XCTAssertTrue(save.isHittable && save.isEnabled)
         save.tap()
-        XCTAssertTrue(app.navigationBars["Heart rate zones"].waitForNonExistence(timeout: 5), "Save should close the zone editor")
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "2 zones")).firstMatch.waitForExistence(timeout: 4), "Saved cutoffs should be shown on Start")
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+        let saved = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "2 zones")).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 4), "Saved cutoffs should be shown on Start")
+
+        // A new cutoff changes only the synthetic preview until explicitly saved.
+        openEditor()
+        app.buttons["Add cutoff"].tap()
+        XCTAssertFalse(save.isEnabled)
+        let second = app.textFields.element(boundBy: 1)
+        second.tap()
+        second.typeText("90")
+        preview("5 of 8")
+        editor.buttons.firstMatch.tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+        openEditor()
+        XCTAssertEqual(app.textFields.count, 1)
+        XCTAssertEqual(cutoff.value as? String, "84")
+
+        app.terminate()
+        launchStart()
+        openEditor()
+        XCTAssertEqual(app.textFields.count, 1)
+        XCTAssertEqual(cutoff.value as? String, "84")
+        preview("7 of 8")
+        let clear = app.buttons["Clear zones"]
+        clear.tap()
+        let confirmation = app.alerts.firstMatch
+        confirmation.buttons["Cancel"].tap()
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(cutoff.value as? String, "84")
+        clear.tap()
+        confirmation.buttons["Clear zones"].tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+        app.terminate()
+        launchStart()
+        openEditor()
+        XCTAssertFalse(save.isEnabled)
+        XCTAssertFalse(clear.exists)
+        editor.buttons.firstMatch.tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+
         app.buttons["Sauna"].tap()
         app.buttons["Log manually"].tap()
         app.buttons["Save session"].tap()

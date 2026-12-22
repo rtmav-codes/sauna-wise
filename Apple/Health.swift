@@ -185,6 +185,22 @@ struct PulseReading {
         return rounded
     }
 
+    // A compact label must agree with the zone computed from the raw sample.
+    // If two decimals would cross a cutoff, show the exact bound instead.
+    static func displayBPM(_ bpm: Double, cutoffs: ZoneCutoffs?, locale: Locale = .autoupdatingCurrent) -> String {
+        let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...2)).locale(locale)
+        let text = bpm.formatted(format)
+        guard let cutoffs, let zone = cutoffs.zones.zoneIndex(for: bpm),
+              let displayed = try? Double(text, format: format) else { return text }
+        if zone < cutoffs.fields.count, displayed >= cutoffs.zones.boundaries[zone] {
+            return "<\(cutoffs.fields[zone])"
+        }
+        if zone > 0, displayed < cutoffs.zones.boundaries[zone - 1] {
+            return "≥\(cutoffs.fields[zone - 1])"
+        }
+        return text
+    }
+
     func isFresh(since resumed: Date?, now: Date) -> Bool {
         guard let resumed else { return false }
         return start >= resumed && end <= now && now.timeIntervalSince(start) < Self.freshness
@@ -283,11 +299,23 @@ struct HealthPanel: View {
 
     var body: some View {
         Section("Latest Apple Health readings") {
-            Button(loading ? "Reading…" : "Read Apple Health") {
-                loading = true
+            Button(loading || settings.requestingHealth ? "Reading…" : "Read Apple Health") {
+                guard HKHealthStore.isHealthDataAvailable() else {
+                    rows = ["Apple Health is unavailable on this device."]
+                    return
+                }
+                let types = Set(metrics.map { HKQuantityType($0.0) })
+                settings.requestHealth(includingMetrics: true) {
+                    try await HKHealthStore().requestAuthorization(toShare: [], read: types)
+                }
             }
-            .disabled(loading)
-            .task(id: loading) { if loading { await load() } }
+            .disabled(loading || settings.requestingHealth)
+            .task(id: settings.metricsRequestID) {
+                if settings.metricsRequestID != nil { await load() }
+            }
+            if settings.healthRequestFailed {
+                Text("Couldn’t request Apple Health. Try again.").font(.caption)
+            }
             ForEach(rows, id: \.self) { Text($0).font(.footnote).privacySensitive() }
             Text("Also use available heart readings for timers and recaps on this device.")
                 .font(.caption)
@@ -296,42 +324,36 @@ struct HealthPanel: View {
         }
     }
 
-    @MainActor private func load() async {
-        defer { loading = false }
-        guard HKHealthStore.isHealthDataAvailable() else {
-            rows = ["Apple Health is unavailable on this device."]
-            return
-        }
-        let store = HKHealthStore()
-        let metrics: [(HKQuantityTypeIdentifier, String, HKUnit, String)] = [
+    private var metrics: [(HKQuantityTypeIdentifier, String, HKUnit, String)] {
+        [
             (.heartRate, "Heart rate", .count().unitDivided(by: .minute()), "bpm"),
             (.heartRateVariabilitySDNN, "HRV", .secondUnit(with: .milli), "ms"),
             (.vo2Max, "VO₂ max", HKUnit(from: "ml/kg*min"), "mL/kg/min"),
             (.appleSleepingWristTemperature, "Sleeping wrist", unit == "F" ? .degreeFahrenheit() : .degreeCelsius(), "°" + unit)
         ]
-        do {
-            let types = metrics.map { HKQuantityType($0.0) }
-            try await store.requestAuthorization(toShare: [], read: Set(types))
+    }
+
+    @MainActor private func load() async {
+        loading = true
+        defer { loading = false }
+        let store = HKHealthStore()
+        var values = [String]()
+        for metric in metrics {
             guard !Task.isCancelled else { return }
-            settings.requestedHealth = true
-            var values = [String]()
-            for (type, metric) in zip(types, metrics) {
-                guard !Task.isCancelled else { return }
-                let query = HKSampleQueryDescriptor(
-                    predicates: [.quantitySample(type: type)],
-                    sortDescriptors: [SortDescriptor(\HKQuantitySample.endDate, order: .reverse)],
-                    limit: 1)
-                if let sample = try? await query.result(for: store).first {
-                    let value = sample.quantity.doubleValue(for: metric.2)
-                    values.append("\(metric.1) · \(value.formatted(.number.precision(.fractionLength(0...1)))) \(metric.3)\n\(sample.endDate.formatted())")
-                } else {
-                    values.append("\(metric.1) · No reading available")
-                }
+            let query = HKSampleQueryDescriptor(
+                predicates: [.quantitySample(type: HKQuantityType(metric.0))],
+                sortDescriptors: [SortDescriptor(\HKQuantitySample.endDate, order: .reverse)],
+                limit: 1)
+            if let sample = try? await query.result(for: store).first {
+                let value = sample.quantity.doubleValue(for: metric.2)
+                let text = metric.0 == .heartRate ? PulseReading.displayBPM(value, cutoffs: settings.cutoffs)
+                    : value.formatted(.number.precision(.fractionLength(0...1)))
+                values.append("\(metric.1) · \(text) \(metric.3)\n\(sample.endDate.formatted())")
+            } else {
+                values.append("\(metric.1) · No reading available")
             }
-            if !Task.isCancelled { rows = values }
-        } catch {
-            if !Task.isCancelled { rows = ["Couldn’t read Apple Health. Try again."] }
         }
+        if !Task.isCancelled { rows = values }
     }
 }
 
@@ -340,8 +362,6 @@ struct HealthPanel: View {
 struct PulseAccess<Content: View>: View {
     @EnvironmentObject private var settings: PulseSettings
     @Environment(\.scenePhase) private var phase
-    @State private var requesting = false
-    @State private var failed = false
     var compact = false
     @ViewBuilder let content: () -> Content
 
@@ -349,23 +369,15 @@ struct PulseAccess<Content: View>: View {
         if !HKHealthStore.isHealthDataAvailable() {
             Text("Apple Health unavailable").font(.caption)
         } else if !settings.requestedHealth {
-            Button(requesting ? "Requesting…" : (compact && failed ? "Try again" : "Read heart rate")) {
-                requesting = true
-                // Finish this explicit request for the same dashboard even if
-                // the user returns to the Watch dial during the system prompt.
-                Task { [settings] in
-                    defer { requesting = false }
-                    do {
-                        try await HKHealthStore().requestAuthorization(toShare: [], read: [HKQuantityType(.heartRate)])
-                        settings.requestedHealth = true
-                    } catch {
-                        failed = true
-                    }
+            let prompt = compact && settings.healthRequestFailed ? "Try again" : "Read heart rate"
+            Button(settings.requestingHealth ? "Requesting…" : prompt) {
+                settings.requestHealth {
+                    try await HKHealthStore().requestAuthorization(toShare: [], read: [HKQuantityType(.heartRate)])
                 }
             }
-            .disabled(requesting)
+            .disabled(settings.requestingHealth)
             if !compact {
-                Text(failed ? "Couldn’t request Apple Health. Try again." :
+                Text(settings.healthRequestFailed ? "Couldn’t request Apple Health. Try again." :
                         "Use this device’s Apple Health readings for timers and recaps.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -429,7 +441,7 @@ private struct ActivePulse: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             VStack(alignment: .leading) {
                 if let reading, reading.isFresh(since: start, now: context.date) {
-                    Label("\(reading.bpm.formatted()) bpm", systemImage: "heart.fill")
+                    Label("\(PulseReading.displayBPM(reading.bpm, cutoffs: settings.cutoffs)) bpm", systemImage: "heart.fill")
                     if let cutoffs = settings.cutoffs {
                         ZoneReadout(cutoffs: cutoffs, bpm: reading.bpm)
                     }
@@ -467,8 +479,8 @@ private struct CompletedPulse: View {
             if loading {
                 Text("Reading Apple Health…").font(.caption)
             } else if let report {
-                Label("Average · \(report.average.rounded().formatted()) bpm", systemImage: "heart.fill")
-                Label("Peak · \(report.peak.rounded().formatted()) bpm", systemImage: "waveform.path.ecg")
+                Label("Average · \(PulseReading.displayBPM(report.average, cutoffs: settings.cutoffs)) bpm", systemImage: "heart.fill")
+                Label("Peak · \(PulseReading.displayBPM(report.peak, cutoffs: settings.cutoffs)) bpm", systemImage: "waveform.path.ecg")
                 Text("Individual readings from \(report.sourceName) · \(report.samples.count)").font(.caption)
                 if let cutoffs = settings.cutoffs, let counts = report.counts(for: cutoffs) {
                     ZoneDistribution(cutoffs: cutoffs, counts: counts, title: "Readings by zone")
