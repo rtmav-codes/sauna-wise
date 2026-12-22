@@ -447,6 +447,8 @@ struct Dashboard: View {
             .alert("Leave your phone outside", isPresented: $warning) {
                 Button("Cancel", role: .cancel) {}
                 Button("I understand, start timer") {
+                    // On Watch the dial replaces the presenting view before the alert dismisses.
+                    warning = false
                     journal.current = Session(mode: mode, start: Date(), plannedRounds: mode == .contrast ? rounds : nil)
                     setup = false
                     persist()
