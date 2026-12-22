@@ -10,7 +10,7 @@ For account testing, start with the [Google and Apple setup guide](docs/SIGN_IN.
 
 ## First Apple Watch test
 
-Start with the [iPhone and Watch SE walkthrough](docs/WATCH_TEST.md). It covers pairing, Developer Mode, signing, installation, a dry Contrast session and troubleshooting. Test at room temperature. [Apple advises against wearing the SE in a sauna or any Apple Watch in a steam room](https://support.apple.com/en-us/109522).
+Start with the [physical Watch installation checklist](docs/WATCH_DEVICE_TEST.md). The [SE and Ultra walkthrough](docs/WATCH_TEST.md) covers a dry Contrast session, history transfer and troubleshooting. Test at room temperature. [Apple advises against wearing the SE in a sauna or any Apple Watch in a steam room](https://support.apple.com/en-us/109522).
 
 1. Run `pnpm check:watch` for an offline preflight. Open `SaunaWise.xcodeproj` in Xcode. The iOS build needs Google's pinned LiteRT-LM framework. If SwiftPM stalls, run `sh scripts/prepare-gemma-runtime.sh` before building. Use the same signing team for both app targets. Regenerate the project with `xcodegen generate` after changing `project.yml`.
 2. Run **SaunaWiseTimer** on the paired iPhone, choose **Continue as guest**, then run **SaunaWiseWatchTimer** on the Watch. These schemes omit HealthKit. Save preferences on each device.
