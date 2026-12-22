@@ -338,7 +338,11 @@ struct Dashboard: View {
                         Picker("First session on menu", selection: $favorite) {
                             ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
                         }
+                        #if os(watchOS)
+                        watchStepper("Weekly goal (sessions)", value: $goal, in: 1...30)
+                        #else
                         Stepper("Weekly goal · \(goal) sessions", value: $goal, in: 1...30)
+                        #endif
                         Button("Save preferences") { onboarded = true }.disabled(unit.isEmpty)
                     }
                 } else {
@@ -352,13 +356,21 @@ struct Dashboard: View {
                                 Label("All sessions", systemImage: "chevron.left")
                             }
                             if manual {
+                                #if os(watchOS)
+                                watchStepper("Minutes", value: $minutes, in: 1...240)
+                                #else
                                 Stepper("\(minutes) min", value: $minutes, in: 1...240)
+                                #endif
                                 temperatureField(mode)
                                 Button("Save session") { finish(Session(mode: mode, saved: Double(minutes * 60))) }
                                 Button("Back to timer") { manual = false; temperature = "" }
                             } else {
                                 if mode == .contrast {
+                                    #if os(watchOS)
+                                    watchStepper("Rounds", value: $rounds, in: 1...5)
+                                    #else
                                     Stepper("\(rounds) rounds", value: $rounds, in: 1...5)
+                                    #endif
                                     Text("Switch from sauna to ice bath with Next stage.").font(.caption)
                                 }
                                 Button { warning = true } label: {
@@ -443,6 +455,22 @@ struct Dashboard: View {
             }
         }
     }
+
+    #if os(watchOS)
+    // On a 40 mm Watch the space between the stepper buttons fits only the number.
+    private func watchStepper(_ title: LocalizedStringKey, value: Binding<Int>, in range: ClosedRange<Int>) -> some View {
+        VStack(spacing: 0) {
+            Text(title).font(.caption).accessibilityHidden(true)
+            Stepper(value: value, in: range) {
+                Text(value.wrappedValue, format: .number)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+            }
+            .accessibilityLabel(Text(title))
+        }
+    }
+    #endif
 
     private var temperatureInput: (unit: String, text: Binding<String>) {
         #if os(watchOS)

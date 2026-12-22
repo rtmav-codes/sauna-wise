@@ -155,6 +155,9 @@ private struct PulsePlot: View {
 
     private func description(low: Double?, high: Double?) -> String {
         guard let low, let high else { return "No readings yet" }
+        if points.count == 1, let point = points.first {
+            return "1 reading at \(clock(point.elapsed)). \(point.bpm.formatted()) beats per minute."
+        }
         return "\(points.count) readings over \(clock(elapsed)). Low \(low.formatted()), high \(high.formatted()) beats per minute."
     }
 
