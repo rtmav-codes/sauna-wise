@@ -57,7 +57,7 @@ Run commands from the repository root. All use local or synthetic data.
 | `pnpm test` and `pnpm build` | JavaScript unit tests and production web build. |
 | `pnpm test:landing` | With Chrome and `pnpm dev`, check first visits, Back and Forward, failed loads, callback cleanup, touch zoom, motion preferences and four session modes at 320, 390 and 1440 px. External traffic is blocked. Set `LANDING_SHOTS` to a directory to save screenshots. |
 | `pnpm browser` and `pnpm test:social` | Mobile and desktop guest journeys. Keep `pnpm dev` running with provider variables unset. Requires Chrome. |
-| `pnpm test:mobile` | Touch layouts, safe areas, form text sizes and disabled pinch zoom at 390×844 and 320×568. Use the guest dev server and Chrome. Set `MOBILE_SHOTS` to a directory to save screenshots. See [mobile branch conflicts and production checks](docs/MOBILE_REVIEW.md). |
+| `pnpm test:mobile` | Check reload, rotation, browser controls and form text sizes at 390×844 and 320×568 in both orientations. The Chrome run also checks safe areas and verifies pinch zoom stays off. See [mobile branch conflicts and production checks](docs/MOBILE_REVIEW.md). |
 | `pnpm test:auth`, `pnpm test:network`, `pnpm test:ai` | Isolated Chrome checks for auth, account feed and summary behavior. No dev server required. |
 | `pnpm test:zones` and `pnpm test:summary` | Isolated zone checks and a browser test of cloud consent, retry and display. The second command uses `pnpm dev` with a simulated API. |
 | `pnpm test:go` | Server validation, session checks, rate limits, response filtering, credential isolation and a separate-module build like the Vercel function. |
@@ -70,12 +70,16 @@ Run commands from the repository root. All use local or synthetic data.
 
 ### Mobile screenshots
 
-These guest sessions use synthetic data.
+Run the guest dev server and set `MOBILE_SHOTS` to a directory when running `pnpm test:mobile`. Set `MOBILE_ORIGIN` if the server uses a different port. To repeat the journeys in WebKit, set `MOBILE_WEBKIT` to the Playwright WebKit executable.
+
+The iPhone 16e simulator shows the empty guest journal in [Safari](docs/mobile/ios-safari-390x844.png) and [an in-app browser using SafariServices](docs/mobile/ios-in-app-390x844.png). The Chrome captures below use synthetic sessions.
 
 | Viewport | Home | End of history |
 | --- | --- | --- |
 | 390 × 844 | [Weekly chart](docs/mobile/390x844-weekly-chart.png) | [Bottom tabs](docs/mobile/390x844-home-bottom.png) |
+| 844 × 390 | [Weekly chart](docs/mobile/844x390-weekly-chart.png) | [Bottom tabs](docs/mobile/844x390-home-bottom.png) |
 | 320 × 568 | [Weekly chart](docs/mobile/320x568-weekly-chart.png) | [Bottom tabs](docs/mobile/320x568-home-bottom.png) |
+| 568 × 320 | [Weekly chart](docs/mobile/568x320-weekly-chart.png) | [Bottom tabs](docs/mobile/568x320-home-bottom.png) |
 
 ## Later work
 
