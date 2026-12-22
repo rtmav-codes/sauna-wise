@@ -36,9 +36,11 @@ enum TransferTests {
         try testRestoredTimer()
         try testSessionTemperature()
         try testMerge(received)
+        try testRecovery(received)
+        testRetries(received)
         testIsolation(received)
         try testInvalidMessages(message)
-        print("Passed Watch guest transfer tests (v1, replay, ordering, timers, temperature, isolation, invalid messages)")
+        print("Passed Watch guest transfer tests (v1, replay, lost receipts, retries, ordering, timers, temperature, isolation, invalid messages)")
     }
 
     static func testSessionTemperature() throws {
@@ -73,6 +75,82 @@ enum TransferTests {
             ice.temperature = invalid
             precondition(ice.recordedTemperature == nil)
         }
+    }
+
+    static func testRecovery(_ completion: GuestCompletion) throws {
+        let watch = Journal(history: [completion.record])
+        var outbox = GuestOutbox(delivered: [])
+        let message = outbox.pending(in: watch, outstanding: []).first!.userInfo!
+        let received = GuestCompletion(userInfo: message)!
+        let phone = Journal()
+        precondition(phone.receiving(received, account: "") { _ in false } == nil,
+                     "No receipt if the phone cannot save")
+        precondition(phone.receiving(received, account: "profile") { _ in fatalError() } == nil)
+
+        // The first delivery commits. Simulate a lost receipt and reload the
+        // phone from the exact bytes written before the Watch retries.
+        var storage: Data?
+        let saved = phone.receiving(received, account: "") { updated in
+            storage = try? JSONEncoder().encode(updated)
+            return storage != nil
+        }
+        precondition(saved?.history == [completion.record])
+        let reloaded = try JSONDecoder().decode(Journal.self, from: storage!)
+        precondition(outbox.scheduleRetry(for: watchID, failed: false) == 120)
+        precondition(outbox.pending(in: watch, outstanding: []).isEmpty)
+        precondition(outbox.retryDue(for: watchID))
+        let retry = outbox.pending(in: watch, outstanding: []).first!
+        let replayed = reloaded.receiving(retry, account: "") { _ in fatalError("A replay needs no write") }
+        precondition(replayed?.history == [completion.record])
+
+        // The second receipt arrives before the transport callback.
+        let id = GuestCompletion.receiptID(from: retry.receipt)!
+        precondition(outbox.acknowledge(id, in: watch))
+        precondition(!outbox.acknowledge(id, in: watch))
+        precondition(outbox.scheduleRetry(for: id, failed: false) == nil)
+        let restarted = GuestOutbox(delivered: Array(outbox.delivered))
+        precondition(restarted.pending(in: watch, outstanding: []).isEmpty)
+
+        // A journal already containing duplicates keeps the first copy only.
+        var changed = completion.record
+        changed.temperature = "different"
+        let other = Session(mode: .ice, saved: 5)
+        let duplicated = Journal(history: [completion.record, other, changed, changed])
+        let restored = try Journal.restore(JSONEncoder().encode(duplicated))
+        precondition(restored.history == [completion.record, other], "Already acknowledged rows cannot rely on replay")
+        precondition(duplicated.receiving(received, account: "") { _ in false } == nil)
+        let repaired = duplicated.receiving(received, account: "") { $0.history == [completion.record, other] }
+        precondition(repaired?.history == [completion.record, other])
+    }
+
+    static func testRetries(_ completion: GuestCompletion) {
+        let record = completion.record
+        let manual = Session(mode: .ice, saved: 5)
+        var watch = Journal(history: [record, record, manual])
+        var outbox = GuestOutbox(delivered: [])
+        let outstanding = [completion.userInfo!]
+        precondition(outbox.pending(in: watch, outstanding: outstanding).map(\.record) == [manual])
+        precondition(outbox.pending(in: watch, outstanding: []).map(\.record) == [record, manual])
+        precondition(!outbox.acknowledge(UUID(), in: watch))
+        watch.current = record
+        precondition(!outbox.acknowledge(watchID, in: watch))
+        precondition(outbox.pending(in: watch, outstanding: []).map(\.record) == [manual])
+        watch.current = nil
+
+        precondition(outbox.scheduleRetry(for: watchID, failed: true) == 30)
+        precondition(outbox.scheduleRetry(for: watchID, failed: true) == nil,
+                     "Duplicate callbacks cannot schedule overlapping retries")
+        precondition(outbox.pending(in: watch, outstanding: []).map(\.record) == [manual])
+        let relaunch = GuestOutbox(delivered: Array(outbox.delivered))
+        precondition(relaunch.pending(in: watch, outstanding: []).map(\.record) == [record, manual])
+        precondition(relaunch.pending(in: watch, outstanding: outstanding).map(\.record) == [manual])
+        for delay: TimeInterval in [60, 120, 240, 480, 960, 1920, 3600, 3600] {
+            precondition(outbox.retryDue(for: watchID))
+            precondition(outbox.scheduleRetry(for: watchID, failed: true) == delay)
+        }
+        precondition(outbox.acknowledge(watchID, in: watch))
+        precondition(!outbox.retryDue(for: watchID), "A late receipt cancels the pending retry")
+        precondition(outbox.pending(in: watch, outstanding: []).map(\.record) == [manual])
     }
 
     static func testRestoredTimer() throws {

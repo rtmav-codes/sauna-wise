@@ -11,6 +11,10 @@
 
 * { box-sizing: border-box }
 [hidden] { display: none !important }
+@media (max-width: 1024px), (any-pointer: coarse) {
+  input, select, textarea { font-size: max(16px, 1rem) }
+  html, body { touch-action: pan-x pan-y }
+}
 body, h1, h2, figure, p { margin: 0 }
 body {
   background: var(--ground);

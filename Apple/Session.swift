@@ -4,6 +4,60 @@ enum Mode: String, Codable, CaseIterable {
     case sauna = "Sauna", steam = "Steam room", ice = "Ice bath", contrast = "Contrast"
 }
 
+struct TimerCommand: Codable, Equatable {
+    enum Action: Codable, Equatable {
+        case start(Mode, rounds: Int?)
+        case pause, resume, nextStage, finish
+    }
+
+    var id = UUID()
+    let sequence: Int
+    let issuedAt: Date
+    let action: Action
+}
+
+struct TimerTimeline: Codable, Equatable {
+    struct Event: Codable, Equatable {
+        let command: TimerCommand
+        let appliedAt: Date
+    }
+
+    let host: UUID
+    var events: [Event] = []
+}
+
+// A remote timer never occupies the phone's local current slot. A missing
+// snapshot means the Watch has not yet confirmed whether Start took effect.
+struct WatchHandoff: Codable, Equatable {
+    let host: UUID
+    let sessionID: UUID
+    var snapshot: Session?
+    var pending: TimerCommand?
+
+    // A disconnected timer still needs the same origin checks for a late
+    // completion, but has no active controls, pending work or session snapshot.
+    struct Origin: Codable, Equatable {
+        let host: UUID
+        let confirmed: [TimerTimeline.Event]?
+        let proposedStart: TimerCommand?
+
+        func accepts(_ run: Session) -> Bool {
+            guard let timeline = run.timeline, timeline.host == host else { return false }
+            if let confirmed { return timeline.events.starts(with: confirmed) }
+            // The Watch may finish before Start is acknowledged.
+            return timeline.events.first?.command == proposedStart
+        }
+    }
+
+    var origin: Origin {
+        Origin(host: host, confirmed: snapshot?.timeline?.events, proposedStart: snapshot == nil ? pending : nil)
+    }
+
+    func accepts(_ run: Session) -> Bool {
+        run.id == sessionID && origin.accepts(run)
+    }
+}
+
 struct Session: Codable, Identifiable, Equatable {
     var id = UUID()
     var date = Date()
@@ -15,6 +69,37 @@ struct Session: Codable, Identifiable, Equatable {
     var temperature = ""
     // Older journals use the local round preference until their timer finishes.
     var plannedRounds: Int?
+    var timeline: TimerTimeline?
+
+    // The timestamps of two devices can disagree. Only the host assigns
+    // application times, and only the sequence decides command order.
+    func hasValidTimeline(finished: Bool) -> Bool {
+        guard let events = timeline?.events, let first = events.first,
+              first.command.action == .start(mode, rounds: plannedRounds),
+              first.appliedAt == date else { return false }
+        var seen = Set<UUID>()
+        var previous = date
+        var running = true
+        for (index, event) in events.enumerated() {
+            let command = event.command
+            guard command.sequence == index + 1, seen.insert(command.id).inserted,
+                  (.distantPast ... Date.distantFuture).contains(command.issuedAt),
+                  event.appliedAt >= previous, event.appliedAt <= .distantFuture else { return false }
+            previous = event.appliedAt
+            switch command.action {
+            case .start: guard index == 0 else { return false }
+            case .pause:
+                guard running else { return false }
+                running = false
+            case .resume:
+                guard !running else { return false }
+                running = true
+            case .nextStage: guard running && mode == .contrast else { return false }
+            case .finish: return finished && index == events.count - 1 && start == nil
+            }
+        }
+        return !finished && running == (start != nil)
+    }
 
     // The journal keeps the unit with the reading. The input field edits just the number.
     var temperatureEntry: (value: String, unit: String?) {
@@ -56,25 +141,70 @@ struct Session: Codable, Identifiable, Equatable {
     }
 
     func elapsed(_ now: Date) -> TimeInterval {
-        saved + (start.map { max(0, now.timeIntervalSince($0)) } ?? 0)
+        let time = max(now, timeline?.events.last?.appliedAt ?? now)
+        return saved + (start.map { max(0, time.timeIntervalSince($0)) } ?? 0)
     }
 }
 
 struct Journal: Codable, Equatable {
     var current: Session?
     var history: [Session] = []
+    var handoff: WatchHandoff?
+    private(set) var disconnected: [UUID: WatchHandoff.Origin]?
+
+    // Confirm the exact link shown in the alert. A reply or a background
+    // completion may already have changed the journal while it was open.
+    func disconnecting(_ link: WatchHandoff, account: String, persist: (Journal) -> Bool) -> Journal? {
+        guard account.isEmpty, current == nil, handoff == link else { return nil }
+        var updated = self
+        var origins = disconnected ?? [:]
+        origins[link.sessionID] = link.origin
+        updated.disconnected = origins
+        updated.handoff = nil
+        return persist(updated) ? updated : nil
+    }
+
+    // Acknowledged Watch entries may never replay. Repair older duplicates on
+    // either device at launch as well, preserving the first copy and row order.
+    static func restore(_ data: Data) throws -> Journal {
+        var journal = try JSONDecoder().decode(Self.self, from: data)
+        var seen = Set<UUID>()
+        journal.history.removeAll { !seen.insert($0.id).inserted }
+        return journal
+    }
 
     enum MergeResult { case rejected, duplicate, inserted }
 
-    // A replay can be acknowledged without a write. A running or paused timer
-    // still owns its ID, even if the Watch claims to have finished it.
+    // A running or paused local timer still owns its ID. Only its host can
+    // resolve a pending remote finish.
     mutating func merge(_ completion: GuestCompletion, account: String) -> MergeResult {
         let record = completion.record
         guard account.isEmpty, current?.id != record.id else { return .rejected }
-        if history.contains(where: { $0.id == record.id }) { return .duplicate }
+        if let handoff, handoff.sessionID == record.id {
+            guard handoff.accepts(record) else { return .rejected }
+            self.handoff = nil
+        } else if let origin = disconnected?[record.id] {
+            guard origin.accepts(record) else { return .rejected }
+            disconnected?[record.id] = nil
+            if disconnected?.isEmpty == true { disconnected = nil }
+        }
+        if let first = history.firstIndex(where: { $0.id == record.id }) {
+            // Repair older duplicate rows on replay, retaining the original.
+            history[(first + 1)...].removeAll { $0.id == record.id }
+            return .duplicate
+        }
         history.append(record)
         history.sort { $0.date > $1.date }
         return .inserted
+    }
+
+    // A receipt is safe only for an existing row or a successful write. A
+    // failed write leaves both the live journal and any handoff unchanged.
+    func receiving(_ completion: GuestCompletion, account: String, persist: (Journal) -> Bool) -> Journal? {
+        var updated = self
+        guard updated.merge(completion, account: account) != .rejected,
+              updated == self || persist(updated) else { return nil }
+        return updated
     }
 
     func acceptsReceipt(for id: UUID) -> Bool {
@@ -92,6 +222,7 @@ struct GuestCompletion {
 
     init?(_ record: Session) {
         guard record.start == nil, record.saved.isFinite, record.saved >= 0,
+              record.timeline == nil || record.hasValidTimeline(finished: true),
               record.date >= .distantPast, record.date.addingTimeInterval(record.saved) <= .distantFuture,
               record.mode == .contrast || record.splits.isEmpty else { return nil }
         if let rounds = record.plannedRounds {
@@ -136,5 +267,47 @@ struct GuestCompletion {
         guard userInfo.count == 1, let text = userInfo[receiptKey] as? String,
               let id = UUID(uuidString: text), id.uuidString == text else { return nil }
         return id
+    }
+}
+
+// Watch history is the durable queue. Retry delays are process-local so a
+// relaunch can recover even if it interrupted a scheduled retry.
+struct GuestOutbox {
+    private(set) var delivered: Set<String>
+    private var waiting = Set<UUID>()
+    private var delays: [UUID: TimeInterval] = [:]
+
+    init(delivered: [String]) {
+        self.delivered = Set(delivered)
+    }
+
+    func pending(in journal: Journal, outstanding: [[String: Any]]) -> [GuestCompletion] {
+        var queued = Set(outstanding.compactMap { GuestCompletion(userInfo: $0)?.record.id })
+        return journal.history.compactMap { record in
+            guard record.id != journal.current?.id, !delivered.contains(record.id.uuidString),
+                  !waiting.contains(record.id), let completion = GuestCompletion(record),
+                  queued.insert(record.id).inserted else { return nil }
+            return completion
+        }
+    }
+
+    // A successful transport still needs a phone receipt. Give it longer to
+    // arrive than an explicit failure, then back off up to an hour.
+    mutating func scheduleRetry(for id: UUID, failed: Bool) -> TimeInterval? {
+        guard !delivered.contains(id.uuidString), waiting.insert(id).inserted else { return nil }
+        let delay = min(3600, max(failed ? 30 : 120, (delays[id] ?? 0) * 2))
+        delays[id] = delay
+        return delay
+    }
+
+    mutating func retryDue(for id: UUID) -> Bool {
+        waiting.remove(id) != nil
+    }
+
+    mutating func acknowledge(_ id: UUID, in journal: Journal) -> Bool {
+        guard journal.acceptsReceipt(for: id), delivered.insert(id.uuidString).inserted else { return false }
+        waiting.remove(id)
+        delays.removeValue(forKey: id)
+        return true
     }
 }

@@ -126,6 +126,16 @@ try{
   enabled=true
   for(const name of ['google','apple'])assert.equal(await probe(name),null)
   assert.ok(requests.every(req=>req==='settings'),'Preflight must stop before consent')
+  // Leaving the provider without returning a code should allow another try.
+  for(const provider of ['google','apple']){
+    await page.click('#'+provider)
+    await page.waitForURL(project+'/auth/v1/authorize?**')
+    await page.goBack()
+    await page.waitForSelector('#signin')
+    assert.equal(page.url(),site)
+    assert.ok(await page.isEnabled('#google')&&await page.isEnabled('#apple'))
+    assert.ok(await page.isHidden('#leave'))
+  }
   // A different flow's code must not consume the last verifier.
   await page.click('#google')
   await page.waitForURL(project+'/auth/v1/authorize?**')
@@ -170,8 +180,22 @@ try{
   await page.click('form button[type=submit]')
   await page.waitForSelector('#leave')
   assert.equal(await page.innerText('#leave'),user.id)
-  verified=false
+  // A rejected return must win over the signed-in session in this browser.
+  const beforeFailure=requests.length
+  await page.goto(site+'?error=access_denied&error_description=fixture_detail&state=fixture_state')
+  async function checkRejectedReturn(){
+    await page.waitForSelector('#signin')
+    assert.equal(page.url(),site)
+    assert.match(await page.innerText('#authInfo'),/canceled/)
+    assert.doesNotMatch(await page.innerText('#authInfo'),/fixture_/)
+    assert.ok(await page.isHidden('#leave')&&await page.isEnabled('#google'))
+  }
+  await checkRejectedReturn()
   await page.reload()
+  await checkRejectedReturn()
+  assert.deepEqual(requests.slice(beforeFailure),[])
+  verified=false
+  await page.goto(site+'?app=1')
   await page.getByText(/Unable to restore/).waitFor()
   verified=true
   await page.reload()

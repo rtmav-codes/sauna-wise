@@ -1,4 +1,5 @@
 import {callback} from './callback.js'
+import './gestures.js'
 
 // The root remains the provider return URL. Consume callback parameters before
 // loading any other assets, including when a guest journal already exists.
@@ -6,6 +7,12 @@ function openApp() {
   const query = new URLSearchParams(location.search)
   if (callback || query.get('app') === '1' || navigator.standalone ||
       matchMedia('(display-mode: standalone)').matches) return true
+
+  // Back should return to the landing page even if Open app started a journal.
+  // A new visit or an explicit reload still checks the current sign-in state.
+  // A jump to a landing section creates its own history entry without state.
+  const traversing = performance.getEntriesByType('navigation')[0]?.type === 'back_forward'
+  if (traversing && (history.state?.swLanding || location.hash)) return false
 
   try {
     return localStorage.getItem('sw.guest') === 'yes' ||
@@ -15,11 +22,14 @@ function openApp() {
   }
 }
 
+const recovery = document.getElementById('recovery')
 async function start() {
   if (openApp()) {
-    await import('./app.js')
-    document.body.hidden = false
-    return
+    const {ready} = await import('./app.js')
+    recovery.remove()
+    document.getElementById('intro').hidden = false
+    // Show the splash while the journal opens. A rejected startup still gets recovery.
+    return ready
   }
 
   // Reuse the standalone landing document without redirecting, loading the
@@ -30,23 +40,13 @@ async function start() {
   const page = new DOMParser().parseFromString(html, 'text/html')
   document.title = page.title
   document.body.replaceWith(page.body)
+  history.replaceState({...history.state, swLanding: true}, '')
   await import('./landing/landing.js')
-  // Back may restore the cached home page after a visitor started a journal.
-  window.addEventListener('pageshow', event => {
-    if (event.persisted && openApp()) location.reload()
-  })
+  // The browser may have tried to position the section before it was mounted.
+  if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView({behavior: 'instant'})
 }
 
 start().catch(() => {
-  // A previous deployment's lazy chunks may have expired between visits.
-  const message = document.createElement('p')
-  message.textContent = 'SaunaWise couldn’t load. Check your connection and try again.'
-  const retry = document.createElement('button')
-  retry.textContent = 'Try again'
-  retry.onclick = () => location.reload()
-  const about = document.createElement('a')
-  about.href = '/landing/'
-  about.textContent = 'About SaunaWise'
-  document.body.replaceChildren(message, retry, ' ', about)
-  document.body.hidden = false
+  recovery.style.animation = 'none'
+  document.body.replaceChildren(recovery)
 })

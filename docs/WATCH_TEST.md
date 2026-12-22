@@ -14,8 +14,9 @@ Run from the repository root on a Mac. If disk space is tight, use only the firs
 | --- | --- |
 | `./scripts/watch-preflight.sh` | Read-only, offline. Checks both Run schemes for `TimerOnly`, the `TIMER_ONLY` flag, empty or absent `CODE_SIGN_ENTITLEMENTS`, deployment targets and companion IDs. Reports free space. Uses macOS tools without launching Xcode, listing devices or querying accounts or Keychain. |
 | `sh scripts/test-swift.sh transfer` | Offline Swift test with synthetic sessions. Covers a paused timer restored mid-round, cumulative stage splits after resume, message validation, replay and guest journal isolation. |
+| `sh scripts/test-swift.sh handoff` | Simulates lost messages, restarts, a lost or replaced Watch, offline finish and late delivery during a new session. |
 | `sh scripts/test-swift.sh health` | Offline Swift test of sample eligibility, expiry at 60 seconds, pause and resume boundaries, and zones. Uses synthetic data only. |
-| `./scripts/check-watch.sh` | Separate unsigned builds with full Xcode and both SDKs. Checks the phone app, embedded Watch app and standalone Watch build for matching versions and IDs, WatchConnectivity linkage and absence of HealthKit. Uses temporary build space. |
+| `./scripts/check-watch.sh` | Separate unsigned builds with full Xcode and both SDKs. Checks versions, IDs, compiled icons, privacy manifests and WatchConnectivity in the phone, embedded Watch and standalone Watch apps. TimerOnly should omit HealthKit. |
 | `pnpm test:watch-ui` | Runs a synthetic Contrast session in fresh SE 3 (40 mm, TimerOnly) and Ultra 4 (49 mm, regular) simulators. Checks setup, swipe and Crown paging, missing readings, pause, resume, stage switch, recap and relaunch. Requires XcodeGen, full Xcode and a watchOS runtime with both models. |
 
 The preflight cannot resolve Xcode build settings or verify SDK installation, signing or pairing. The iOS build uses [Google’s runtime](GEMMA.md). SwiftPM can download it, or run `sh scripts/prepare-gemma-runtime.sh` before opening Xcode for a local checksum-verified copy. Model files and API settings are optional. To exercise zone editing and recap choices on an installed iOS simulator run `pnpm test:iphone`. Only paired hardware can test delivery through [`transferUserInfo`](https://developer.apple.com/documentation/watchconnectivity/wcsession/transferuserinfo%28_%3A%29).
@@ -64,7 +65,20 @@ Check [Apple’s pairing chart](https://support.apple.com/en-us/118490) alongsid
 
 Compare corresponding clocks across devices. Each clock drops fractional seconds independently, so the two displayed stages can add up to one second less than the total. Older pending entries can arrive too.
 
-Only completed Watch guest records queue for the iPhone guest journal. Timers run independently. There is no live control, reverse history sync, signed-in import or web delivery. The phone acknowledges new and duplicate records by session ID. The UI shows no receipt status, so a single matching row verifies the visible result only.
+Only completed Watch guest records queue for the iPhone guest journal. The phone acknowledges new and duplicate records by session ID. The UI shows no receipt status, so a single matching row verifies the visible result only. Phone history, signed-in journals and the web app stay separate.
+
+## Recover a guest timer after losing the Watch
+
+1. On the paired Watch, open the session menu. From the iPhone guest **Start** tab choose **Contrast → Start on Apple Watch** and confirm. The Watch runs the timer. The phone shows its last confirmed stage. Check that **Pause**, **Resume** and **Next stage** change the same session.
+2. Simulate losing the Watch by disconnecting it. Reopen the phone app. For a short interruption, reconnect and choose **Check Watch status**. If the Watch finished offline, wait for the matching entry to appear in History. A different Watch cannot confirm the original session.
+3. To test permanent loss, disconnect again while the timer is active. In **Start**, choose **Disconnect Watch timer → Cancel**. Verify the handoff remains. Repeat and confirm **Disconnect**. Check that the session choices return, including after relaunch. History must be unchanged.
+4. Start a local timer on the phone. The old Watch may still be running. Finish it and reconnect. Verify its completed entry appears once in the guest history and the new timer is untouched. If the Watch never returns, disconnecting leaves no workout for that unfinished session.
+
+## Check the unsigned app resources
+
+Both targets use the [same asset catalog](../Apple/Assets.xcassets/AppIcon.appiconset/Contents.json) with the existing SaunaWise mark. Xcode builds each platform's [icon sizes](https://developer.apple.com/documentation/xcode/configuring-your-app-icon) from the opaque 1024-pixel image. Both apps include [PrivacyInfo.xcprivacy](../Apple/PrivacyInfo.xcprivacy) for the local build, with [reason `CA92.1`](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype) for app-private defaults.
+
+Before TestFlight, review the [SDK privacy declarations](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) separately. The pinned iPhone LiteRT framework has no bundled privacy manifest and imports `stat`, `lstat`, `fstat` and `fstatat`. Confirm its usage with the vendor before distribution. Reassess data collection if hosted services are enabled. An unsigned build leaves signing, provisioning and App Store validation untested.
 
 ## Check the layout on both Watch sizes
 

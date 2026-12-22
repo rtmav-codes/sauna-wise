@@ -12,21 +12,35 @@ Use an isolated Supabase project and synthetic data for the [two-account test](S
 
 ### Prepare Supabase
 
-1. Select or create the project. In **Connect** locate **Project URL** and **Publishable key**. **Settings → API Keys** also lists [publishable keys](https://supabase.com/docs/guides/getting-started/api-keys). Replace `<project-ref>` below with this project's reference.
-2. Before the first web login, run [20261221000000_social.sql](../supabase/migrations/20261221000000_social.sql) **once** in **SQL Editor** on a fresh project. Skip this [migration](SOCIAL_TEST.md#one-time-migration) if already applied. Keep `supabase/tests` local.
+The target is [SaunaWise project `mqkpbgpjmdvhooxtstqz`](https://supabase.com/dashboard/project/mqkpbgpjmdvhooxtstqz). Confirm **Connect → Project URL** exactly matches `https://mqkpbgpjmdvhooxtstqz.supabase.co` before running any SQL. The checks cannot identify the dashboard project. Database setup requires no client keys or Vercel changes.
+
+For a readiness check, run only **step 1**. If the migration has already run or the result of a prior attempt is uncertain, go directly to **step 3**. Both checks read only PostgreSQL catalogs. Use separate queries in **SQL Editor** with the project administrator role. Keep `supabase/tests` local.
+
+1. **Before installation**, run [social_install.sql](../supabase/checks/social_install.sql). Require one row with `result = READY` and `failed_checks = none`. On `STOP`, an error or missing output, leave the database unchanged. Review the failed prerequisites below. For `existing_app_objects`, check the existing installation with step 3. Never drop existing objects to clear a failure.
+2. **Only for a separately authorized first installation** on a fresh project that passed step 1, the owner runs [20261221000000_social.sql](../supabase/migrations/20261221000000_social.sql) **once**, from `begin` through `commit`. This [single migration](SOCIAL_TEST.md#one-time-migration) creates the journal and feed tables, grants, private blocking helper and 14 row level security policies.
 3. In a new query run only [social_preflight.sql](../supabase/checks/social_preflight.sql). Require one row with `result = PASS` and `failed_checks = none`. Otherwise [stop and review the failure](SOCIAL_TEST.md#read-only-hosted-preflight).
 4. Verify [Data API settings](SOCIAL_TEST.md#data-api-settings) separately. Enable the API, expose `public`, keep `auth` and `sauna_private` unexposed and set **Max rows** to at least 500.
 5. In **Authentication → Sign In / Providers**, enable [Allow new users to sign up](https://supabase.com/docs/guides/auth/general-configuration) for first-time test accounts. Leave **Allow anonymous sign-ins** off and save.
+
+| Before-install check | What to inspect on failure |
+| --- | --- |
+| `api_roles` | Both API roles exist without superuser rights, RLS bypass or inherited owner privileges. `anon` must not inherit `authenticated` access. |
+| `authenticated.access` | The authenticated role can use `public` and `auth` and execute `auth.uid()`. |
+| `auth.users`, `auth.uid` | The installer can reference the UUID primary key `auth.users.id` and call the UUID function `auth.uid()`. |
+| `create_access` | The installer can create schemas and public objects and use both `auth` and `public`. |
+| `existing_app_objects` | Check for the private schema `sauna_private`, conflicting table or type names, or any of the migration's nine named indexes. |
+
+Local tests establish compatibility with a synthetic database. The hosted catalog result and the project's Data API settings require separate verification.
 
 ### Match the two redirects
 
 **Provider → Supabase.** In **Authentication → Sign In / Providers**, open Google and Apple and copy each **Callback URL (for OAuth)**. Use that exact HTTPS endpoint even for local and iPhone tests. For a [custom Supabase domain](https://supabase.com/docs/guides/platform/custom-domains), register its callback alongside the default before switching.
 
-| Provider console field | Default hosted Supabase entry |
+| Provider console field | SaunaWise test project |
 | --- | --- |
-| Google **Authorized redirect URIs** | `https://<project-ref>.supabase.co/auth/v1/callback` |
-| Apple **Domains and Subdomains** | `<project-ref>.supabase.co` (callback hostname only) |
-| Apple **Return URLs** | `https://<project-ref>.supabase.co/auth/v1/callback` |
+| Google **Authorized redirect URIs** | `https://mqkpbgpjmdvhooxtstqz.supabase.co/auth/v1/callback` |
+| Apple **Domains and Subdomains** | `mqkpbgpjmdvhooxtstqz.supabase.co` (callback hostname only) |
+| Apple **Return URLs** | `https://mqkpbgpjmdvhooxtstqz.supabase.co/auth/v1/callback` |
 
 **Supabase → SaunaWise.** In **Authentication → URL Configuration**, set **Site URL** to `https://sauna-wise.vercel.app/` for production or `http://127.0.0.1:4317/` for a local-only project. Under **Redirect URLs → Add URL**, enter each applicable return separately and choose **Save URLs**. Use [exact paths](https://supabase.com/docs/guides/auth/redirect-urls) without wildcards.
 
@@ -68,7 +82,7 @@ Enable [email and password](https://supabase.com/docs/guides/auth/passwords) in 
 | Web | `VITE_SUPABASE_URL` | `VITE_SUPABASE_PUBLISHABLE_KEY` |
 | iPhone | `SUPABASE_URL` | `SUPABASE_PUBLISHABLE_KEY` |
 
-Use the same project's bare HTTPS origin, normally `https://<project-ref>.supabase.co`, and key beginning `sb_publishable_`. Omit the callback path, query and fragment. Legacy `anon` JWTs fail validation. Keep provider IDs in the consoles.
+Use the bare HTTPS origin from [Prepare Supabase](#prepare-supabase) and the same project's [publishable key](https://supabase.com/docs/guides/getting-started/api-keys) from **Connect** or **Settings → API Keys**. It begins with `sb_publishable_`. Omit the callback path, query and fragment. Legacy `anon` JWTs fail validation. Keep provider IDs in the consoles.
 
 - **Local web** — From the repo root with Node 22.12+ and pnpm, run `pnpm install --frozen-lockfile` once. Supply both web variables in the process environment or ignored `web/.env.local`. Start or restart `pnpm dev`. Open `http://127.0.0.1:4317/` with browser storage enabled.
 - **Production web** — In [Vercel project settings → Environment Variables](https://vercel.com/docs/environment-variables/managing-environment-variables), the build owner sets both web variables for **Production**. Changes take effect on a new production build. [Vite embeds them in the browser bundle](https://vite.dev/guide/env-and-mode). Check access to `https://sauna-wise.vercel.app/` separately from SaunaWise sign-in.
@@ -82,6 +96,7 @@ Run these checks from the repo root. All use local or simulated inputs. None pro
 
 | Command | What it verifies |
 | --- | --- |
+| `pnpm test:db` and `pnpm test:preflight` | [Disposable local PostgreSQL](SOCIAL_TEST.md#local-checks-without-accounts) verifies the migration, policies, fresh install check and post-install checks without contacting the hosted project. |
 | `pnpm check:providers` | [Offline format check](../scripts/check-provider-config.mjs). Absent pairs pass in guest mode. Incomplete, blank or malformed pairs fail. |
 | `node --test tests/provider-config.test.js` | [Synthetic settings and redaction tests](../tests/provider-config.test.js) with Node 22.12+. |
 | `pnpm test:auth` | Web SDK against intercepted responses in Chrome with dependencies installed. |

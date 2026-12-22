@@ -14,7 +14,9 @@ Start with the [physical Watch installation checklist](docs/WATCH_DEVICE_TEST.md
 
 1. Run `pnpm check:watch` for an offline preflight. Open `SaunaWise.xcodeproj` in Xcode. The iOS build needs Google's pinned LiteRT-LM framework. If SwiftPM stalls, run `sh scripts/prepare-gemma-runtime.sh` before building. Use the same signing team for both app targets. Regenerate the project with `xcodegen generate` after changing `project.yml`.
 2. Run **SaunaWiseTimer** on the paired iPhone, choose **Continue as guest**, then run **SaunaWiseWatchTimer** on the Watch. These schemes omit HealthKit. Save preferences on each device.
-3. Finish one two-stage Contrast timer on the Watch. After background delivery, check **Insights → History** on iPhone. Reopen both apps and look for one matching entry on each. Active timers run independently.
+3. Finish one two-stage Contrast timer on the Watch. After background delivery, check **Insights → History** on iPhone. Reopen both apps and look for one matching entry on each.
+
+For live guest control, choose **Start on Apple Watch** from the iPhone while the Watch session menu is open. If the Watch is lost, use **Start → Disconnect Watch timer** on iPhone. The Watch can still finish and sync later. See [guest recovery](docs/WATCH_TEST.md#recover-a-guest-timer-after-losing-the-watch) and [unsigned app resources](docs/WATCH_TEST.md#check-the-unsigned-app-resources).
 
 ## Run the web app
 
@@ -34,7 +36,7 @@ Home shows weekly progress. Start opens the session menu. Insights contains hist
 Use synthetic workouts and trusted devices. Public posts are visible to signed-in accounts. Follows take effect without approval. Visible profiles include unit, favorite and goal. Comments, photos and captions can identify you. Wait for **Account synced** before leaving a tab. Failed writes may be lost on reload. Browser storage has a size limit.
 
 - [Google and Apple sign-in](docs/SIGN_IN.md) covers the two public client settings, dashboard credentials, exact return URLs and live callback checks. Keep secrets out of the client and repository.
-- [Supabase feed tests](docs/SOCIAL_TEST.md) cover local verification and the hosted two-account checklist. Apply [the migration](supabase/migrations/20261221000000_social.sql) once to a fresh test project. Keep `supabase/tests` local. A hosted web build needs the public Vite variables at build time. Vercel deployment protection is separate from app sign-in.
+- [Supabase feed tests](docs/SOCIAL_TEST.md) cover local verification and the hosted two-account checklist. Check [installation readiness](docs/SIGN_IN.md#prepare-supabase) before applying the migration to a fresh test project. Keep `supabase/tests` local. A hosted web build needs the public Vite variables at build time. Vercel deployment protection is separate from app sign-in.
 
 ## Health and session summaries
 
@@ -53,18 +55,18 @@ Run commands from the repository root. All use local or synthetic data.
 | Command | What to expect |
 | --- | --- |
 | `pnpm test` and `pnpm build` | JavaScript unit tests and production web build. |
-| `pnpm test:landing` | With Chrome and `pnpm dev`, check the first visit, app links, returning journals, callback cleanup, motion preferences and four session modes at 320, 390 and 1440 px. External traffic is blocked. Set `LANDING_SHOTS` to a directory to save screenshots. |
+| `pnpm test:landing` | With Chrome and `pnpm dev`, check first visits, Back and Forward, failed loads, callback cleanup, touch zoom, motion preferences and four session modes at 320, 390 and 1440 px. External traffic is blocked. Set `LANDING_SHOTS` to a directory to save screenshots. |
 | `pnpm browser` and `pnpm test:social` | Mobile and desktop guest journeys. Keep `pnpm dev` running with provider variables unset. Requires Chrome. |
-| `pnpm test:mobile` | Touch layouts, safe areas, form text sizes and pinch zoom at 390×844 and 320×568. Use the guest dev server and Chrome. Set `MOBILE_SHOTS` to a directory to save screenshots. |
+| `pnpm test:mobile` | Touch layouts, safe areas, form text sizes and disabled pinch zoom at 390×844 and 320×568. Use the guest dev server and Chrome. Set `MOBILE_SHOTS` to a directory to save screenshots. See [mobile branch conflicts and production checks](docs/MOBILE_REVIEW.md). |
 | `pnpm test:auth`, `pnpm test:network`, `pnpm test:ai` | Isolated Chrome checks for auth, account feed and summary behavior. No dev server required. |
 | `pnpm test:zones` and `pnpm test:summary` | Isolated zone checks and a browser test of cloud consent, retry and display. The second command uses `pnpm dev` with a simulated API. |
 | `pnpm test:go` | Server validation, session checks, rate limits, response filtering, credential isolation and a separate-module build like the Vercel function. |
 | `pnpm check:providers` and `pnpm test:preflight` | Offline provider settings check and local verification of the [read-only database preflight](supabase/checks/social_preflight.sql). |
 | `pnpm test:db` and `pnpm test:stack` | Disposable PostgreSQL policy checks. The second command adds two browsers, the Supabase client and PostgREST with simulated Auth. |
-| `pnpm test:swift` | Swift tests on Mac for zones, guest transfer, authentication and summaries. Append `ai --live` to probe the installed Apple model. |
-| `pnpm test:watch` | Unsigned generic iPhone and Watch timer builds, embedded app, identifiers, versions and linkage. Requires full Xcode with both SDKs. |
+| `pnpm test:swift` | Swift tests on Mac for zones, guest transfer, timer handoff and recovery, authentication and summaries. Append `ai --live` to probe the installed Apple model. |
+| `pnpm test:watch` | Unsigned generic iPhone and Watch timer builds, embedded app, icons, privacy manifests, identifiers, versions and linkage. Requires full Xcode with both SDKs. |
 | `pnpm test:watch-ui` | Dry Contrast sessions on fresh Watch SE and Ultra simulators. Requires XcodeGen and the [Watch simulator models](docs/WATCH_TEST.md). |
-| `pnpm test:iphone` | Zone editor, manual log and summary controls in a disposable iPhone simulator. Requires Xcode and an installed iOS runtime. The [optional live test](docs/SUMMARIES.md#verification) also calls the local Go backend. |
+| `pnpm test:iphone` | Guest timer recovery, zone editor, manual log and summary controls in a disposable iPhone simulator. Requires Xcode and an installed iOS runtime. The [optional live test](docs/SUMMARIES.md#verification) also calls the local Go backend. |
 
 ### Mobile screenshots
 
@@ -77,4 +79,4 @@ These guest sessions use synthetic data.
 
 ## Later work
 
-The [wearable plan](WEARABLES.md) covers continuous recording, live timer handoff, signed-in synchronization and sensor testing on SE and Ultra. Before release, measure local inference on real iPhones, validate multiuser access and moderation, plan App Store distribution and review consent before adding paid features. Keep core tracking free.
+The [wearable plan](WEARABLES.md) covers continuous recording, handoff testing, signed-in synchronization and sensor testing on SE and Ultra. Before release, measure local inference on real iPhones, validate multiuser access and moderation, plan App Store distribution and review consent before adding paid features. Keep core tracking free.
