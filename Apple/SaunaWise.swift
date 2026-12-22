@@ -284,7 +284,8 @@ struct Dashboard: View {
             .id(run.id)
             .tint(.watchIce)
         } else {
-            tracker.tint(.watchIce)
+            // Reset the scroll position after saving preferences so the favorite is visible.
+            tracker.id(onboarded).tint(.watchIce)
         }
         #endif
     }
