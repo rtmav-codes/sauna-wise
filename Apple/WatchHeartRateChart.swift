@@ -41,7 +41,7 @@ struct WatchHeartRateChart: View {
     }
 
     private func current(_ bpm: Double?, width: CGFloat) -> some View {
-        let value = bpm.map { PulseReading.dialValue($0, cutoffs: cutoffs).formatted() }
+        let value = bpm.map { PulseReading.dialLabel($0, cutoffs: cutoffs) }
         let paused = run.start == nil
         return HStack(alignment: value == nil ? .center : .firstTextBaseline, spacing: width * 0.035) {
             if paused {

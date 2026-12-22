@@ -185,6 +185,10 @@ struct PulseReading {
         return rounded
     }
 
+    static func dialLabel(_ bpm: Double, cutoffs: ZoneCutoffs?) -> String {
+        displayBPM(dialValue(bpm, cutoffs: cutoffs), cutoffs: cutoffs)
+    }
+
     // A compact label must agree with the zone computed from the raw sample.
     // If two decimals would cross a cutoff, show the exact bound instead.
     static func displayBPM(_ bpm: Double, cutoffs: ZoneCutoffs?, locale: Locale = .autoupdatingCurrent) -> String {

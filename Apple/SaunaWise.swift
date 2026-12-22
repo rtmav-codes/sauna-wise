@@ -15,16 +15,11 @@ import UIKit
 
 extension Mode {
     var color: Color {
-        #if os(watchOS)
-        .watchIce
-        #else
         switch self {
-        case .sauna: .orange
-        case .steam: .purple
-        case .ice: .cyan
+        case .sauna, .steam: DialInk.warm.stroke
+        case .ice: DialInk.ice.stroke
         case .contrast: .mint
         }
-        #endif
     }
     var guidance: String {
         let saunaRule = "Leave SE and standard Apple Watches outside. Keep Ultra outside above 55°C (130°F) or if the temperature is unknown."

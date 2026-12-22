@@ -355,7 +355,7 @@ private struct DialPulse: View {
     var body: some View {
         let d = diameter
         let zone = reading.flatMap { value in cutoffs.flatMap { Zone(value, cutoffs: $0) } }
-        let value = reading.map { PulseReading.dialValue($0, cutoffs: cutoffs).formatted() }
+        let value = reading.map { PulseReading.dialLabel($0, cutoffs: cutoffs) }
         ZStack {
             Circle().fill(.black).frame(width: d * 0.443, height: d * 0.443)
             Circle().trim(from: 0, to: 250.0 / 360)
@@ -371,7 +371,9 @@ private struct DialPulse: View {
                     .rotationEffect(.degrees(145 + 250 * fraction))
             }
             HStack(spacing: d * 0.012) {
-                let heart = Image(systemName: "heart.fill").accessibilityHidden(true)
+                let heart = Image(systemName: "heart.fill")
+                    .foregroundStyle(DialInk.warm.glow)
+                    .accessibilityHidden(true)
                 if animate {
                     heart.keyframeAnimator(initialValue: 1.0) { icon, scale in
                         icon.scaleEffect(scale)

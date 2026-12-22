@@ -95,6 +95,8 @@ enum HealthZoneTests {
         check(displayed(109.6) == "109.6", "A whole-bpm label would imply the next zone")
         check(displayed(109.6, locale: "fr_FR") == "109,6", "Use the local decimal separator")
         check(displayed(110.0.nextDown) == "<110", "Do not round up to the next zone")
+        check(PulseReading.dialLabel(110.0.nextDown, cutoffs: displayCutoffs) == "<110",
+              "Watch dial and chart cannot format a pulse into a different zone")
         check(displayed(110) == "110", "Exact boundary is the start of the next zone")
         check(displayed(120.1249) == "120.12", "Keep a compact reading inside its zone")
         check(displayed(120.125) == "≥120.125", "Rounding down at a fractional cutoff can imply the prior zone")

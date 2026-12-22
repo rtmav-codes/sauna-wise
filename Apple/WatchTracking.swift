@@ -64,7 +64,7 @@ struct WatchTracking<Controls: View>: View {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         Label(clock(run.elapsed(context.date)), systemImage: "chevron.up")
                             .font(.headline.monospacedDigit())
-                            .foregroundStyle(Color.watchIce)
+                            .foregroundStyle(run.dialInk.glow)
                     }
                 }
                 .accessibilityHint("Return to session dial")
