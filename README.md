@@ -29,7 +29,7 @@ Home shows weekly progress. Start opens the session menu. Insights contains hist
 | Where | What persists |
 | --- | --- |
 | Watch | A reachable Watch can host a guest timer requested from iPhone. Completed guest entries queue for the paired iPhone guest journal. Acknowledgements and session IDs protect against replay. |
-| iPhone | Local journals by guest or signed-in user. The feed is a local preview. A provider user signs in again after relaunch. |
+| iPhone | Journals and onboarding preferences stay local to each profile. Keychain restores Google and Apple sessions across launches. The feed is a local preview. |
 | Web guest | Journal, sample feed, profile, photos and interactions in this browser only. Guest records never upload automatically. |
 | Signed-in web | Configured Supabase journal, profile and account feed. Explicitly shared posts appear for their audience on refresh. Active timers stay in the browser. |
 

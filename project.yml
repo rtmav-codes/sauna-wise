@@ -28,6 +28,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: codes.rtmav.SaunaWise
+        INFOPLIST_FILE: SaunaWise-Info.plist
         TARGETED_DEVICE_FAMILY: "1"
         # The pinned CLiteRTLM framework ships only an arm64 simulator slice.
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "$(inherited) x86_64"

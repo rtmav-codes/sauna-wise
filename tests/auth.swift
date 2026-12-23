@@ -47,6 +47,10 @@ private final class AuthStub: URLProtocol {
         precondition(request.value(forHTTPHeaderField: "Authorization") == nil)
         precondition(!request.httpShouldHandleCookies && request.value(forHTTPHeaderField: "Cookie") == nil)
         let (status, body) = respond(request)
+        if status == 0 {
+            client!.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
         if status == 307 {
             let redirect = URLRequest(url: URL(string: "https://other.example.test/")!)
@@ -88,29 +92,49 @@ private final class AuthStub: URLProtocol {
                                     bundleInfo: ["SUPABASE_PUBLISHABLE_KEY": "wrong"]) == nil)
         precondition(WelcomeProfile.guest.account.isEmpty && WelcomeProfile.guest.summaryAccess == nil)
         let failures: [Error] = [CancellationError(), ProviderSignIn.Failure.disabled(.apple),
-                                 ProviderSignIn.Failure.callback, URLError(.notConnectedToInternet)]
+                                 ProviderSignIn.Failure.missingCode, URLError(.notConnectedToInternet)]
         for error in failures {
             precondition(!ProviderSignIn.message(for: error).localizedCaseInsensitiveContains("guest"))
         }
         precondition(ProviderSignIn.scheme == "codes.rtmav.saunawise")
 
-        for invalid in ["other://login?code=x", "https://sauna-wise.vercel.app/?code=x",
-                        redirect + ".other?code=x", redirect + ":80?code=x", redirect + "/?code=x",
-                        redirect + "/extra?code=x", redirect, redirect + "?code", redirect + "?code=",
-                        redirect + "?code=%20", redirect + "?code=x%0A", redirect + "?code=x&code=y",
-                        redirect + "?error=access_denied", redirect + "?code=x#error=access_denied",
-                        redirect + "?code=x#access_token=test", redirect + "?error_description=test&code=x"] {
+        for valid in [redirect + "?code=a-b", redirect + "/?code=a%2Db",
+                      redirect.uppercased() + "?code=a-b", redirect + "?code=a-b#",
+                      redirect + "?code=a-b#_=_", redirect + "?code=a-b&",
+                      redirect + "?code=a-b&sb_flow_id=flow",
+                      redirect + "?extra=1&code=a-b&state=test#more=1", redirect + "#code=a-b",
+                      redirect + "?state=test#?code=a%2Db&extra=test"] {
+            let code = try ProviderSignIn.callbackCode(URL(string: valid)!)
+            precondition(code == "a-b")
+        }
+        let invalidReturns: [(String, String)] = [
+            ("other://login?code=x", "address"), ("https://sauna-wise.vercel.app/?code=x", "address"),
+            (redirect + ".other?code=x", "address"), (redirect + ":80?code=x", "address"),
+            (ProviderSignIn.scheme + "://user@login?code=x", "address"),
+            (redirect + "/extra?code=x", "address"), (redirect, "missing"), (redirect + "?extra=1", "missing"),
+            (redirect + "?code", "invalid"), (redirect + "?code=", "invalid"), (redirect + "?code=%20", "invalid"),
+            (redirect + "?code=x%0A", "invalid"), (redirect + "?code=x&code=y", "duplicate"),
+            (redirect + "?code=x#code=x", "duplicate"), (redirect + "?error=access_denied", "denied"),
+            (redirect + "?code=x#error=access_denied", "denied"), (redirect + "?error=test-only", "provider"),
+            (redirect + "?code=x#access_token=test-only", "token"), (redirect + "?code=x&refresh_token=test-only", "token"),
+            (redirect + "?error_description=test-only&code=x", "provider"),
+            (redirect + "#error_description=test-only", "provider"), (redirect + "?code=x#error_code=test-only", "provider")
+        ]
+        for (invalid, reason) in invalidReturns {
             AuthStub.settings()
             do {
-                _ = try await login.signIn(.google, hostedSummaries: true, session: session) { _ in URL(string: invalid)! }
+                _ = try await login.signIn(.google, session: session) { _ in URL(string: invalid)! }
                 fatalError("Accepted invalid callback")
-            } catch ProviderSignIn.Failure.callback {}
+            } catch {
+                let message = ProviderSignIn.message(for: error)
+                precondition(message.contains(reason) && !message.contains("test-only"))
+            }
         }
 
         for provider in ProviderSignIn.Provider.allCases {
             AuthStub.settings(200, #"{"external":{"apple":\#(provider != .apple),"google":\#(provider != .google)}}"#)
             do {
-                _ = try await standalone.signIn(provider, hostedSummaries: true, session: session) { _ in
+                _ = try await standalone.signIn(provider, session: session) { _ in
                     fatalError("Opened browser")
                 }
                 fatalError("Accepted disabled provider")
@@ -124,7 +148,7 @@ private final class AuthStub: URLProtocol {
         // A browser may still deliver a callback after its enclosing task was canceled.
         AuthStub.settings()
         let canceled = Task {
-            try await login.signIn(.google, hostedSummaries: true, session: session) { _ in
+            try await login.signIn(.google, session: session) { _ in
                 withUnsafeCurrentTask { $0?.cancel() }
                 return URL(string: redirect + "?code=late")!
             }
@@ -146,40 +170,119 @@ private final class AuthStub: URLProtocol {
             return challenge
         }
 
-        func attempt(_ provider: ProviderSignIn.Provider, hosted: Bool = true, status: Int = 200,
-                     body: String) async throws -> WelcomeProfile {
+        let callback = SignInCallback()
+        func attempt(_ provider: ProviderSignIn.Provider, status: Int = 200, body: String) async throws -> AuthSession {
             AuthStub.settings()
-            return try await login.signIn(provider, hostedSummaries: hosted, session: session) { url in
+            return try await login.signIn(provider, session: session) { url in
                 let code = UUID().uuidString
                 AuthStub.exchange(code: code, challenge: checkAuthorization(url, provider), status: status, body: body)
-                return URL(string: redirect + "?code=" + code.replacingOccurrences(of: "-", with: "%2D"))!
+                return try await callback.authenticate {
+                    URL(string: redirect + "?code=" + code.replacingOccurrences(of: "-", with: "%2D"))!
+                }
             }
         }
 
         for provider in [ProviderSignIn.Provider.google, .apple] {
             AuthStub.settings()
             do {
-                _ = try await login.signIn(provider, hostedSummaries: true, session: session) { url in
+                _ = try await login.signIn(provider, session: session) { url in
                     _ = checkAuthorization(url, provider)
-                    throw ASWebAuthenticationSessionError(.canceledLogin)
+                    return try await callback.authenticate { throw ASWebAuthenticationSessionError(.canceledLogin) }
                 }
                 fatalError("Ignored browser cancellation")
             } catch {
                 precondition(ProviderSignIn.message(for: error).contains("canceled"))
             }
 
-            do {
-                _ = try await attempt(provider, status: 422, body: #"{"error_code":"flow_state_expired"}"#)
-                fatalError("Accepted expired code")
-            } catch ProviderSignIn.Failure.callback {}
+            for (code, reason) in [("flow_state_expired", "expired"), ("flow_state_not_found", "already used"),
+                                   ("bad_code_verifier", "match this attempt"), ("invalid_grant", "rejected")] {
+                do {
+                    _ = try await attempt(provider, status: 422, body: #"{"error_code":"\#(code)","msg":"test-only"}"#)
+                    fatalError("Accepted rejected code")
+                } catch {
+                    let message = ProviderSignIn.message(for: error)
+                    precondition(message.contains(reason) && !message.contains("test-only"))
+                }
+            }
 
             let id = UUID()
             let access = UUID().uuidString
-            let success = #"{"user":{"id":"\#(id.uuidString.lowercased())"},"access_token":"\#(access)","refresh_token":"discard"}"#
+            let success = #"{"user":{"id":"\#(id.uuidString.lowercased())"},"access_token":"\#(access)","refresh_token":"rotating","expires_in":3600}"#
+            let signedIn = try await attempt(provider, body: success)
+            precondition(signedIn.provider == provider && signedIn.refreshToken == "rotating")
             for hosted in [true, false] {
-                let selected = try await attempt(provider, hosted: hosted, body: success)
+                let selected = WelcomeProfile.signedIn(signedIn, hostedSummaries: hosted)
                 precondition(selected.account == id.uuidString && selected.summaryAccess == (hosted ? access : nil))
             }
+
+            // Either the app URL or the sheet dismissal can arrive first. Only one exchange
+            // should occur, using the original challenge, despite duplicate notifications.
+            for dismissFirst in [true, false] {
+                callback.open(URL(string: redirect + "?code=unsolicited")!)
+                AuthStub.settings()
+                let routed = try await login.signIn(provider, session: session) { url in
+                    let code = UUID().uuidString
+                    AuthStub.exchange(code: code, challenge: checkAuthorization(url, provider), status: 200, body: success)
+                    let target = URL(string: redirect.uppercased() + "/?extra=1&code=" + code + "#")!
+                    return try await callback.authenticate {
+                        callback.open(URL(string: "other://login?code=wrong")!)
+                        callback.open(URL(string: ProviderSignIn.scheme + "://other?code=wrong")!)
+                        if dismissFirst {
+                            Task { @MainActor in callback.open(target) }
+                            throw ASWebAuthenticationSessionError(.canceledLogin)
+                        }
+                        callback.open(target)
+                        callback.open(target)
+                        return target
+                    }
+                }
+                precondition(routed.userID == id && routed.provider == provider)
+            }
+        }
+
+        // An old browser completion must never consume a subsequent attempt.
+        let first = URL(string: redirect + "?code=first")!
+        let second = URL(string: redirect + "?code=second")!
+        var oldBrowser: CheckedContinuation<URL, Never>?
+        let routed = try await callback.authenticate {
+            await withCheckedContinuation { continuation in
+                oldBrowser = continuation
+                callback.open(first)
+            }
+        }
+        precondition(routed == first)
+        let retried = try await callback.authenticate {
+            oldBrowser!.resume(returning: first)
+            await Task.yield()
+            return second
+        }
+        precondition(retried == second)
+
+        // Cancelling the enclosing task must free the pending callback for the next attempt.
+        let started = AsyncStream<Void>.makeStream()
+        let pending = Task {
+            try await callback.authenticate {
+                started.continuation.yield()
+                try await Task.sleep(for: .seconds(5))
+                return first
+            }
+        }
+        for await _ in started.stream { break }
+        do {
+            _ = try await callback.authenticate { second }
+            fatalError("Replaced a pending callback")
+        } catch ProviderSignIn.Failure.busy {}
+        pending.cancel()
+        do {
+            _ = try await pending.value
+            fatalError("Accepted a canceled sign-in")
+        } catch is CancellationError {}
+
+        do {
+            _ = try await attempt(.google, status: 0, body: "")
+            fatalError("Accepted a failed token request")
+        } catch {
+            precondition(ProviderSignIn.message(for: error).contains("connection"))
         }
 
         let id = UUID().uuidString
@@ -192,9 +295,9 @@ private final class AuthStub: URLProtocol {
                 _ = try await attempt(.google, status: status, body: body)
                 fatalError("Selected a profile from a failed exchange")
             } catch {
-                if status == 307 { precondition((error as? URLError)?.code == .badServerResponse) }
                 let message = ProviderSignIn.message(for: error)
                 precondition(!message.contains("test-only") && message.lowercased().contains("try again"))
+                precondition(message.contains(status == 200 ? "invalid session" : "token exchange failed (HTTP \(status))"))
             }
         }
         let browserError = NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "test-only"])

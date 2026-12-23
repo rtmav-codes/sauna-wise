@@ -17,6 +17,8 @@
 		336135C52168151C0351D5EC /* Welcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BD5F35B52B59B39B3EA06E4 /* Welcome.swift */; };
 		41355CDBA7A984C27222423B /* RecapAndZoneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5D1EC4AE6E36C4D7E052E76 /* RecapAndZoneTests.swift */; };
 		43182979509250C61119BCF3 /* Welcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BD5F35B52B59B39B3EA06E4 /* Welcome.swift */; };
+		46944672FD32146B2AD3545C /* AuthSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = D859F9D18EC319E35E8FB322 /* AuthSession.swift */; };
+		4B4D6C71C87B848E5828E157 /* AuthSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = D859F9D18EC319E35E8FB322 /* AuthSession.swift */; };
 		55343966F2A8A8E5C210AF72 /* SaunaWise.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6487257E10913BD536803A2C /* SaunaWise.swift */; };
 		56DACADB089EDE3183A0E2E7 /* TimerHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D724DBA236C0C7BE25FFE0A /* TimerHandoff.swift */; };
 		6CF38F7DAC67AE43D7DF7761 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6526F394585DC1110462643F /* Session.swift */; };
@@ -95,6 +97,7 @@
 		B180F3FA53EE668342A66291 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B751062CA5B820E737E8E58C /* WatchPulse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchPulse.swift; sourceTree = "<group>"; };
 		BD3383E6888B235F995AE776 /* SaunaWise.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SaunaWise.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D859F9D18EC319E35E8FB322 /* AuthSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthSession.swift; sourceTree = "<group>"; };
 		E8B5B472FBD9EEEE9F382354 /* SaunaWiseUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SaunaWiseUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		FBDF7F9ABB803A0997A27669 /* Gemma.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Gemma.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -142,6 +145,7 @@
 			isa = PBXGroup;
 			children = (
 				B180F3FA53EE668342A66291 /* Assets.xcassets */,
+				D859F9D18EC319E35E8FB322 /* AuthSession.swift */,
 				14F781576F07174BA5ABD714 /* CloudSummary.swift */,
 				FBDF7F9ABB803A0997A27669 /* Gemma.swift */,
 				3426BCB026D86D59267AF406 /* Health.swift */,
@@ -321,6 +325,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				46944672FD32146B2AD3545C /* AuthSession.swift in Sources */,
 				710FB68B7ABC1CEF9E430406 /* CloudSummary.swift in Sources */,
 				70E6962A0F4B8F02D90C88D7 /* Gemma.swift in Sources */,
 				6EBE052720F9CCB9E74385DF /* Health.swift in Sources */,
@@ -350,6 +355,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4B4D6C71C87B848E5828E157 /* AuthSession.swift in Sources */,
 				8920494068D075031ADA0917 /* CloudSummary.swift in Sources */,
 				9A8C3B7558F3ED97DA2CBEE4 /* Gemma.swift in Sources */,
 				70ABD07961D6D6B754643B8A /* Health.swift in Sources */,
@@ -488,6 +494,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = "$(inherited) x86_64";
+				INFOPLIST_FILE = "SaunaWise-Info.plist";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -507,6 +514,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = "$(inherited) x86_64";
+				INFOPLIST_FILE = "SaunaWise-Info.plist";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -657,6 +665,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = "$(inherited) x86_64";
+				INFOPLIST_FILE = "SaunaWise-Info.plist";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;

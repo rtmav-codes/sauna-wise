@@ -65,6 +65,7 @@ check_app() {
     fail "Unexpected credentials file or model weights in app"
   fi
   if [[ "$2" == iphoneos ]]; then
+    expect "$plist" CFBundleURLTypes.0.CFBundleURLSchemes.0 codes.rtmav.saunawise
     [[ -f "$app/Frameworks/CLiteRTLM.framework/CLiteRTLM" ]] || fail "Missing iOS Gemma runtime"
     grep -q '/CLiteRTLM\.framework/' "$scratch/loads" || fail "Missing iOS runtime linkage"
   elif grep -q '/CLiteRTLM\.framework/' "$scratch/loads" || [[ -d "$app/Frameworks/CLiteRTLM.framework" ]]; then

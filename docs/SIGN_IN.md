@@ -86,7 +86,11 @@ Use the bare HTTPS origin from [Prepare Supabase](#prepare-supabase) and the sam
 
 - **Local web** — From the repo root with Node 22.12+ and pnpm, run `pnpm install --frozen-lockfile` once. Supply both web variables in the process environment or ignored `web/.env.local`. Start or restart `pnpm dev`. Open `http://127.0.0.1:4317/` with browser storage enabled.
 - **Production web** — In [Vercel project settings → Environment Variables](https://vercel.com/docs/environment-variables/managing-environment-variables), the build owner sets both web variables for **Production**. Changes take effect on a new production build. [Vite embeds them in the browser bundle](https://vite.dev/guide/env-and-mode). Check access to `https://sauna-wise.vercel.app/` separately from SaunaWise sign-in.
-- **iPhone** — Set the two iPhone variables in the build environment or put the corresponding `VITE_` values in the ignored `web/.env.local`. The [iOS build phase](../scripts/embed-provider-config.sh) looks up each missing value in that file and bundles the validated pair in the app’s `Info.plist`. Rebuild and reinstall after changes. Standalone launches from the Home Screen use the bundled settings. Xcode Run environment variables override them for that launch only. The [web authentication session](https://developer.apple.com/documentation/authenticationservices/webauthenticationsession) handles the callback.
+- **iPhone** — Set the two iPhone variables in the build environment or put the corresponding `VITE_` values in the ignored `web/.env.local`. The [iOS build phase](../scripts/embed-provider-config.sh) looks up each missing value in that file and bundles the validated pair in the app’s `Info.plist`. Rebuild and reinstall after changes. Standalone launches from the Home Screen use the bundled settings. Xcode Run environment variables override them for that launch only.
+
+The [web authentication session](https://developer.apple.com/documentation/authenticationservices/webauthenticationsession) and the [registered URL scheme](../SaunaWise-Info.plist) feed the same pending iPhone sign-in. Only one callback can use the in-memory verifier. The app accepts a single code in the query or fragment, including a trailing slash or extra provider parameters. It rejects unexpected destinations, duplicate codes, errors and implicit tokens. If the app quits during consent, start a new attempt.
+
+After sign-in, [Keychain storage](../Apple/AuthSession.swift) is local to the device, app bundle ID and Supabase project. The app restores the journal before checking the network and renews the session while active. With a temporary connection failure the journal stays available and the app retries. An explicit rejection of the refresh token requires another sign-in.
 
 ## Test without accounts
 
@@ -100,7 +104,8 @@ Run these checks from the repo root. All use local or simulated inputs. None pro
 | `pnpm check:providers` | [Offline format check](../scripts/check-provider-config.mjs). Absent pairs pass unless required. Incomplete, blank or malformed pairs fail. |
 | `node --test tests/provider-config.test.js` | [Synthetic settings and redaction tests](../tests/provider-config.test.js) with Node 22.12+. |
 | `pnpm test:auth` | Web SDK against intercepted responses in Chrome with dependencies installed. |
-| `pnpm test:swift auth` | iPhone requests and callback parsing with stubbed responses on a Mac with Xcode. |
+| `pnpm test:swift auth` | iPhone callbacks, PKCE exchange, session restoration, refresh and sign-out with simulated responses. |
+| `pnpm test:iphone` | Onboarding, Keychain persistence and sign-out across launches on a disposable simulator. |
 
 Append `--web`, `--iphone` or `--both` to `pnpm check:providers` to require those settings in the current shell. Pass no values as arguments. It never loads environment files, Xcode schemes or Vercel settings. A joint check requires matching origins. Verify any differing keys belong to the same project. Exit codes are `0` for success, `1` for configuration errors and `2` for invalid arguments.
 
@@ -113,8 +118,8 @@ Append `--web`, `--iphone` or `--both` to `pnpm check:providers` to require thos
 1. Start signed out. On the web, leave guest mode with **Profile → Settings → Sign out**. Cancel once and verify you can retry. If the iPhone says a specific provider is disabled, check that provider’s toggle in Supabase.
 2. Retry and finish consent in the same browser or iPhone sheet. Check the expected provider under **Supabase → Authentication → Users**. Start over for an expired or reused code.
 3. **Web** — Expect the original root with the code removed. Save test preferences, wait for **Account synced** and reload to verify persistence. If sign-in succeeds but the journal fails to load, check the preflight, Data API and connectivity, then choose **Retry loading journal**.
-4. **iPhone** — Expect the sheet to close and the account's local journal to open. The callback accepts one query code and no other parameters, paths or fragments. Quit the app, relaunch from the Home Screen and sign in again. [Hosted summaries](SUMMARIES.md) use an in-memory access token until sign-out or exit. iPhone discards refresh tokens.
-5. Sign out and repeat for the other provider. Verify separate journals. Web uses [local sign-out](https://supabase.com/docs/guides/auth/signout). On iPhone use **Profile → Sign out**. Neither clears saved journals or signs you out of the provider.
+4. **iPhone** — Finish onboarding once. Quit the app and relaunch from the Home Screen. Check that the same journal opens without sign-in or the survey. Repeat offline, then reconnect and check [hosted summaries](SUMMARIES.md) after the original token expires.
+5. Sign out and repeat for the other provider. Verify separate journals. Web uses [local sign-out](https://supabase.com/docs/guides/auth/signout). On iPhone use **Profile → Sign out** and relaunch to verify the login was removed. Both clients keep saved journals and leave you signed in to the provider.
 
 ## Handoff without secrets
 

@@ -87,10 +87,21 @@ struct SWStat: View {
 #endif
 
 @main struct SaunaWise: App {
+    #if os(iOS)
+    @State private var callback = SignInCallback()
+    #endif
+
     init() { GuestTransfer.shared.start() }
 
     var body: some Scene {
-        WindowGroup { Welcome() }
+        WindowGroup {
+            #if os(iOS)
+            Welcome(callback: callback)
+                .onOpenURL { callback.open($0) }
+            #else
+            Welcome()
+            #endif
+        }
         #if os(watchOS)
         .backgroundTask(.watchConnectivity) {
             await GuestTransfer.shared.drainBackgroundDelivery()
@@ -513,6 +524,11 @@ struct Dashboard: View {
         if needsOnboarding {
             NavigationStack {
                 AgeWeightForm(account: account, onboarding: true)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Sign out", role: .destructive, action: logout)
+                        }
+                    }
             }
             .tint(.swHeat)
         } else {

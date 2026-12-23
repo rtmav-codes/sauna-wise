@@ -9,6 +9,13 @@ struct WelcomeProfile {
     static let guest = WelcomeProfile(account: "", summaryAccess: nil)
     let account: String
     let summaryAccess: String?
+
+    #if os(iOS) || os(macOS)
+    static func signedIn(_ session: AuthSession, hostedSummaries: Bool) -> WelcomeProfile {
+        // Keep the UUID spelling used by the existing journal and onboarding keys.
+        WelcomeProfile(account: session.userID.uuidString, summaryAccess: hostedSummaries ? session.accessToken : nil)
+    }
+    #endif
 }
 
 #if os(iOS) || os(watchOS)
@@ -34,50 +41,126 @@ struct SteamMark: Shape {
 struct Welcome: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @State private var profile: WelcomeProfile?
     @State private var ready = false
     @State private var animate = false
-    @State private var message = ""
-    @State private var busy = false
     #if os(iOS)
+    let callback: SignInCallback
+    @StateObject private var auth = AuthSessionManager()
     @Environment(\.webAuthenticationSession) private var browser
+    @State private var message = ""
+    @State private var progress: String?
+    private enum StoreAction { case restore, signOut }
+    @State private var restoreFailed = false
+    private var retry: StoreAction? {
+        if auth.needsClear { return .signOut }
+        return restoreFailed ? .restore : nil
+    }
     private let notConfigured = "Sign-in is not configured for this build."
+    #if targetEnvironment(simulator) && SAUNAWISE_UI_TESTS
+    @State private var testDashboard = ProcessInfo.processInfo.arguments.contains("-ui-test-dashboard")
+    #endif
+
+    private var profile: WelcomeProfile? {
+        #if targetEnvironment(simulator) && SAUNAWISE_UI_TESTS
+        if testDashboard { return .guest }
+        #endif
+        return auth.session.map { .signedIn($0, hostedSummaries: CloudSummary.configured?.local == false) }
+    }
+
+    @MainActor private func updateStore(_ action: StoreAction) async {
+        guard progress == nil else { return }
+        progress = action == .restore ? "Restoring login…" : "Signing out…"
+        defer { progress = nil }
+        message = ""
+        do {
+            switch action {
+            case .restore:
+                #if targetEnvironment(simulator) && SAUNAWISE_UI_TESTS
+                // Seed only the isolated test project. Subsequent launches use the real Keychain.
+                if auth.provider?.endpoint.host == "auth-ui.example.test",
+                   let value = ProcessInfo.processInfo.environment["SAUNAWISE_TEST_USER"],
+                   let id = UUID(uuidString: value) {
+                    let testSession = AuthSession(userID: id, accessToken: UUID().uuidString,
+                                                  refreshToken: UUID().uuidString, expiresAt: Date().addingTimeInterval(3600),
+                                                  email: nil, displayName: nil, provider: .google)
+                    try await auth.signIn(testSession)
+                }
+                #endif
+                try await auth.restore()
+                if auth.provider == nil { message = notConfigured }
+            case .signOut:
+                #if targetEnvironment(simulator) && SAUNAWISE_UI_TESTS
+                if testDashboard {
+                    testDashboard = false
+                    return
+                }
+                #endif
+                try await auth.signOut()
+            }
+            restoreFailed = false
+        } catch {
+            restoreFailed = action == .restore
+            message = action == .restore
+                ? "Couldn’t read your saved login. Unlock your iPhone and try again."
+                : "Couldn’t remove your saved login. Unlock your iPhone and try again."
+        }
+    }
+    #else
+    @State private var profile: WelcomeProfile?
     #endif
 
     var body: some View {
         Group {
             if ready, let profile {
                 Dashboard(account: profile.account) {
-                    message = ""
+                    #if os(iOS)
+                    Task { await updateStore(.signOut) }
+                    #else
                     self.profile = nil
+                    #endif
                 }.id(profile.account)
                 #if os(iOS)
                 .environment(\.summaryAccess, profile.summaryAccess)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if let warning = auth.message {
+                        Text(warning).font(.footnote).padding(8).background(Color.swSurface)
+                    }
+                }
                 #endif
             } else {
                 splash
                     .task {
                         guard !ready else { return }
                         withAnimation(reduceMotion ? nil : .easeOut(duration: 1.3)) { animate = true }
+                        #if os(iOS)
+                        if profile == nil { await updateStore(.restore) }
+                        if profile != nil {
+                            ready = true
+                            return
+                        }
+                        #endif
                         if !reduceMotion { try? await Task.sleep(for: .seconds(1.5)) }
                         guard !Task.isCancelled else { return }
                         #if os(watchOS)
                         profile = .guest
-                        #else
-                        #if targetEnvironment(simulator) && SAUNAWISE_UI_TESTS
-                        if ProcessInfo.processInfo.arguments.contains("-ui-test-dashboard") {
-                            profile = .guest
-                        }
-                        #endif
-                        if ProviderSignIn() == nil { message = notConfigured }
                         #endif
                         ready = true
                     }
             }
         }.preferredColorScheme(.dark)
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { GuestTransfer.shared.start() }
+            guard phase == .active else { return }
+            GuestTransfer.shared.start()
+            #if os(iOS)
+            if let retry { Task { await updateStore(retry) } }
+            #endif
         }
+        #if os(iOS)
+        .task(id: scenePhase == .active && auth.session != nil) {
+            guard scenePhase == .active, auth.session != nil else { return }
+            await auth.maintainSession()
+        }
+        #endif
     }
 
     #if os(watchOS)
@@ -126,16 +209,23 @@ struct Welcome: View {
                             .frame(maxWidth: 320)
                             .padding(.top, 12)
                         VStack(spacing: 12) {
-                            ForEach(ProviderSignIn.Provider.allCases, id: \.self) { provider in
-                                providerButton(provider)
+                            if let retry {
+                                Button("Try again") { Task { await updateStore(retry) } }
+                                if retry == .restore {
+                                    Button("Sign out", role: .destructive) { Task { await updateStore(.signOut) } }
+                                }
+                            } else {
+                                ForEach(ProviderSignIn.Provider.allCases, id: \.self) { provider in
+                                    providerButton(provider)
+                                }
                             }
                         }
-                        .disabled(busy)
+                        .disabled(progress != nil)
                         .padding(.top, 36)
-                        if busy {
-                            ProgressView("Signing in…").padding(.top, 18)
-                        } else if !message.isEmpty {
-                            Text(message).font(.footnote).foregroundStyle(.secondary).padding(.top, 18)
+                        if let progress {
+                            ProgressView(progress).padding(.top, 18)
+                        } else if let reason = message.isEmpty ? auth.message : message {
+                            Text(reason).font(.footnote).foregroundStyle(.secondary).padding(.top, 18)
                         }
                         Label("Your journal stays on this iPhone.", systemImage: "lock.fill")
                             .font(.footnote).foregroundStyle(.secondary).padding(.top, 20)
@@ -180,22 +270,27 @@ struct Welcome: View {
     }
 
     @MainActor private func signIn(_ provider: ProviderSignIn.Provider) async {
-        guard !busy, profile == nil else { return }
-        guard let request = ProviderSignIn() else {
+        guard progress == nil, profile == nil else { return }
+        guard let request = auth.provider else {
             message = notConfigured
             return
         }
-        busy = true
+        progress = "Signing in…"
         message = ""
-        defer { busy = false }
+        defer { progress = nil }
         do {
-            let hostedSummaries = CloudSummary.configured?.local == false
-            let selected = try await request.signIn(provider, hostedSummaries: hostedSummaries) { url in
-                try await browser.authenticate(using: url, callbackURLScheme: ProviderSignIn.scheme,
-                                               preferredBrowserSession: .ephemeral)
+            let selected = try await request.signIn(provider) { url in
+                try await callback.authenticate {
+                    try await self.browser.authenticate(using: url, callbackURLScheme: ProviderSignIn.scheme,
+                                                        preferredBrowserSession: .ephemeral)
+                }
             }
             guard profile == nil else { return }
-            profile = selected
+            do {
+                try await auth.signIn(selected)
+            } catch {
+                message = "Couldn’t save your login in Keychain. Unlock your iPhone and try again."
+            }
         } catch {
             message = ProviderSignIn.message(for: error)
         }
@@ -205,12 +300,58 @@ struct Welcome: View {
 #endif
 
 #if os(iOS) || os(macOS)
+// Both the browser and the app can receive the same redirect. The first delivery
+// resumes the original sign-in task, which owns that attempt's only PKCE verifier.
+@MainActor final class SignInCallback {
+    private var pending: AsyncThrowingStream<URL, Error>.Continuation?
+
+    func open(_ url: URL) {
+        guard let pending, ProviderSignIn.redirectParts(url) != nil else { return }
+        pending.yield(url)
+        pending.finish()
+    }
+
+    func authenticate(_ browse: @escaping @MainActor () async throws -> URL) async throws -> URL {
+        guard pending == nil else { throw ProviderSignIn.Failure.busy }
+        try Task.checkCancellation()
+        let (stream, continuation) = AsyncThrowingStream<URL, Error>.makeStream()
+        pending = continuation
+        let browser = Task {
+            do {
+                try Task.checkCancellation()
+                continuation.yield(try await browse())
+                continuation.finish()
+            } catch {
+                // An app-routed URL may arrive just after the web sheet dismisses.
+                if ProviderSignIn.isCancellation(error) {
+                    try? await Task.sleep(for: .seconds(1))
+                }
+                continuation.finish(throwing: error)
+            }
+        }
+        defer {
+            pending = nil
+            browser.cancel()
+            continuation.finish()
+        }
+        for try await url in stream { return url }
+        throw CancellationError()
+    }
+}
+
 struct ProviderSignIn {
-    enum Provider: String, CaseIterable { case google, apple }
-    enum Failure: Error { case disabled(Provider), callback }
+    enum Provider: String, CaseIterable, Codable { case google, apple }
+    enum Failure: Error {
+        case disabled(Provider), busy, settings(Int)
+        case callbackAddress, missingCode, invalidCode, implicitToken, denied, providerError
+        case server(Int, String?), exchangeNetwork, invalidSession
+    }
     static let scheme = "codes.rtmav.saunawise"
     static let redirect = scheme + "://login"
-    private let endpoint: URL
+    static let revokedCodes: Set<String> = [
+        "invalid_grant", "refresh_token_already_used", "refresh_token_not_found", "session_expired", "session_not_found"
+    ]
+    let endpoint: URL
     private let key: String
 
     init?() {
@@ -242,7 +383,7 @@ struct ProviderSignIn {
         }
     }
 
-    private static let transport: URLSession = {
+    static let transport: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
@@ -250,7 +391,7 @@ struct ProviderSignIn {
         return URLSession(configuration: config)
     }()
 
-    private func send(_ url: URL, body: [String: String]? = nil, session: URLSession) async throws -> Data {
+    func send(_ url: URL, body: [String: String]? = nil, session: URLSession) async throws -> Data {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.httpShouldHandleCookies = false
         request.setValue(key, forHTTPHeaderField: "apikey")
@@ -261,9 +402,15 @@ struct ProviderSignIn {
         }
         let (data, response) = try await session.data(for: request, delegate: NoRedirect())
         guard let status = (response as? HTTPURLResponse)?.statusCode else { throw URLError(.badServerResponse) }
-        // Bad verifier, used code or expired flow. The user needs a new browser attempt.
-        if body != nil, [400, 404, 422].contains(status) { throw Failure.callback }
-        guard status == 200 else { throw URLError(.badServerResponse) }
+        guard status == 200 else {
+            guard body != nil else { throw Failure.settings(status) }
+            // Never propagate server text, which may contain credentials or personal data.
+            let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let codes = ["error_code", "error", "code"].compactMap { fields?[$0] as? String }
+            let code = codes.first(where: Self.revokedCodes.contains)
+                ?? codes.first { ["flow_state_expired", "flow_state_not_found", "bad_code_verifier"].contains($0) }
+            throw Failure.server(status, code)
+        }
         return data
     }
 
@@ -274,29 +421,59 @@ struct ProviderSignIn {
 
     // A retry always starts at settings with a fresh verifier, even for the same provider.
     @MainActor
-    func signIn(_ provider: Provider, hostedSummaries: Bool, session: URLSession = Self.transport,
-                authenticate: (URL) async throws -> URL) async throws -> WelcomeProfile {
+    func signIn(_ provider: Provider, session: URLSession = Self.transport,
+                authenticate: (URL) async throws -> URL) async throws -> AuthSession {
         try Task.checkCancellation()
         let verifier = Self.base64URL(Data((0..<32).map { _ in UInt8.random(in: 0...255) }))
         let url = try await authorization(provider, verifier: verifier, session: session)
         try Task.checkCancellation()
         let callback = try await authenticate(url)
         try Task.checkCancellation()
-        let login = try await exchange(callback, verifier: verifier, session: session)
+        let login = try await exchange(callback, provider: provider, verifier: verifier, session: session)
         try Task.checkCancellation()
-        return WelcomeProfile(account: login.user.id.uuidString, summaryAccess: hostedSummaries ? login.accessToken : nil)
+        return login
+    }
+
+    static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled ||
+            (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
     }
 
     static func message(for error: Error) -> String {
-        if error is CancellationError || (error as? URLError)?.code == .cancelled ||
-            (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
-            return "Sign-in canceled. Try again."
-        }
+        if isCancellation(error) { return "Sign-in canceled. Try again." }
         switch error {
         case Failure.disabled(let provider):
             return "\(provider.rawValue.capitalized) sign-in is not enabled for this app yet. Try the other sign-in option."
-        case Failure.callback:
-            return "Sign-in was unsuccessful. Try again."
+        case Failure.busy:
+            return "A sign-in is already in progress."
+        case Failure.settings(let status):
+            return "Could not load sign-in settings (HTTP \(status)). Try again."
+        case Failure.callbackAddress:
+            return "Unexpected sign-in return address. Try again."
+        case Failure.missingCode:
+            return "The sign-in response was missing a code. Try again."
+        case Failure.invalidCode:
+            return "The sign-in response contained an invalid or duplicate code. Try again."
+        case Failure.implicitToken:
+            return "Unexpected sign-in token in the return link. Try again."
+        case Failure.denied:
+            return "Sign-in permission was denied. Try again."
+        case Failure.providerError:
+            return "The sign-in provider returned an error. Try again."
+        case Failure.server(_, "bad_code_verifier"):
+            return "The sign-in code didn’t match this attempt. Try again."
+        case Failure.server(_, "flow_state_expired"), Failure.server(_, "flow_state_not_found"):
+            return "The sign-in code expired or was already used. Try again."
+        case Failure.server(_, "invalid_grant"):
+            return "The server rejected this sign-in code. Try again."
+        case Failure.server(let status, _):
+            return "Sign-in token exchange failed (HTTP \(status)). Try again."
+        case Failure.exchangeNetwork:
+            return "Could not exchange the sign-in code. Check your connection and try again."
+        case Failure.invalidSession:
+            return "The sign-in server returned an invalid session. Try again."
+        case is ASWebAuthenticationSessionError:
+            return "Could not open the sign-in browser. Try again."
         default:
             return "Could not sign in. Check your connection and try again."
         }
@@ -316,33 +493,45 @@ struct ProviderSignIn {
         ])
     }
 
-    private struct Login: Decodable {
-        struct User: Decodable {
-            let id: UUID
-            let isAnonymous: Bool?
+    static func redirectParts(_ url: URL) -> URLComponents? {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == scheme, parts.percentEncodedHost?.lowercased() == "login",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              parts.percentEncodedPath.isEmpty || parts.percentEncodedPath == "/" else { return nil }
+        return parts
+    }
+
+    static func callbackCode(_ url: URL) throws -> String {
+        guard let parts = redirectParts(url) else { throw Failure.callbackAddress }
+        var items = parts.queryItems ?? []
+        if let fragment = parts.percentEncodedFragment, !fragment.isEmpty {
+            let query = fragment.hasPrefix("?") ? fragment : "?" + fragment
+            items += URLComponents(string: query)?.queryItems ?? []
         }
-        let user: User
-        let accessToken: String
+        if items.contains(where: { $0.name == "error" && $0.value == "access_denied" }) { throw Failure.denied }
+        if items.contains(where: { ["error", "error_description", "error_code"].contains($0.name) }) {
+            throw Failure.providerError
+        }
+        let tokens = ["access_token", "refresh_token", "id_token", "provider_token", "provider_refresh_token"]
+        if items.contains(where: { tokens.contains($0.name) }) { throw Failure.implicitToken }
+        let codes = items.filter { $0.name == "code" }
+        guard !codes.isEmpty else { throw Failure.missingCode }
+        guard codes.count == 1, let code = codes[0].value, !code.isEmpty,
+              code.utf8.allSatisfy({ (0x21...0x7E).contains($0) }) else { throw Failure.invalidCode }
+        return code
     }
 
-    private static func isVisibleASCII(_ value: String) -> Bool {
-        !value.isEmpty && value.utf8.allSatisfy { (0x21...0x7E).contains($0) }
-    }
-
-    private func exchange(_ callback: URL, verifier: String, session: URLSession) async throws -> Login {
-        // One query code on the exact registered URL. Never exchange error or implicit-flow returns.
-        guard var parts = URLComponents(url: callback, resolvingAgainstBaseURL: false),
-              let items = parts.queryItems, items.count == 1, items[0].name == "code",
-              let code = items[0].value, Self.isVisibleASCII(code)
-        else { throw Failure.callback }
-        parts.query = nil
-        guard parts.string == Self.redirect else { throw Failure.callback }
+    private func exchange(_ callback: URL, provider: Provider, verifier: String, session: URLSession) async throws -> AuthSession {
+        let code = try Self.callbackCode(callback)
         let url = endpoint.appending(path: "token").appending(queryItems: [URLQueryItem(name: "grant_type", value: "pkce")])
-        let data = try await send(url, body: ["auth_code": code, "code_verifier": verifier], session: session)
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard let login = try? decoder.decode(Login.self, from: data), login.user.isAnonymous != true,
-              Self.isVisibleASCII(login.accessToken) else { throw Failure.callback }
+        let data: Data
+        do {
+            data = try await send(url, body: ["auth_code": code, "code_verifier": verifier], session: session)
+        } catch {
+            if error is Failure || Self.isCancellation(error) { throw error }
+            throw Failure.exchangeNetwork
+        }
+        guard let login = try? AuthSession.decode(data, provider: provider) else { throw Failure.invalidSession }
         return login
     }
 }

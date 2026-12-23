@@ -36,7 +36,9 @@ if [ "$suite" = all ] || [ "$suite" = handoff ]; then
     "$work/check"
 fi
 if [ "$suite" = all ] || [ "$suite" = auth ]; then
-    compile Apple/Welcome.swift tests/auth.swift
+    compile Apple/Welcome.swift Apple/AuthSession.swift tests/auth.swift
+    "$work/check"
+    compile Apple/Welcome.swift Apple/AuthSession.swift tests/auth-session.swift
     "$work/check"
 fi
 if [ "$suite" = all ] || [ "$suite" = ai ]; then

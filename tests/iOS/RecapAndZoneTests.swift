@@ -1,6 +1,57 @@
 import XCTest
 
 final class RecapAndZoneTests: XCTestCase {
+    @MainActor func testKeychainRelaunchAndSignOut() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment = [
+            "SUPABASE_URL": "https://auth-ui.example.test",
+            "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_" + UUID().uuidString,
+            "SAUNAWISE_TEST_USER": UUID().uuidString
+        ]
+        app.launch()
+        let firstStep = app.staticTexts["Make SaunaWise yours"]
+        XCTAssertTrue(firstStep.waitForExistence(timeout: 15))
+        let age = app.textFields.element(boundBy: 0)
+        let weight = app.textFields.element(boundBy: 1)
+        age.tap()
+        age.typeText("35")
+        weight.tap()
+        weight.typeText("165")
+        if app.buttons["Done"].exists { app.buttons["Done"].tap() }
+        let next = app.buttons["Continue"]
+        if !next.isHittable { app.swipeUp() }
+        next.tap()
+        let celsius = app.buttons["°C"]
+        XCTAssertTrue(celsius.waitForExistence(timeout: 5))
+        celsius.tap()
+        let save = app.buttons["Save preferences"]
+        if !save.isHittable { app.swipeUp() }
+        save.tap()
+        let home = app.tabBars.buttons["Home"]
+        XCTAssertTrue(home.waitForExistence(timeout: 5))
+
+        // A clean launch with no seeded identity must open the same onboarded journal.
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "SAUNAWISE_TEST_USER")
+        app.launch()
+        XCTAssertTrue(home.waitForExistence(timeout: 15))
+        XCTAssertFalse(firstStep.exists)
+        app.buttons["Profile"].tap()
+        app.buttons["Sign out"].tap()
+        let google = app.buttons["Continue with Google"]
+        XCTAssertTrue(google.waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(google.waitForExistence(timeout: 15))
+        XCTAssertFalse(home.exists)
+        #else
+        throw XCTSkip("Use a fresh simulator for the synthetic Keychain login.")
+        #endif
+    }
+
     @MainActor func testLegacyGuestPreferenceStillRequiresSignIn() throws {
         #if targetEnvironment(simulator)
         let app = XCUIApplication()
