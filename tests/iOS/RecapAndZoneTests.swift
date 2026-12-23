@@ -1,10 +1,31 @@
 import XCTest
 
 final class RecapAndZoneTests: XCTestCase {
+    @MainActor func testLegacyGuestPreferenceStillRequiresSignIn() throws {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        // Supply the old AppStorage value without opting in to the test dashboard.
+        app.launchArguments = ["-guest", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Continue with Google"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Continue with Apple"].exists)
+        XCTAssertFalse(app.buttons["Continue as guest"].exists)
+        #else
+        throw XCTSkip("Use a simulator for the legacy preference check.")
+        #endif
+    }
+
+    @MainActor private func dashboardApp() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-test-dashboard", "-onboarded", "YES", "-unit", "C",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        return app
+    }
+
     @MainActor func testGuestTimerRecovery() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
-        let app = XCUIApplication()
+        let app = dashboardApp()
         // Supply a pending Start as a data-valued launch default. A simulator
         // has no original Watch, so the normal status check cannot unlock it.
         let fixture = """
@@ -14,9 +35,7 @@ final class RecapAndZoneTests: XCTestCase {
         "issuedAt":800000000,"action":{"start":{"_0":"Sauna"}}}}}
         """
         let encoded = fixture.utf8.map { String(format: "%02x", $0) }.joined()
-        app.launchArguments = ["-guest", "YES", "-onboarded", "YES", "-unit", "C",
-                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
-                               "-journal.v1", "<\(encoded)>"]
+        app.launchArguments += ["-journal.v1", "<\(encoded)>"]
         app.launch()
         let disconnect = app.buttons["Disconnect Watch timer"]
         XCTAssertTrue(disconnect.waitForExistence(timeout: 15))
@@ -37,17 +56,10 @@ final class RecapAndZoneTests: XCTestCase {
         #endif
     }
 
-    @MainActor private func guestApp() -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = ["-guest", "YES", "-onboarded", "YES", "-unit", "C",
-                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        return app
-    }
-
     @MainActor func testLocalTimerRestoresPausedStage() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
-        let app = guestApp()
+        let app = dashboardApp()
         app.launchArguments += ["-rounds", "1"]
         app.launch()
         let start = app.tabBars.buttons["Start"]
@@ -83,7 +95,7 @@ final class RecapAndZoneTests: XCTestCase {
     @MainActor func testGuestZonesAndSummaryChoices() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
-        let app = guestApp()
+        let app = dashboardApp()
         func launchStart() {
             app.launch()
             let start = app.tabBars.buttons["Start"]

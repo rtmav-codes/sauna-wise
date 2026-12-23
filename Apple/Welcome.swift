@@ -14,15 +14,29 @@ struct WelcomeProfile {
 #if os(iOS) || os(watchOS)
 import SwiftUI
 
+// The three curves in web/public/steam.svg, cropped to the stroke bounds.
+private struct SteamMark: Shape {
+    func path(in rect: CGRect) -> Path {
+        var steam = Path()
+        steam.move(to: CGPoint(x: 29, y: 29))
+        steam.addCurve(to: CGPoint(x: 26, y: 71), control1: CGPoint(x: 14, y: 48), control2: CGPoint(x: 41, y: 52))
+        steam.move(to: CGPoint(x: 53, y: 20))
+        steam.addCurve(to: CGPoint(x: 47, y: 80), control1: CGPoint(x: 33, y: 46), control2: CGPoint(x: 67, y: 54))
+        steam.move(to: CGPoint(x: 74, y: 29))
+        steam.addCurve(to: CGPoint(x: 71, y: 71), control1: CGPoint(x: 59, y: 48), control2: CGPoint(x: 86, y: 52))
+        let scale = min(rect.width, rect.height) / 70
+        let transform = CGAffineTransform(translationX: rect.midX, y: rect.midY)
+            .scaledBy(x: scale, y: scale).translatedBy(x: -50, y: -50)
+        return steam.strokedPath(StrokeStyle(lineWidth: 10, lineCap: .round)).applying(transform)
+    }
+}
+
 struct Welcome: View {
     #if os(watchOS)
     private let accent = Color.watchIce
-    #else
-    private let accent = Color.orange
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("guest") private var guest = false
     @State private var profile: WelcomeProfile?
     @State private var ready = false
     @State private var animate = false
@@ -30,13 +44,13 @@ struct Welcome: View {
     @State private var busy = false
     #if os(iOS)
     @Environment(\.webAuthenticationSession) private var browser
+    private let notConfigured = "Sign-in is not configured for this build."
     #endif
 
     var body: some View {
         Group {
             if ready, let profile {
                 Dashboard(account: profile.account) {
-                    guest = false
                     message = ""
                     self.profile = nil
                 }.id(profile.account)
@@ -44,50 +58,24 @@ struct Welcome: View {
                 .environment(\.summaryAccess, profile.summaryAccess)
                 #endif
             } else {
-                ScrollView {
-                    VStack(spacing: 16) {
-                        Image(systemName: "water.waves")
-                            .font(.largeTitle.bold()).foregroundStyle(accent)
-                            .padding(20).background(accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 24))
-                            .overlay { Circle().stroke(accent.opacity(animate ? 0 : 0.7)).scaleEffect(animate ? 2 : 1) }
-                            .scaleEffect(animate ? 1 : 0.7)
-                        Text("SaunaWise").font(.title.bold())
-                        #if os(iOS)
-                        Text("Track sauna, steam and ice bath sessions. See how your routine changes over time.")
-                            .multilineTextAlignment(.center).foregroundStyle(.secondary)
-                        Text("Your journal stays on this iPhone, even when you sign in.")
-                            .font(.footnote).multilineTextAlignment(.center).foregroundStyle(.secondary)
-                        if ready {
-                            ForEach(ProviderSignIn.Provider.allCases, id: \.self) { provider in
-                                Button { Task { await signIn(provider) } } label: {
-                                    Text("Continue with " + provider.rawValue.capitalized).frame(maxWidth: .infinity).padding(6)
-                                }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
-                            }
-                            Button("Continue as guest") { guest = true; profile = .guest }.tint(.orange)
-                            if busy { ProgressView("Signing in…") }
-                            Text(message).foregroundStyle(.secondary).font(.footnote).multilineTextAlignment(.center)
+                splash
+                    .task {
+                        guard !ready else { return }
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 1.3)) { animate = true }
+                        if !reduceMotion { try? await Task.sleep(for: .seconds(1.5)) }
+                        guard !Task.isCancelled else { return }
+                        #if os(watchOS)
+                        profile = .guest
+                        #else
+                        #if targetEnvironment(simulator) && SAUNAWISE_UI_TESTS
+                        if ProcessInfo.processInfo.arguments.contains("-ui-test-dashboard") {
+                            profile = .guest
                         }
                         #endif
+                        if ProviderSignIn() == nil { message = notConfigured }
+                        #endif
+                        ready = true
                     }
-                    .disabled(busy)
-                    #if os(iOS)
-                    .padding(.top, 100).padding(26)
-                    #endif
-                }
-                .background(RadialGradient(colors: [accent.opacity(0.15), .black], center: .top, startRadius: 0, endRadius: 480))
-                .task {
-                    guard !ready else { return }
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 1.3)) { animate = true }
-                    if !reduceMotion { try? await Task.sleep(for: .seconds(1.5)) }
-                    guard !Task.isCancelled else { return }
-                    #if os(watchOS)
-                    profile = .guest
-                    #else
-                    if guest { profile = .guest }
-                    if ProviderSignIn() == nil { message = "Local preview · Provider sign-in needs configuration." }
-                    #endif
-                    ready = true
-                }
             }
         }.preferredColorScheme(.dark)
         .onChange(of: scenePhase) { _, phase in
@@ -95,11 +83,106 @@ struct Welcome: View {
         }
     }
 
-    #if os(iOS)
+    #if os(watchOS)
+    private var splash: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                SteamMark().fill(accent).frame(width: 36, height: 36)
+                    .padding(20).background(accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 24))
+                    .overlay { Circle().stroke(accent.opacity(animate ? 0 : 0.7)).scaleEffect(animate ? 2 : 1) }
+                    .scaleEffect(animate ? 1 : 0.7)
+                Text("SaunaWise").font(.title.bold())
+            }
+            .disabled(busy)
+        }
+        .background(RadialGradient(colors: [accent.opacity(0.15), .black], center: .top, startRadius: 0, endRadius: 480))
+    }
+    #else
+    private var splash: some View {
+        GeometryReader { page in
+            ScrollView {
+                VStack(spacing: 0) {
+                    SteamMark()
+                        .fill(LinearGradient(colors: [
+                            Color(red: 1, green: 171/255, blue: 81/255),
+                            .swHeat, Color(red: 1, green: 82/255, blue: 28/255)
+                        ], startPoint: .top, endPoint: .bottom))
+                        .frame(width: 92, height: 92)
+                        .background {
+                            RadialGradient(colors: [.swHeat.opacity(0.19), .swHeat.opacity(0.055), .clear],
+                                           center: .center, startRadius: 0, endRadius: 205)
+                                .frame(width: 410, height: 410)
+                        }
+                        .scaleEffect(animate ? 1 : 0.88)
+                        .accessibilityHidden(true)
+                    Text("SaunaWise")
+                        .font(.largeTitle.weight(.heavy)).tracking(-1.3)
+                        .lineLimit(1).minimumScaleFactor(0.55)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 18)
+                    if ready {
+                        Text("Track sauna, steam and ice bath sessions. See how your routine changes over time.")
+                            .foregroundStyle(.secondary).lineSpacing(3)
+                            .frame(maxWidth: 320)
+                            .padding(.top, 12)
+                        VStack(spacing: 12) {
+                            ForEach(ProviderSignIn.Provider.allCases, id: \.self) { provider in
+                                providerButton(provider)
+                            }
+                        }
+                        .disabled(busy)
+                        .padding(.top, 36)
+                        if busy {
+                            ProgressView("Signing in…").padding(.top, 18)
+                        } else if !message.isEmpty {
+                            Text(message).font(.footnote).foregroundStyle(.secondary).padding(.top, 18)
+                        }
+                        Label("Your journal stays on this iPhone.", systemImage: "lock.fill")
+                            .font(.footnote).foregroundStyle(.secondary).padding(.top, 20)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 380)
+                .padding(.horizontal, 28).padding(.vertical, 32)
+                .frame(maxWidth: .infinity, minHeight: page.size.height)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: ready)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .background(Color.black.ignoresSafeArea())
+    }
+
+    private func providerButton(_ provider: ProviderSignIn.Provider) -> some View {
+        let google = provider == .google
+        let title = google ? "Continue with Google" : "Continue with Apple"
+        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+        return Button { Task { await signIn(provider) } } label: {
+            HStack(spacing: 12) {
+                Group {
+                    if google {
+                        Image("GoogleMark").renderingMode(.original).resizable().scaledToFit()
+                    } else {
+                        Image(systemName: "apple.logo").font(.system(size: 22))
+                    }
+                }
+                .frame(width: 21, height: 21).accessibilityHidden(true)
+                Text(title).font(.headline)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .foregroundStyle(google ? Color.black : .white)
+            .background(google ? Color.white : .swSurface, in: shape)
+            .overlay { shape.strokeBorder(.white.opacity(0.28), lineWidth: 1) }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
     @MainActor private func signIn(_ provider: ProviderSignIn.Provider) async {
         guard !busy, profile == nil else { return }
         guard let request = ProviderSignIn() else {
-            message = "Sign-in is not configured. Continue as guest to save sessions locally."
+            message = notConfigured
             return
         }
         busy = true
@@ -112,7 +195,6 @@ struct Welcome: View {
                                                preferredBrowserSession: .ephemeral)
             }
             guard profile == nil else { return }
-            guest = false
             profile = selected
         } catch {
             message = ProviderSignIn.message(for: error)
@@ -125,20 +207,26 @@ struct Welcome: View {
 #if os(iOS) || os(macOS)
 struct ProviderSignIn {
     enum Provider: String, CaseIterable { case google, apple }
-    enum Failure: Error { case disabled, callback }
+    enum Failure: Error { case disabled(Provider), callback }
     static let scheme = "codes.rtmav.saunawise"
     static let redirect = scheme + "://login"
     private let endpoint: URL
     private let key: String
 
-    init?(environment: [String: String] = ProcessInfo.processInfo.environment) {
-        let trim = CharacterSet.whitespacesAndNewlines
-        guard let raw = environment["SUPABASE_URL"]?.trimmingCharacters(in: trim),
+    init?() {
+        self.init(environment: ProcessInfo.processInfo.environment, bundleInfo: Bundle.main.infoDictionary ?? [:])
+    }
+
+    init?(environment: [String: String], bundleInfo: [String: Any] = [:]) {
+        func setting(_ name: String) -> String? {
+            (environment[name] ?? bundleInfo[name] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let raw = setting("SUPABASE_URL"),
               let url = URL(string: raw, encodingInvalidCharacters: false),
               url.scheme == "https", let host = url.host, !host.isEmpty,
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
               url.path.isEmpty || url.path == "/",
-              let key = environment["SUPABASE_PUBLISHABLE_KEY"]?.trimmingCharacters(in: trim),
+              let key = setting("SUPABASE_PUBLISHABLE_KEY"),
               key.range(of: "^sb_publishable_[A-Za-z0-9_-]+$", options: .regularExpression) != nil
         else { return nil }
         endpoint = url.appending(path: "auth/v1")
@@ -202,15 +290,15 @@ struct ProviderSignIn {
     static func message(for error: Error) -> String {
         if error is CancellationError || (error as? URLError)?.code == .cancelled ||
             (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
-            return "Sign-in canceled. Try again or continue as guest."
+            return "Sign-in canceled. Try again."
         }
         switch error {
-        case Failure.disabled:
-            return "This provider is not enabled. Try another option or continue as guest."
+        case Failure.disabled(let provider):
+            return "\(provider.rawValue.capitalized) sign-in is not enabled for this app yet. Try the other sign-in option."
         case Failure.callback:
-            return "Sign-in was unsuccessful. Try again or continue as guest."
+            return "Sign-in was unsuccessful. Try again."
         default:
-            return "Could not sign in. Check your connection and try again or continue as guest."
+            return "Could not sign in. Check your connection and try again."
         }
     }
 
@@ -218,7 +306,7 @@ struct ProviderSignIn {
         struct Settings: Decodable { let external: [String: Bool] }
         let data = try await send(endpoint.appending(path: "settings"), session: session)
         let settings = try JSONDecoder().decode(Settings.self, from: data)
-        guard settings.external[provider.rawValue] == true else { throw Failure.disabled }
+        guard settings.external[provider.rawValue] == true else { throw Failure.disabled(provider) }
         let challenge = Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
         return endpoint.appending(path: "authorize").appending(queryItems: [
             URLQueryItem(name: "provider", value: provider.rawValue),

@@ -29,11 +29,19 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: codes.rtmav.SaunaWise
         TARGETED_DEVICE_FAMILY: "1"
+        # The pinned CLiteRTLM framework ships only an arm64 simulator slice.
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "$(inherited) x86_64"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
     dependencies:
       - target: SaunaWiseWatch
       - package: GemmaRuntime
+    postBuildScripts:
+      - name: Embed Provider Configuration
+        script: 'sh "$SRCROOT/scripts/embed-provider-config.sh"'
+        inputFiles: ["$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)"]
+        basedOnDependencyAnalysis: false
+        showEnvVars: false
   SaunaWiseWatch:
     type: application
     platform: watchOS

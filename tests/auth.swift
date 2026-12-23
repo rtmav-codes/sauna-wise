@@ -75,7 +75,23 @@ private final class AuthStub: URLProtocol {
         }
         precondition(make(origin, key: "") == nil && make(origin, key: "wrong") == nil)
         let login = make(" \(origin)/ ")!
+        let bundled = ["SUPABASE_URL": origin, "SUPABASE_PUBLISHABLE_KEY": AuthStub.key]
+        let standalone = ProviderSignIn(environment: [:], bundleInfo: bundled)!
+        precondition(ProviderSignIn(environment: [:]) == nil)
+        precondition(ProviderSignIn(environment: ["SUPABASE_URL": ""], bundleInfo: bundled) == nil)
+        precondition(ProviderSignIn(environment: ["SUPABASE_PUBLISHABLE_KEY": "wrong"], bundleInfo: bundled) == nil)
+        precondition(ProviderSignIn(environment: ["SUPABASE_URL": origin],
+                                    bundleInfo: ["SUPABASE_PUBLISHABLE_KEY": AuthStub.key]) != nil)
+        precondition(ProviderSignIn(environment: ["SUPABASE_PUBLISHABLE_KEY": AuthStub.key],
+                                    bundleInfo: ["SUPABASE_URL": origin + "/path"]) == nil)
+        precondition(ProviderSignIn(environment: ["SUPABASE_URL": origin],
+                                    bundleInfo: ["SUPABASE_PUBLISHABLE_KEY": "wrong"]) == nil)
         precondition(WelcomeProfile.guest.account.isEmpty && WelcomeProfile.guest.summaryAccess == nil)
+        let failures: [Error] = [CancellationError(), ProviderSignIn.Failure.disabled(.apple),
+                                 ProviderSignIn.Failure.callback, URLError(.notConnectedToInternet)]
+        for error in failures {
+            precondition(!ProviderSignIn.message(for: error).localizedCaseInsensitiveContains("guest"))
+        }
         precondition(ProviderSignIn.scheme == "codes.rtmav.saunawise")
 
         for invalid in ["other://login?code=x", "https://sauna-wise.vercel.app/?code=x",
@@ -91,11 +107,19 @@ private final class AuthStub: URLProtocol {
             } catch ProviderSignIn.Failure.callback {}
         }
 
-        AuthStub.settings(200, #"{"external":{"apple":false,"google":true}}"#)
-        do {
-            _ = try await login.signIn(.apple, hostedSummaries: true, session: session) { _ in fatalError("Opened browser") }
-            fatalError("Accepted disabled provider")
-        } catch ProviderSignIn.Failure.disabled {}
+        for provider in ProviderSignIn.Provider.allCases {
+            AuthStub.settings(200, #"{"external":{"apple":\#(provider != .apple),"google":\#(provider != .google)}}"#)
+            do {
+                _ = try await standalone.signIn(provider, hostedSummaries: true, session: session) { _ in
+                    fatalError("Opened browser")
+                }
+                fatalError("Accepted disabled provider")
+            } catch {
+                let message = ProviderSignIn.message(for: error)
+                precondition(message.contains("\(provider.rawValue.capitalized) sign-in is not enabled"))
+                precondition(message.contains("Try the other sign-in option"))
+            }
+        }
 
         // A browser may still deliver a callback after its enclosing task was canceled.
         AuthStub.settings()

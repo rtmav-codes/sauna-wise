@@ -86,18 +86,18 @@ Use the bare HTTPS origin from [Prepare Supabase](#prepare-supabase) and the sam
 
 - **Local web** — From the repo root with Node 22.12+ and pnpm, run `pnpm install --frozen-lockfile` once. Supply both web variables in the process environment or ignored `web/.env.local`. Start or restart `pnpm dev`. Open `http://127.0.0.1:4317/` with browser storage enabled.
 - **Production web** — In [Vercel project settings → Environment Variables](https://vercel.com/docs/environment-variables/managing-environment-variables), the build owner sets both web variables for **Production**. Changes take effect on a new production build. [Vite embeds them in the browser bundle](https://vite.dev/guide/env-and-mode). Check access to `https://sauna-wise.vercel.app/` separately from SaunaWise sign-in.
-- **iPhone** — Open `SaunaWise.xcodeproj`. Duplicate **SaunaWise** or **SaunaWiseTimer** as an unshared local scheme. Enable both iPhone variables under **Edit Scheme → Run → Arguments → Environment Variables**. Launch from Xcode. Standalone launches do not inherit Run variables. The [web authentication session](https://developer.apple.com/documentation/authenticationservices/webauthenticationsession) handles the callback without shared scheme, bundle or URL type changes.
+- **iPhone** — Set the two iPhone variables in the build environment or put the corresponding `VITE_` values in the ignored `web/.env.local`. The [iOS build phase](../scripts/embed-provider-config.sh) looks up each missing value in that file and bundles the validated pair in the app’s `Info.plist`. Rebuild and reinstall after changes. Standalone launches from the Home Screen use the bundled settings. Xcode Run environment variables override them for that launch only. The [web authentication session](https://developer.apple.com/documentation/authenticationservices/webauthenticationsession) handles the callback.
 
 ## Test without accounts
 
-**Continue as guest** works with all four settings unset. With neither web value set, Google and Apple are disabled on the sign-in screen. The [Vite configuration](../web/vite.config.js) rejects partial settings, invalid publishable keys and private provider variable names before building. Guest journals stay local. Watch sessions go to the paired iPhone guest journal. Signing in never imports guest sessions.
+On the web, **Continue as guest** works with both web settings unset. In that case Google and Apple are disabled on the sign-in screen. The [Vite configuration](../web/vite.config.js) rejects partial settings, invalid publishable keys and private provider variable names before building. Guest journals stay local. Watch sessions go to the paired iPhone guest journal. Signing in never imports guest sessions.
 
 Run these checks from the repo root. All use local or simulated inputs. None proves live provider consent.
 
 | Command | What it verifies |
 | --- | --- |
 | `pnpm test:db` and `pnpm test:preflight` | [Disposable local PostgreSQL](SOCIAL_TEST.md#local-checks-without-accounts) verifies the migration, policies, fresh install check and post-install checks without contacting the hosted project. |
-| `pnpm check:providers` | [Offline format check](../scripts/check-provider-config.mjs). Absent pairs pass in guest mode. Incomplete, blank or malformed pairs fail. |
+| `pnpm check:providers` | [Offline format check](../scripts/check-provider-config.mjs). Absent pairs pass unless required. Incomplete, blank or malformed pairs fail. |
 | `node --test tests/provider-config.test.js` | [Synthetic settings and redaction tests](../tests/provider-config.test.js) with Node 22.12+. |
 | `pnpm test:auth` | Web SDK against intercepted responses in Chrome with dependencies installed. |
 | `pnpm test:swift auth` | iPhone requests and callback parsing with stubbed responses on a Mac with Xcode. |
@@ -110,10 +110,10 @@ Append `--web`, `--iphone` or `--both` to `pnpm check:providers` to require thos
 
 **Test each provider.** Try **Continue with Google** and **Continue with Apple** separately on local web, iPhone and the authorized production build. Use a Google test account and an [Apple Account with two-factor authentication](https://support.apple.com/en-us/102609). Use different verified emails for separate journals because [Supabase can link identities](https://supabase.com/docs/guides/auth/auth-identity-linking).
 
-1. Start signed out. Leave guest mode with **Profile → Settings → Sign out** on web or **Profile → Leave guest mode** on iPhone. Cancel once and verify you can retry. If a provider is disabled, check the project and provider toggle.
+1. Start signed out. On the web, leave guest mode with **Profile → Settings → Sign out**. Cancel once and verify you can retry. If the iPhone says a specific provider is disabled, check that provider’s toggle in Supabase.
 2. Retry and finish consent in the same browser or iPhone sheet. Check the expected provider under **Supabase → Authentication → Users**. Start over for an expired or reused code.
 3. **Web** — Expect the original root with the code removed. Save test preferences, wait for **Account synced** and reload to verify persistence. If sign-in succeeds but the journal fails to load, check the preflight, Data API and connectivity, then choose **Retry loading journal**.
-4. **iPhone** — Expect the sheet to close and the account's local journal to open. The callback accepts one query code and no other parameters, paths or fragments. Relaunch from Xcode and sign in again. [Hosted summaries](SUMMARIES.md) use an in-memory access token until sign-out or exit. iPhone discards refresh tokens.
+4. **iPhone** — Expect the sheet to close and the account's local journal to open. The callback accepts one query code and no other parameters, paths or fragments. Quit the app, relaunch from the Home Screen and sign in again. [Hosted summaries](SUMMARIES.md) use an in-memory access token until sign-out or exit. iPhone discards refresh tokens.
 5. Sign out and repeat for the other provider. Verify separate journals. Web uses [local sign-out](https://supabase.com/docs/guides/auth/signout). On iPhone use **Profile → Sign out**. Neither clears saved journals or signs you out of the provider.
 
 ## Handoff without secrets

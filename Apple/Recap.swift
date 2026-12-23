@@ -85,6 +85,58 @@ struct Recap: View {
 
     var body: some View {
         let analysis = RecapAnalysis(record: record, history: history, format: clock)
+        #if os(iOS)
+        Section {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    SWModeBadge(mode: record.mode)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(record.mode.rawValue).font(.title3.bold())
+                        Text(record.date.formatted(date: .abbreviated, time: .shortened))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 32) { metrics }
+                    VStack(alignment: .leading, spacing: 12) { metrics }
+                }
+                Divider()
+                Text("Session \(analysis.count) in this mode")
+                    .font(.subheadline.weight(.medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .swCard()
+            .swCardRow()
+        } header: {
+            Text("Session complete").swEyebrow()
+        }
+        if !record.splits.isEmpty {
+            Section("Stages") {
+                ForEach(record.splits.indices, id: \.self) { index in
+                    let start = index == 0 ? 0 : record.splits[index - 1]
+                    let mode: Mode = index.isMultiple(of: 2) ? .sauna : .ice
+                    LabeledContent {
+                        Text(clock(record.splits[index] - start))
+                            .font(.headline.monospacedDigit()).foregroundStyle(.primary)
+                    } label: {
+                        Label("\(index + 1) · \(mode.rawValue)", systemImage: mode.icon)
+                            .foregroundStyle(mode.color)
+                    }
+                }
+            }
+            .listRowBackground(Color.swSurface)
+        }
+        if let intervals = record.intervals {
+            Section { SessionPulse(intervals: intervals) }
+                .listRowBackground(Color.swSurface)
+        }
+        SummaryPanel(analysis: analysis).id(analysis)
+        Section {
+            Button("Return to main menu", action: done)
+                .buttonStyle(SWPrimaryButtonStyle())
+                .swCardRow()
+        }
+        #else
         Section("Session complete") {
             Label(record.mode.rawValue, systemImage: record.mode.icon).foregroundStyle(record.mode.color)
             Label(clock(record.saved), systemImage: "timer").font(.title2.monospacedDigit())
@@ -96,15 +148,29 @@ struct Recap: View {
                 Label(clock(record.splits[i]-start), systemImage: i.isMultiple(of: 2) ? "flame.fill" : "snowflake")
             }
         }
-        #if os(iOS)
-        SummaryPanel(analysis: analysis).id(analysis)
-        #else
         Section("Session analysis · Calculated") {
             Text(analysis.facts)
         }
-        #endif
         Button("Return to main menu", action: done)
+        #endif
     }
+
+    #if os(iOS)
+    @ViewBuilder private var metrics: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Duration").swEyebrow()
+            Text(clock(record.saved))
+                .font(.largeTitle.bold().monospacedDigit())
+                .foregroundStyle(record.mode.color)
+        }
+        if !record.temperature.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Temperature").swEyebrow()
+                Text(record.temperature).font(.largeTitle.bold().monospacedDigit())
+            }
+        }
+    }
+    #endif
 }
 #endif
 
@@ -132,22 +198,19 @@ struct WorkoutComposer: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            List {
                 Section {
-                    HStack(spacing: 14) {
-                        Image(systemName: item.mode.icon)
-                            .font(.title2)
-                            .foregroundStyle(item.mode.color)
-                            .frame(width: 50, height: 50)
-                            .background(item.mode.color.opacity(0.14), in: Circle())
-                        VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 12) {
+                        SWModeBadge(mode: item.mode)
+                        LabeledContent {
+                            Text(clock(item.saved))
+                                .font(.title2.bold().monospacedDigit())
+                                .foregroundStyle(item.mode.color)
+                        } label: {
                             Text(item.mode.rawValue).font(.headline)
-                            Label(clock(item.saved), systemImage: "timer")
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.secondary)
                         }
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 4)
                     .accessibilityElement(children: .combine)
 
                     TextField("How did it feel?", text: $caption, axis: .vertical)
@@ -156,8 +219,9 @@ struct WorkoutComposer: View {
 
                     photoControls
                 } header: {
-                    Text("Post preview")
+                    Text("Post preview").swEyebrow()
                 }
+                .listRowBackground(Color.swSurface)
 
                 Section {
                     Picker("Audience", selection: $visibility) {
@@ -171,9 +235,11 @@ struct WorkoutComposer: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } header: {
-                    Text("Audience · Local preview")
+                    Text("Audience · Local preview").swEyebrow()
                 }
+                .listRowBackground(Color.swSurface)
             }
+            .swList()
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("New workout post")
             .navigationBarTitleDisplayMode(.inline)
@@ -188,6 +254,8 @@ struct WorkoutComposer: View {
                         publish(caption.trimmingCharacters(in: .whitespacesAndNewlines), visibility, photo)
                         dismiss()
                     }
+                    .fontWeight(.semibold)
+                    .tint(Color.swHeat)
                     .disabled(selection != nil || published)
                 }
             }

@@ -102,6 +102,97 @@ struct ZoneCutoffs {
     }
 }
 
+enum WeightUnit: String, CaseIterable {
+    case lb, kg
+
+    private static let poundsPerKilogram = 1 / 0.45359237
+
+    func kilograms(_ value: Double) -> Double {
+        self == .lb ? value / Self.poundsPerKilogram : value
+    }
+
+    func displayValue(_ kilograms: Double) -> Double {
+        self == .lb ? kilograms * Self.poundsPerKilogram : kilograms
+    }
+}
+
+/// A profile estimate for displaying zones, not medical advice.
+struct AgeWeightZones: Equatable {
+    private static let ages = 13...110
+    private static let weights = 30.0...300.0
+    let age: Int
+    let weightKg: Double
+
+    init?(age: Int, weightKg: Double) {
+        guard Self.ages.contains(age), Self.weights.contains(weightKg) else { return nil }
+        self.age = age
+        self.weightKg = weightKg
+    }
+
+    static func parseAge(_ text: String) -> Int? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.allSatisfy(\.isNumber), let age = Int(value), ages.contains(age) else { return nil }
+        return age
+    }
+
+    static func parseWeight(_ text: String, unit: WeightUnit, decimalSeparator: String = ".") -> Double? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: decimalSeparator, with: ".")
+        guard value.allSatisfy({ $0 == "." || $0.isNumber }), let weight = Double(value) else { return nil }
+        let kg = unit.kilograms(weight)
+        return weights.contains(kg) ? kg : nil
+    }
+
+    // Without height we can't compute BMI. This separate heuristic adjusts
+    // the age estimate by -0.05 bpm per kg above 70 kg, capped at ±5 bpm.
+    static func weightAdjustment(_ weightKg: Double) -> Double {
+        min(5, max(-5, -0.05 * (weightKg - 70)))
+    }
+
+    var maxHR: Double {
+        // Tanaka's age formula plus the bounded weight adjustment.
+        208 - 0.7 * Double(age) + Self.weightAdjustment(weightKg)
+    }
+
+    var cutoffs: ZoneCutoffs {
+        // Round only the final boundaries. With maxHR ≥ 126 bpm, these
+        // four boundaries are always positive and strictly increasing.
+        let maximum = maxHR
+        let fields = [60, 70, 80, 90].map { String(Int((maximum * Double($0) / 100).rounded())) }
+        return ZoneCutoffs(fields)!
+    }
+}
+
+extension AgeWeightZones {
+    static func load(account: String, defaults: UserDefaults = .standard) -> Self? {
+        guard let age = defaults.object(forKey: "age" + account) as? Int,
+              let kg = defaults.object(forKey: "weightKg" + account) as? Double else { return nil }
+        return Self(age: age, weightKg: kg)
+    }
+
+    static func displayUnit(account: String, defaults: UserDefaults = .standard) -> WeightUnit {
+        WeightUnit(rawValue: defaults.string(forKey: "weightUnit" + account) ?? "") ?? .lb
+    }
+
+    func save(account: String, unit: WeightUnit, defaults: UserDefaults = .standard) {
+        defaults.set(age, forKey: "age" + account)
+        defaults.set(weightKg, forKey: "weightKg" + account)
+        defaults.set(unit.rawValue, forKey: "weightUnit" + account)
+    }
+
+    @discardableResult
+    func completeOnboarding(account: String, weightUnit: WeightUnit, temperature: String,
+                            favorite: Mode, goal: Int, defaults: UserDefaults = .standard) -> Bool {
+        guard ["F", "C"].contains(temperature), (1...30).contains(goal) else { return false }
+        save(account: account, unit: weightUnit, defaults: defaults)
+        defaults.set(temperature, forKey: "unit" + account)
+        defaults.set(favorite.rawValue, forKey: "favorite" + account)
+        defaults.set(goal, forKey: "goal" + account)
+        defaults.set(true, forKey: "onboarded" + account)
+        return true
+    }
+}
+
 /// Welcome supplies "" for the device guest and a UUID for a signed-in profile.
 /// A missing or invalid identity must never fall back to the guest file.
 struct ZoneFile {
@@ -314,18 +405,33 @@ struct HealthPanel: View {
                 }
             }
             .disabled(loading || settings.requestingHealth)
+            #if os(iOS)
+            .buttonStyle(SWPrimaryButtonStyle())
+            .padding(.vertical, 4)
+            #endif
             .task(id: settings.metricsRequestID) {
                 if settings.metricsRequestID != nil { await load() }
             }
             if settings.healthRequestFailed {
                 Text("Couldn’t request Apple Health. Try again.").font(.caption)
             }
-            ForEach(rows, id: \.self) { Text($0).font(.footnote).privacySensitive() }
+            ForEach(rows, id: \.self) { row in
+                Text(row).font(.footnote).privacySensitive()
+                    #if os(iOS)
+                    .monospacedDigit().lineSpacing(3).padding(.vertical, 4)
+                    #endif
+            }
             Text("Also use available heart readings for timers and recaps on this device.")
                 .font(.caption)
+                #if os(iOS)
+                .foregroundStyle(.secondary)
+                #endif
             Text("These readings may predate your session. Wrist temperature is measured during sleep.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+        #if os(iOS)
+        .listRowBackground(Color.swSurface)
+        #endif
     }
 
     private var metrics: [(HKQuantityTypeIdentifier, String, HKUnit, String)] {
@@ -446,6 +552,9 @@ private struct ActivePulse: View {
             VStack(alignment: .leading) {
                 if let reading, reading.isFresh(since: start, now: context.date) {
                     Label("\(PulseReading.displayBPM(reading.bpm, cutoffs: settings.cutoffs)) bpm", systemImage: "heart.fill")
+                        #if os(iOS)
+                        .font(.title3.bold().monospacedDigit()).foregroundStyle(Color.swHeat)
+                        #endif
                     if let cutoffs = settings.cutoffs {
                         ZoneReadout(cutoffs: cutoffs, bpm: reading.bpm)
                     }
@@ -493,6 +602,10 @@ private struct CompletedPulse: View {
                 Text("No individual heart readings available for this session.").font(.caption)
             }
         }
+        #if os(iOS)
+        .font(.headline.monospacedDigit())
+        .padding(.vertical, 4)
+        #endif
         .task {
             loading = true
             let readings = await heartReadings(in: intervals, store: HKHealthStore())

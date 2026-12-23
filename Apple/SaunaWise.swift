@@ -4,8 +4,86 @@ import WatchConnectivity
 import Combine
 #endif
 #if os(iOS)
+import Charts
 import PhotosUI
 import UIKit
+
+// MARK: - iPhone styling
+
+extension Color {
+    static let swHeat = DialInk.warm.stroke
+    static let swSurface = Color(white: 20 / 255)
+    static let swRaised = Color(white: 26 / 255)
+}
+
+extension View {
+    func swCard() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.swSurface, in: shape)
+            .overlay { shape.strokeBorder(.white.opacity(0.09), lineWidth: 0.75).allowsHitTesting(false) }
+    }
+
+    func swCardRow() -> some View {
+        listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
+    }
+
+    func swList() -> some View {
+        listStyle(.insetGrouped)
+            .listSectionSpacing(16)
+            .scrollContentBackground(.hidden)
+            .background(Color.black)
+    }
+
+    func swEyebrow() -> some View {
+        font(.caption.bold()).tracking(0.85).textCase(.uppercase).foregroundStyle(Color(white: 0.68))
+    }
+}
+
+struct SWPrimaryButtonStyle: ButtonStyle {
+    var tint: Color = .swHeat
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        configuration.label
+            .font(.headline).multilineTextAlignment(.center)
+            .foregroundStyle(.black)
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background(tint, in: shape)
+            .contentShape(shape)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.45)
+    }
+}
+
+struct SWModeBadge: View {
+    let mode: Mode
+
+    var body: some View {
+        Image(systemName: mode.icon)
+            .font(.headline)
+            .foregroundStyle(mode.color)
+            .frame(width: 42, height: 42)
+            .background(mode.color.opacity(0.13), in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+struct SWStat: View {
+    let name: String
+    let value: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(value, format: .number).font(.title2.bold().monospacedDigit())
+            Text(name).swEyebrow()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
 #endif
 
 @main struct SaunaWise: App {
@@ -384,7 +462,7 @@ struct Dashboard: View {
             .onChange(of: scenePhase, initial: true) { _, phase in
                 if phase == .active {
                     store.retryLoad()
-                    if pulse.loadFailed { pulse.reload() }
+                    pulse.reload()
                 }
                 #if os(iOS)
                 if account.isEmpty {
@@ -426,7 +504,10 @@ struct Dashboard: View {
     @ViewBuilder private var loadedDashboard: some View {
         #if os(iOS)
         if needsOnboarding {
-            tracker.tint(.orange)
+            NavigationStack {
+                AgeWeightForm(account: account, onboarding: true)
+            }
+            .tint(.swHeat)
         } else {
             mainTabs
         }
@@ -461,10 +542,11 @@ struct Dashboard: View {
         TabView(selection: $tab) {
             home.tabItem { Label("Home", systemImage: "house.fill") }.tag(Tab.home)
             feed.tabItem { Label("Feed", systemImage: "person.2.fill") }.tag(Tab.feed)
-            insights.tabItem { Label("Insights", systemImage: "chart.bar.fill") }.tag(Tab.insights)
+            insights.tabItem { Label("Insights", systemImage: "chart.xyaxis.line") }.tag(Tab.insights)
             tracker.tabItem { Label("Start", systemImage: "play.circle.fill") }.tag(Tab.start)
         }
-        .tint(.orange)
+        .tint(.swHeat)
+        .toolbarColorScheme(.dark, for: .tabBar)
         .onAppear { if journal.current != nil || journal.handoff != nil { tab = .start } }
         .onChange(of: community) { _, value in value.save(account) }
         .sheet(isPresented: $profileOpen) { profile }
@@ -474,7 +556,7 @@ struct Dashboard: View {
                 List {
                     Recap(record: item, history: journal.history) { detail = nil }
                     sharing(item)
-                }.navigationTitle("Recap")
+                }.swList().navigationTitle("Recap")
             }
         }
     }
@@ -489,6 +571,7 @@ struct Dashboard: View {
                     sharing(recap)
                     #endif
                 } else if !onboarded && journal.current == nil {
+                    #if os(watchOS)
                     Section("Make SaunaWise yours") {
                         Picker("Temperature", selection: $unit) {
                             Text("Choose").tag("")
@@ -498,18 +581,18 @@ struct Dashboard: View {
                         Picker("First session on menu", selection: $favorite) {
                             ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
                         }
-                        #if os(watchOS)
                         watchStepper("Weekly goal (sessions)", value: $goal, in: 1...30)
-                        #else
-                        Stepper("Weekly goal · \(goal) sessions", value: $goal, in: 1...30)
-                        #endif
                         Button("Save preferences") { onboarded = true }.disabled(unit.isEmpty)
                     }
+                    #endif
                 } else {
                     #if os(iOS)
                     if account.isEmpty && journal.current == nil {
-                        if watch.busy { ProgressView("Checking Apple Watch…") }
-                        if !watch.message.isEmpty { Text(watch.message).font(.footnote) }
+                        if watch.busy { ProgressView("Checking Apple Watch…").listRowBackground(Color.swSurface) }
+                        if !watch.message.isEmpty {
+                            Text(watch.message).font(.footnote).foregroundStyle(.secondary)
+                                .listRowBackground(Color.swSurface)
+                        }
                     }
                     #endif
                     if let run = journal.current {
@@ -521,42 +604,30 @@ struct Dashboard: View {
                         watchControls(handoff)
                         #endif
                     } else if setup {
+                        #if os(iOS)
+                        phoneSetup.disabled(account.isEmpty && watch.busy)
+                        #else
                         Section {
                             Button { setup = false } label: {
                                 Label("All sessions", systemImage: "chevron.left")
                             }
                             if manual {
-                                #if os(watchOS)
                                 watchStepper("Minutes", value: $minutes, in: 1...240)
-                                #else
-                                Stepper("\(minutes) min", value: $minutes, in: 1...240)
-                                #endif
                                 temperatureField(mode)
                                 Button("Save session") { saveManual() }
                                 Button("Back to timer") { manual = false; temperature = "" }
                             } else {
                                 if mode == .contrast {
-                                    #if os(watchOS)
                                     watchStepper("Rounds", value: $rounds, in: 1...5)
-                                    #else
-                                    Stepper("\(rounds) rounds", value: $rounds, in: 1...5)
-                                    #endif
                                     Text("Switch from sauna to ice bath with Next stage.").font(.caption)
                                 }
                                 Button { startOnWatch = false; warning = true } label: {
                                     Label("Start timer", systemImage: "play.fill")
                                         .frame(maxWidth: .infinity)
                                 }.buttonStyle(.borderedProminent).tint(mode.color).foregroundStyle(.black)
-                                #if os(iOS)
-                                if account.isEmpty && watch.reachable {
-                                    Button("Start on Apple Watch") { startOnWatch = true; warning = true }
-                                }
-                                #endif
                                 Button("Log manually") { manual = true }
                             }
                         }
-                        #if os(iOS)
-                        .disabled(account.isEmpty && watch.busy)
                         #endif
                     } else {
                         Section("Choose a session") {
@@ -567,17 +638,39 @@ struct Dashboard: View {
                                     manual = false
                                     setup = true
                                 } label: {
+                                    #if os(iOS)
+                                    HStack(spacing: 14) {
+                                        SWModeBadge(mode: option)
+                                        Text(option.rawValue).font(.headline)
+                                        if option.rawValue == favorite {
+                                            Image(systemName: "star.fill").font(.caption).foregroundStyle(Color.swHeat)
+                                        }
+                                        Spacer(minLength: 0)
+                                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                                    }
+                                    .padding(.vertical, 6)
+                                    .contentShape(Rectangle())
+                                    #else
                                     HStack {
                                         Label(option.rawValue, systemImage: option.icon)
                                         Spacer()
                                         Image(systemName: "chevron.right").font(.caption)
                                     }.foregroundStyle(option.color).padding(.vertical, 8)
+                                    #endif
                                 }
+                                #if os(iOS)
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(option.rawValue)
+                                .listRowBackground(Color.swSurface)
+                                #endif
                             }
                         }
                     }
                     if !(setup && manual) {
                         Section { ZoneSettingsLink() }
+                        #if os(iOS)
+                        .listRowBackground(Color.swSurface)
+                        #endif
                     }
                     #if os(watchOS)
                     if !setup && journal.current == nil {
@@ -624,11 +717,12 @@ struct Dashboard: View {
                     #endif
                 }
             }
-            .navigationTitle(journal.current?.mode.rawValue ?? (setup ? mode.rawValue : "SaunaWise"))
             #if os(iOS)
-            .toolbar {
-                if !needsOnboarding { dashboardToolbar }
-            }
+            .swList()
+            .navigationTitle(trackerTitle)
+            .toolbar { dashboardToolbar }
+            #else
+            .navigationTitle(journal.current?.mode.rawValue ?? (setup ? mode.rawValue : "SaunaWise"))
             #endif
             .alert("Leave your phone outside", isPresented: $warning) {
                 Button("Cancel", role: .cancel) {}
@@ -666,27 +760,125 @@ struct Dashboard: View {
     #endif
 
     #if os(iOS)
+    private var trackerTitle: String {
+        if recap != nil { return "Recap" }
+        return journal.current?.mode.rawValue ?? "Start"
+    }
+
+    private var phoneSetup: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Button("All sessions", systemImage: "chevron.left") { setup = false }
+                .buttonStyle(.borderless)
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+            VStack(spacing: 16) {
+                HStack(spacing: 12) {
+                    SWModeBadge(mode: mode)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(manual ? "Manual entry" : "Session timer").swEyebrow()
+                        Text(mode.rawValue).font(.title2.bold())
+                    }
+                    Spacer()
+                }
+                Divider()
+                if manual {
+                    Stepper("\(minutes) min", value: $minutes, in: 1...240)
+                        .font(.title2.bold().monospacedDigit())
+                    temperatureField(mode)
+                    Button("Save session", systemImage: "checkmark") { saveManual() }
+                        .buttonStyle(SWPrimaryButtonStyle(tint: mode.color))
+                    Button("Back to timer") { manual = false; temperature = "" }
+                        .buttonStyle(.borderless).controlSize(.large)
+                } else {
+                    if mode == .contrast {
+                        Stepper("\(rounds) rounds", value: $rounds, in: 1...5)
+                            .font(.title3.bold().monospacedDigit())
+                        Text("Switch from sauna to ice bath with Next stage.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Button("Start timer", systemImage: "play.fill") { startOnWatch = false; warning = true }
+                        .buttonStyle(SWPrimaryButtonStyle(tint: mode.color))
+                    if account.isEmpty && watch.reachable {
+                        Button("Start on Apple Watch", systemImage: "applewatch") { startOnWatch = true; warning = true }
+                            .buttonStyle(.bordered)
+                    }
+                    Button("Log manually", systemImage: "pencil") { manual = true }
+                        .buttonStyle(.borderless).controlSize(.large)
+                }
+            }
+            .swCard()
+        }
+        .swCardRow()
+    }
+
+    private func elapsedDial(_ run: Session) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let total = run.elapsed(context.date)
+            let tint = run.stage.color
+            VStack(spacing: 6) {
+                Text(run.start == nil ? "Paused" : "Running").swEyebrow()
+                Text(clock(total))
+                    .font(.system(size: 56, weight: .bold, design: .rounded).monospacedDigit())
+                    .lineLimit(1).minimumScaleFactor(0.4)
+                if run.mode == .contrast {
+                    Text("Stage " + clock(total - (run.splits.last ?? 0)))
+                        .font(.subheadline.bold().monospacedDigit()).foregroundStyle(tint)
+                }
+            }
+            .frame(maxWidth: 190, minHeight: 232)
+            .padding(.horizontal, 21)
+            .background {
+                Circle().fill(tint.opacity(0.05))
+                Circle().stroke(tint.opacity(0.16), lineWidth: 7)
+                Circle().trim(from: 0, to: total.truncatingRemainder(dividingBy: 60) / 60)
+                    .stroke(tint, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+        }
+    }
+
+    private func timerActions(_ run: Session, submit: @escaping (TimerCommand.Action) -> Void) -> some View {
+        VStack(spacing: 10) {
+            Button(run.start == nil ? "Resume" : "Pause", systemImage: run.start == nil ? "play.fill" : "pause.fill") {
+                submit(run.start == nil ? .resume : .pause)
+            }
+            .buttonStyle(SWPrimaryButtonStyle(tint: run.stage.color))
+            if run.splits.count + 1 < run.stageCount(defaultRounds: rounds) {
+                Button("Next stage", systemImage: "forward.end.fill") { submit(.nextStage) }
+                    .buttonStyle(.bordered).controlSize(.large)
+                    .disabled(run.start == nil)
+            }
+            Button("Finish and save", systemImage: "checkmark.circle.fill") { submit(.finish) }
+                .buttonStyle(.borderless)
+                .tint(.primary)
+                .frame(minHeight: 44)
+        }
+    }
+
     @ViewBuilder private func watchControls(_ link: WatchHandoff) -> some View {
         Section("Timer on Apple Watch") {
-            if link.pending != nil {
-                Text("Waiting for confirmation. Check status before starting another timer.")
-            } else if let run = link.snapshot {
-                let stages = run.stageCount(defaultRounds: rounds)
-                Label(run.stage.rawValue + (run.start == nil ? " · Paused" : " · Running"),
-                      systemImage: run.stage.icon)
-                Text("Last confirmed stage \(run.splits.count + 1) of \(stages)")
-                Button(run.start == nil ? "Resume" : "Pause") {
-                    watch.submit(run.start == nil ? .resume : .pause)
+            VStack(spacing: 16) {
+                if link.pending != nil {
+                    Text("Waiting for confirmation. Check status before starting another timer.")
+                } else if let run = link.snapshot {
+                    let stages = run.stageCount(defaultRounds: rounds)
+                    Label(run.stage.rawValue + (run.start == nil ? " · Paused" : " · Running"),
+                          systemImage: run.stage.icon)
+                        .font(.title2.bold()).foregroundStyle(run.stage.color)
+                    Text("Last confirmed stage \(run.splits.count + 1) of \(stages)")
+                        .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    timerActions(run) { watch.submit($0) }
                 }
-                if run.splits.count + 1 < stages {
-                    Button("Next stage") { watch.submit(.nextStage) }.disabled(run.start == nil)
+                Button("Check Watch status", systemImage: "arrow.clockwise") { watch.check() }
+                    .buttonStyle(.bordered)
+                if !watch.reachable {
+                    Text("Watch offline. Check or finish on your Watch. Reopen both apps to sync.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
-                Button("Finish and save") { watch.submit(.finish) }
             }
-            Button("Check Watch status") { watch.check() }
-            if !watch.reachable {
-                Text("Watch offline. Check or finish on your Watch. Reopen both apps to sync.")
-            }
+            .frame(maxWidth: .infinity)
+            .swCard()
+            .swCardRow()
         }.disabled(!watch.reachable || watch.busy)
         Section {
             Button("Disconnect Watch timer", role: .destructive) { timerToDisconnect = link }
@@ -701,7 +893,7 @@ struct Dashboard: View {
                 }
         } footer: {
             Text("Use this if the original Watch is lost or unavailable.")
-        }
+        }.listRowBackground(Color.swSurface)
     }
     #endif
 
@@ -729,42 +921,50 @@ struct Dashboard: View {
         if selected != .contrast {
             let input = temperatureInput
             TextField("Temperature °" + input.unit + " (optional)", text: input.text)
+                #if os(iOS)
+                .monospacedDigit()
+                .padding(12)
+                .background(Color.swRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                #endif
         }
     }
 
+    #if os(watchOS)
     @ViewBuilder private func sessionAction(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        #if os(watchOS)
         Button(action: action) {
             Label { Text(title) } icon: {
                 Image(systemName: symbol).foregroundStyle(Color.watchIce)
             }
         }
-        #else
-        Button(title, action: action)
-        #endif
     }
+    #endif
 
     @ViewBuilder func controls(_ run: Session, reading: PulseReading?) -> some View {
-        Section(run.stage.rawValue) {
-            #if os(iOS)
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let total = run.elapsed(context.date)
-                VStack {
-                    Text(clock(total)).font(.largeTitle.bold().monospacedDigit()).foregroundStyle(run.stage.color)
-                    if run.mode == .contrast {
-                        Text("Stage " + clock(total - (run.splits.last ?? 0))).font(.caption)
+        #if os(iOS)
+        Section {
+            VStack(spacing: 20) {
+                if run.mode == .contrast {
+                    HStack {
+                        Label(run.stage.rawValue, systemImage: run.stage.icon)
+                            .font(.headline).foregroundStyle(run.stage.color)
+                        Spacer()
+                        Text("Stage \(run.splits.count + 1) of \(run.stageCount(defaultRounds: rounds))")
+                            .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 210)
-                .background {
-                    Circle().stroke(run.stage.color.opacity(0.15), lineWidth: 5)
-                    Circle().trim(from: 0, to: total.truncatingRemainder(dividingBy: 60) / 60)
-                        .stroke(run.stage.color, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                }
+                elapsedDial(run)
+                timerActions(run) { local($0, run: run) }
             }
-            #endif
+            .swCard()
+            .swCardRow()
+        }
+        Section {
+            HeartReading(run: run, reading: reading).monospacedDigit()
+            temperatureField(run.mode)
+        }
+        .listRowBackground(Color.swSurface)
+        #else
+        Section(run.stage.rawValue) {
             sessionAction(run.start == nil ? "Resume" : "Pause",
                           symbol: run.start == nil ? "play.fill" : "pause.fill") {
                 local(run.start == nil ? .resume : .pause, run: run)
@@ -780,10 +980,301 @@ struct Dashboard: View {
             temperatureField(run.mode)
             sessionAction("Finish and save", symbol: "checkmark.circle.fill") { local(.finish, run: run) }
         }
+        #endif
     }
 }
 
 #if os(iOS)
+// MARK: - First sign-in and profile measurements
+
+private struct SurveyHeading: View {
+    let step: Int
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 16) {
+                Text("Step \(step) of 2").font(.caption.bold()).tracking(1)
+                    .textCase(.uppercase).foregroundStyle(Color.swHeat)
+                ProgressView(value: Double(step), total: 2).tint(Color.swHeat)
+                    .accessibilityHidden(true)
+            }
+            .padding(.bottom, 12)
+            Text(title).font(.title.weight(.heavy)).tracking(-0.8)
+                .accessibilityAddTraits(.isHeader)
+            Text(subtitle).foregroundStyle(.secondary).lineSpacing(3)
+        }
+    }
+}
+
+private struct AgeWeightForm: View {
+    let account: String
+    let onboarding: Bool
+    @EnvironmentObject private var pulse: PulseSettings
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
+    @State private var age: String
+    @State private var weight: String
+    @State private var unit: WeightUnit
+    @State private var originalKg: Double?
+    @State private var attemptedSave = false
+    @State private var showRoutine = false
+    @State private var routine = RoutineForm.Draft()
+    @FocusState private var focus: Field?
+    private enum Field { case age, weight }
+
+    init(account: String, onboarding: Bool) {
+        self.account = account
+        self.onboarding = onboarding
+        let saved = AgeWeightZones.load(account: account)
+        let displayUnit = AgeWeightZones.displayUnit(account: account)
+        _age = State(initialValue: saved.map { String($0.age) } ?? "")
+        _unit = State(initialValue: displayUnit)
+        _originalKg = State(initialValue: saved?.weightKg)
+        _weight = State(initialValue: saved.map { Self.formatted($0.weightKg, in: displayUnit) } ?? "")
+    }
+
+    private static func formatted(_ kg: Double, in unit: WeightUnit) -> String {
+        unit.displayValue(kg).formatted(.number.grouping(.never).precision(.fractionLength(0...2)))
+    }
+
+    private var years: Int? { AgeWeightZones.parseAge(age) }
+    private var kilograms: Double? {
+        originalKg ?? AgeWeightZones.parseWeight(weight, unit: unit, decimalSeparator: locale.decimalSeparator ?? ".")
+    }
+    private var estimate: AgeWeightZones? {
+        guard let years, let kilograms else { return nil }
+        return AgeWeightZones(age: years, weightKg: kilograms)
+    }
+
+    // Keep the exact kg value until the user edits the rounded display text.
+    private func changeUnit(_ newUnit: WeightUnit) {
+        if let kg = kilograms {
+            originalKg = kg
+            weight = Self.formatted(kg, in: newUnit)
+        }
+        unit = newUnit
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                if onboarding {
+                    SurveyHeading(step: 1, title: "Make SaunaWise yours",
+                                  subtitle: "We use your age and weight to estimate your five heart rate zones.")
+                }
+                measurements
+                zonePreview
+                Button(action: submit) {
+                    if onboarding {
+                        HStack {
+                            Text("Continue")
+                            Image(systemName: "arrow.right").accessibilityHidden(true)
+                        }
+                    } else {
+                        Text("Save changes")
+                    }
+                }
+                .buttonStyle(SWPrimaryButtonStyle())
+                Label("Saved with your profile on this iPhone.", systemImage: "lock.fill")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+            }
+            .padding(22)
+        }
+        .background(Color.black)
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle(onboarding ? "SaunaWise" : "Age & weight")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: $showRoutine) {
+            if let estimate {
+                RoutineForm(account: account, estimate: estimate, weightUnit: unit, draft: $routine)
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button(focus == .age ? "Next" : "Done") { focus = focus == .age ? .weight : nil }
+            }
+        }
+    }
+
+    private var measurements: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Age", systemImage: "calendar").font(.headline)
+            HStack {
+                TextField("Age", text: $age, prompt: Text("Enter age"))
+                    .keyboardType(.numberPad).focused($focus, equals: .age)
+                    .font(.title3.bold().monospacedDigit())
+                Text("years").foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14).frame(minHeight: 52)
+            .background(Color.black, in: RoundedRectangle(cornerRadius: 12))
+            if years == nil && (attemptedSave || !age.isEmpty) {
+                Text("Enter a whole number from 13 to 110.").font(.footnote).foregroundStyle(Color.swHeat)
+            }
+            Divider()
+            HStack {
+                Label("Weight", systemImage: "scalemass").font(.headline)
+                Spacer()
+                Picker("Weight unit", selection: Binding(get: { unit }, set: changeUnit)) {
+                    ForEach(WeightUnit.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented).frame(width: 120)
+            }
+            HStack {
+                TextField("Weight", text: Binding(get: { weight }, set: { weight = $0; originalKg = nil }),
+                          prompt: Text("Enter weight"))
+                    .keyboardType(.decimalPad).focused($focus, equals: .weight)
+                    .font(.title3.bold().monospacedDigit())
+                Text(unit.rawValue).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14).frame(minHeight: 52)
+            .background(Color.black, in: RoundedRectangle(cornerRadius: 12))
+            if kilograms == nil && (attemptedSave || !weight.isEmpty) {
+                Text(unit == .kg ? "Enter a weight from 30 to 300 kg."
+                                 : "Enter the equivalent of 30–300 kg in pounds (about 66.1–661.4 lb).")
+                    .font(.footnote).foregroundStyle(Color.swHeat)
+            }
+        }
+        .privacySensitive()
+        .swCard()
+    }
+
+    private var zonePreview: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label {
+                Text("Heart rate zones")
+            } icon: {
+                Image(systemName: "heart.fill").foregroundStyle(Color.swHeat)
+            }
+            .font(.headline)
+            HStack(spacing: 5) {
+                ForEach(0..<5) { index in
+                    VStack(spacing: 6) {
+                        Capsule().fill([Color.blue, .mint, .yellow, .swHeat, .red][index]).frame(height: 6)
+                        Text("Z\(index + 1)").font(.caption.bold()).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .accessibilityHidden(true)
+            if let estimate {
+                LabeledContent("Estimated max HR") {
+                    Text("\(estimate.maxHR, format: .number.precision(.fractionLength(0...2))) bpm")
+                }
+                .font(.subheadline.bold().monospacedDigit()).privacySensitive()
+            }
+            Text(pulse.manualCutoffs == nil
+                 ? "You can adjust your zones later in Settings."
+                 : "Your manual cutoffs stay in use until you switch to age and weight zones.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .swCard()
+    }
+
+    private func submit() {
+        attemptedSave = true
+        guard let estimate else {
+            focus = years == nil ? .age : .weight
+            return
+        }
+        focus = nil
+        if onboarding {
+            showRoutine = true
+        } else {
+            estimate.save(account: account, unit: unit)
+            pulse.reload()
+            dismiss()
+        }
+    }
+}
+
+private struct RoutineForm: View {
+    // Keep the second step intact when going back to correct a measurement.
+    struct Draft {
+        var temperature = ""
+        var favorite = Mode.sauna
+        var goal = 3
+    }
+
+    let account: String
+    let estimate: AgeWeightZones
+    let weightUnit: WeightUnit
+    @Binding var draft: Draft
+    @EnvironmentObject private var pulse: PulseSettings
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                SurveyHeading(step: 2, title: "Set your routine",
+                              subtitle: "Choose how you track sessions and how often you want to go.")
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Temperature").font(.headline)
+                    HStack {
+                        ForEach(["F", "C"], id: \.self) { value in
+                            let selected = draft.temperature == value
+                            Button {
+                                draft.temperature = value
+                            } label: {
+                                Text("°" + value).font(.title3.bold())
+                                    .frame(maxWidth: .infinity, minHeight: 48)
+                                    .foregroundStyle(selected ? Color.black : .primary)
+                                    .background(selected ? Color.swHeat : .black,
+                                                in: RoundedRectangle(cornerRadius: 12))
+                            }
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                    }
+                }
+                .swCard()
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("First session on menu").font(.headline)
+                    ForEach([Mode.sauna, .ice, .contrast], id: \.self) { mode in
+                        let selected = mode == draft.favorite
+                        Button {
+                            draft.favorite = mode
+                        } label: {
+                            HStack(spacing: 12) {
+                                SWModeBadge(mode: mode)
+                                Text(mode.rawValue).font(.headline)
+                                Spacer()
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                    .font(.title2).foregroundStyle(selected ? Color.swHeat : .secondary)
+                                    .accessibilityHidden(true)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                .swCard()
+                Stepper(value: $draft.goal, in: 1...30) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Weekly goal").font(.headline)
+                        Text(draft.goal == 1 ? "1 session" : "\(draft.goal) sessions")
+                            .font(.title3.bold().monospacedDigit()).foregroundStyle(Color.swHeat)
+                    }
+                }
+                .swCard()
+                Button("Save preferences") {
+                    if estimate.completeOnboarding(account: account, weightUnit: weightUnit, temperature: draft.temperature,
+                                                   favorite: draft.favorite, goal: draft.goal) {
+                        pulse.reload()
+                    }
+                }
+                .buttonStyle(SWPrimaryButtonStyle())
+                .disabled(draft.temperature.isEmpty)
+            }
+            .padding(22)
+        }
+        .background(Color.black)
+        .navigationTitle("SaunaWise")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 struct Community: Codable, Equatable {
     struct Post: Codable, Identifiable, Equatable {
         var id = UUID()
@@ -820,14 +1311,143 @@ struct Community: Codable, Equatable {
         }
     }
 
-    var picture: some View {
+    func picture(size: CGFloat) -> some View {
         Group {
             if let avatar, let image = UIImage(data: avatar) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
-                Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.orange)
+                Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(Color.swHeat)
             }
-        }.frame(width: 64, height: 64).clipShape(Circle())
+        }.frame(width: size, height: size).clipShape(Circle())
+    }
+}
+
+// MARK: - Weekly activity and insights
+
+private struct WeekOverview: View {
+    let records: [Session]
+    let goal: Int
+    let title: String
+    let start: () -> Void
+    @Environment(\.calendar) private var calendar
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let today = Date.now
+        let week = calendar.dateInterval(of: .weekOfYear, for: today)
+        let startOfWeek = week?.start ?? today
+        let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: startOfWeek) }
+        let recent = records.filter { week?.contains($0.date) == true }
+        let minutes = Int(recent.reduce(0) { $0 + $1.saved } / 60)
+        let progress = min(Double(recent.count) / Double(max(goal, 1)), 1)
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        VStack(spacing: 20) {
+            layout {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("This week").swEyebrow()
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(minutes, format: .number)
+                            .font(.system(.largeTitle, design: .default, weight: .heavy).monospacedDigit())
+                        Text("min").font(.title3.bold()).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    Text(goal == 1 ? "\(recent.count) of 1 session" : "\(recent.count) of \(goal) sessions")
+                        .font(.subheadline.weight(.medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                ZStack {
+                    Circle().stroke(Color.swHeat.opacity(0.17), lineWidth: 8)
+                    if progress > 0 {
+                        Circle().trim(from: 0, to: progress)
+                            .stroke(Color.swHeat, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                    Text(progress, format: .percent.precision(.fractionLength(0)))
+                        .font(.title3.bold().monospacedDigit())
+                        .foregroundStyle(Color.swHeat)
+                        .lineLimit(1).minimumScaleFactor(0.55)
+                        .frame(width: 68)
+                }
+                .frame(width: 82, height: 82).padding(5)
+                .accessibilityLabel("Weekly goal")
+                .accessibilityValue(progress.formatted(.percent.precision(.fractionLength(0))))
+            }
+            if !typeSize.isAccessibilitySize {
+                HStack(spacing: 0) {
+                    ForEach(days, id: \.self) { day in
+                        let active = recent.contains { calendar.isDate($0.date, inSameDayAs: day) }
+                        let current = calendar.isDate(day, inSameDayAs: today)
+                        VStack(spacing: 6) {
+                            Text(day, format: .dateTime.weekday(.narrow))
+                                .font(.caption2.bold()).foregroundStyle(current ? Color.swHeat : .secondary)
+                            Text(day, format: .dateTime.day())
+                                .font(.footnote.bold().monospacedDigit())
+                                .foregroundStyle(active ? Color.black : Color.primary)
+                                .frame(width: 32, height: 32)
+                                .background(active ? Color.swHeat : .white.opacity(0.055), in: Circle())
+                                .overlay {
+                                    if current { Circle().strokeBorder(Color.swHeat, lineWidth: 1.5) }
+                                }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text(day, format: .dateTime.weekday(.wide).day().month()))
+                        .accessibilityValue(active ? "Session saved" : "No sessions")
+                    }
+                }
+            }
+            Button(title, systemImage: "play.fill", action: start)
+                .buttonStyle(SWPrimaryButtonStyle())
+        }
+        .swCard()
+    }
+}
+
+private struct ActivityChart: View {
+    let records: [Session]
+    @Environment(\.calendar) private var calendar
+
+    var body: some View {
+        let today = calendar.startOfDay(for: .now)
+        let days = (-6...0).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
+        let since = days.first ?? today
+        let recent = records.filter { $0.date >= since && $0.date <= .now }
+        let daily = Dictionary(grouping: recent) { calendar.startOfDay(for: $0.date) }
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Last 7 days").swEyebrow()
+            Text("\(Int(recent.reduce(0) { $0 + $1.saved } / 60)) min")
+                .font(.largeTitle.bold().monospacedDigit())
+            if recent.isEmpty {
+                Text("Log a session to see your daily minutes here.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                Chart(days, id: \.self) { day in
+                    ForEach(Mode.allCases, id: \.self) { mode in
+                        let sessions = daily[day, default: []].filter { $0.mode == mode }
+                        let minutes = sessions.reduce(0) { $0 + $1.saved } / 60
+                        BarMark(x: .value("Day", day, unit: .day),
+                                y: .value("Minutes", minutes), width: .ratio(0.55))
+                            .foregroundStyle(mode.color)
+                            .accessibilityLabel("\(day.formatted(.dateTime.weekday(.wide))), \(mode.rawValue)")
+                            .accessibilityValue("\(minutes.formatted(.number.precision(.fractionLength(0...1)))) min")
+                    }
+                }
+                .chartXAxis {
+                    AxisMarks(values: .stride(by: .day)) {
+                        AxisValueLabel(format: .dateTime.weekday(.narrow), centered: true)
+                    }
+                }
+                .chartYAxis {
+                    AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) {
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                        AxisValueLabel()
+                    }
+                }
+                .frame(height: 144)
+            }
+        }
+        .swCard()
     }
 }
 
@@ -835,21 +1455,22 @@ extension Dashboard {
     var home: some View {
         NavigationStack {
             List {
-                Section("This week") {
-                    let week = Calendar.current.dateInterval(of: .weekOfYear, for: .now)
-                    let recent = journal.history.filter { week?.contains($0.date) == true }
-                    Text("\(Int(recent.reduce(0) { $0 + $1.saved } / 60)) min")
-                        .font(.largeTitle.bold()).foregroundStyle(.orange)
-                    ProgressView(value: Double(min(goal, recent.count)), total: Double(goal)) {
-                        Text("\(recent.count) of \(goal) sessions")
+                WeekOverview(records: journal.history, goal: goal, title: startLabel) { tab = .start }
+                    .swCardRow()
+                Section {
+                    historyRows(Array(journal.history.prefix(3)))
+                } header: {
+                    HStack {
+                        Text("Recent sessions").swEyebrow()
+                        Spacer()
+                        Button("See all history") { tab = .insights }
+                            .textCase(nil).font(.subheadline.weight(.semibold))
+                            .contentShape(Rectangle().inset(by: -10))
                     }
-                    Button { tab = .start } label: {
-                        Label(startLabel, systemImage: "play.fill").frame(maxWidth: .infinity)
-                    }.buttonStyle(.borderedProminent).foregroundStyle(.black)
                 }
-                Section("Recent sessions") { historyRows(Array(journal.history.prefix(3))) }
-                Button("See all history") { tab = .insights }
-            }.navigationTitle("SaunaWise")
+            }
+            .swList()
+            .navigationTitle("SaunaWise")
             .toolbar { dashboardToolbar }
         }
     }
@@ -862,39 +1483,73 @@ extension Dashboard {
     }
 
     @ViewBuilder func historyRows(_ records: [Session]) -> some View {
-        if records.isEmpty { Text("No saved sessions yet").foregroundStyle(.secondary) }
+        if records.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "stopwatch").font(.title2).foregroundStyle(Color.swHeat)
+                Text("No saved sessions yet").font(.headline)
+                Text("Finish a timer or log a session manually to start your history.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity).padding(.vertical, 12)
+            .swCard()
+            .swCardRow()
+        }
         ForEach(records) { item in
             Button { detail = item } label: {
-                HStack {
-                    VStack(alignment: .leading) {
-                        Label(item.mode.rawValue, systemImage: item.mode.icon).foregroundStyle(item.mode.color)
-                        Text(item.date.formatted()).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    SWModeBadge(mode: item.mode)
+                    LabeledContent {
+                        Text(clock(item.saved))
+                            .font(.title3.bold().monospacedDigit()).foregroundStyle(.primary)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.mode.rawValue).font(.headline)
+                            Text(item.date.formatted(date: .abbreviated, time: .shortened))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
-                    Spacer()
-                    Text(clock(item.saved)).monospacedDigit().foregroundStyle(.primary)
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
                 }
+                .padding(.vertical, 6).contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityHint("Open session recap")
+            .listRowBackground(Color.swSurface)
         }
     }
 
     var insights: some View {
         NavigationStack {
             List {
-                Section("All time · \(journal.history.count) sessions") {
-                    ForEach(Mode.allCases, id: \.self) { option in
-                        let records = journal.history.filter { $0.mode == option }
-                        let seconds = records.reduce(0) { $0 + $1.saved }
-                        LabeledContent {
-                            Text("\(records.count) · \(Int(seconds / 60)) min")
-                        } label: {
-                            Label(option.rawValue, systemImage: option.icon).foregroundStyle(option.color)
+                ActivityChart(records: journal.history).swCardRow()
+                Section {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 12)], spacing: 12) {
+                        ForEach(Mode.allCases, id: \.self) { option in
+                            let records = journal.history.filter { $0.mode == option }
+                            let minutes = Int(records.reduce(0) { $0 + $1.saved } / 60)
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label(option.rawValue, systemImage: option.icon)
+                                    .font(.subheadline.bold()).foregroundStyle(option.color)
+                                Text("\(minutes) min").font(.title2.bold().monospacedDigit())
+                                Text(records.count == 1 ? "1 session" : "\(records.count) sessions")
+                                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            }
+                            .swCard()
+                            .accessibilityElement(children: .combine)
                         }
                     }
+                    .swCardRow()
+                } header: {
+                    Text(journal.history.count == 1 ? "All time · 1 session" : "All time · \(journal.history.count) sessions")
+                        .swEyebrow()
                 }
                 HealthPanel(unit: unit).id(unit)
-                Section { ZoneSettingsLink() }
+                Section { ZoneSettingsLink() }.listRowBackground(Color.swSurface)
                 Section("History") { historyRows(journal.history) }
-            }.navigationTitle("Insights")
+            }
+            .swList()
+            .navigationTitle("Insights")
             .toolbar { dashboardToolbar }
         }
     }
@@ -904,7 +1559,7 @@ extension Dashboard {
         let text = "SaunaWise · " + item.mode.rawValue + " · " + clock(item.saved)
         return Section("Share mode and duration") {
             ShareLink(item: text) { Label("Share recap…", systemImage: "square.and.arrow.up") }
-            Button(posted ? "View post" : "Share workout") {
+            Button(posted ? "View post" : "Share workout", systemImage: "person.2.fill") {
                 if posted { detail = nil; recap = nil; tab = .feed }
                 else { composePost = item }
             }
@@ -919,6 +1574,7 @@ extension Dashboard {
                 }
             }
         }
+        .listRowBackground(Color.swSurface)
     }
 
     var feed: some View {
@@ -926,100 +1582,206 @@ extension Dashboard {
             List {
                 Text("Sample feed · Posts and interactions stay on this device.")
                     .font(.footnote).foregroundStyle(.secondary)
+                    .swCardRow()
+
                 ForEach($community.posts) { $post in
                     Section {
-                        HStack {
-                            if post.author == nil { community.picture }
-                            Text("@" + (post.author ?? community.username)).bold()
-                            Spacer()
-                            if let author = post.author {
-                                let followed = community.following.contains(author)
-                                Button(followed ? "Following" : "Follow") {
-                                    if followed { community.following.remove(author) }
-                                    else { community.following.insert(author) }
-                                }.buttonStyle(.bordered)
+                        VStack(alignment: .leading, spacing: 14) {
+                            postHeader(post)
+                            LabeledContent {
+                                Text(clock(post.duration))
+                                    .font(.title2.bold().monospacedDigit())
+                                    .foregroundStyle(.primary)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    SWModeBadge(mode: post.mode)
+                                    Text(post.mode.rawValue).font(.title3.bold())
+                                }
                             }
-                        }
-                        Label(post.mode.rawValue + " · " + clock(post.duration), systemImage: post.mode.icon)
-                            .font(.title3.bold()).foregroundStyle(post.mode.color)
-                        if let photo = post.photo, let image = UIImage(data: photo) {
-                            Image(uiImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 12))
-                        }
-                        if let visibility = post.visibility {
-                            Text(visibility == "public" ? "Public preview" : "Followers preview").font(.caption)
-                        }
-                        Text(post.caption)
-                        PostReplies(post: $post)
-                        if post.author == nil {
-                            Button("Delete post", role: .destructive) {
-                                let id = post.id
-                                community.posts.removeAll { $0.id == id }
+                            if !post.caption.isEmpty { Text(post.caption) }
+                            if let photo = post.photo, let image = UIImage(data: photo) {
+                                Image(uiImage: image).resizable().scaledToFit()
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .frame(maxWidth: .infinity)
+                                    .accessibilityLabel("Attached photo")
                             }
+                            PostReplies(post: $post)
                         }
+                        .swCard()
+                        .swCardRow()
                     }
                 }
-            }.navigationTitle("Feed")
+            }
+            .swList()
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("Feed")
             .toolbar { dashboardToolbar }
         }
+    }
+
+    private func postHeader(_ post: Community.Post) -> some View {
+        HStack(spacing: 10) {
+            if let author = post.author {
+                Text(author.prefix(1).uppercased()).font(.headline)
+                    .frame(width: 40, height: 40)
+                    .background(.white.opacity(0.09), in: Circle())
+                    .accessibilityHidden(true)
+            } else {
+                community.picture(size: 40).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("@" + (post.author ?? community.username)).font(.headline)
+                if let visibility = post.visibility {
+                    Text(visibility == "public" ? "Public preview" : "Followers preview")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            if let author = post.author {
+                let followed = community.following.contains(author)
+                Button(followed ? "Following" : "Follow") {
+                    if followed { community.following.remove(author) }
+                    else { community.following.insert(author) }
+                }
+                .font(.subheadline.bold())
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .tint(followed ? Color.secondary : .swHeat)
+            } else {
+                Menu {
+                    Button("Delete post", systemImage: "trash", role: .destructive) {
+                        community.posts.removeAll { $0.id == post.id }
+                    }
+                } label: {
+                    Label("Post options", systemImage: "ellipsis")
+                        .labelStyle(.iconOnly).frame(width: 44, height: 44)
+                }
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var localPostCount: Int {
+        community.posts.filter { $0.author == nil }.count
     }
 
     private var notifications: some View {
         NavigationStack {
             List {
                 if let recent = journal.history.first {
-                    Label("Saved " + recent.mode.rawValue + " · " + clock(recent.saved), systemImage: "checkmark.circle")
+                    HStack(spacing: 12) {
+                        SWModeBadge(mode: recent.mode)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Saved " + recent.mode.rawValue + " · " + clock(recent.saved))
+                                .font(.headline.monospacedDigit())
+                            Text(recent.date.formatted()).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .swCard()
+                    .swCardRow()
                 }
-                Text("Posts shared locally · \(community.posts.filter { $0.author == nil }.count)")
-                Text("Following · \(community.following.count)")
-            }.navigationTitle("Notifications")
-                .toolbar { Button("Done") { notificationsOpen = false } }
-        }.presentationDetents([.medium, .large])
+                Section {
+                    LabeledContent("Posts shared locally", value: localPostCount, format: .number)
+                    LabeledContent("Following", value: community.following.count, format: .number)
+                }
+                .monospacedDigit()
+                .listRowBackground(Color.swSurface)
+            }
+            .swList()
+            .navigationTitle("Notifications")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { notificationsOpen = false } }
+        }
+        .presentationDetents([.medium, .large])
     }
 
     var profile: some View {
         NavigationStack {
             List {
-                Section(account.isEmpty ? "Guest · Local profile" : "Local profile") {
-                    HStack {
-                        community.picture
-                        VStack(alignment: .leading) {
-                            Text("@" + community.username).font(.headline)
-                            Text("\(community.following.count) following").foregroundStyle(.secondary)
+                Section("Local profile") {
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack(spacing: 14) {
+                            community.picture(size: 64).accessibilityHidden(true)
+                            Text("@" + community.username).font(.title2.bold())
                         }
+                        if !community.bio.isEmpty { Text(community.bio).foregroundStyle(.secondary) }
+                        Divider()
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 12) { profileStats }
+                            VStack(alignment: .leading, spacing: 12) { profileStats }
+                        }
+                        Button("Edit profile") { editing = true }
+                            .buttonStyle(SWPrimaryButtonStyle())
                     }
-                    if !community.bio.isEmpty { Text(community.bio) }
-                    Button("Edit profile") { editing = true }
-                        .sheet(isPresented: $editing) {
-                            NavigationStack {
-                                ProfileEditor(community: $community)
-                                    .toolbar { ToolbarItem(placement: .cancellationAction) {
-                                        Button("Cancel") { editing = false }
-                                    } }
+                    .swCard()
+                    .swCardRow()
+                }
+                Section {
+                    Button("Settings", systemImage: "gearshape") { configuring = true }
+                    Button("Sign out", role: .destructive, action: logout)
+                }
+                .listRowBackground(Color.swSurface)
+            }
+            .swList()
+            .navigationTitle("Profile")
+            .toolbar { Button("Done") { profileOpen = false } }
+            .sheet(isPresented: $editing) {
+                NavigationStack {
+                    ProfileEditor(community: $community)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Cancel") { editing = false }
                             }
                         }
-                    Button("Settings") { configuring = true }
-                    .sheet(isPresented: $configuring) {
-                        NavigationStack {
-                        Form {
-                            Picker("Temperature", selection: $unit) {
-                                if unit.isEmpty { Text("Choose").tag("") }
-                                Text("°F").tag("F")
-                                Text("°C").tag("C")
-                            }.disabled(!temperature.isEmpty)
-                            Picker("Favorite", selection: $favorite) {
-                                ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
-                            }
-                            Stepper("Weekly goal · \(goal) sessions", value: $goal, in: 1...30)
-                            Stepper("Contrast · \(rounds) rounds", value: $rounds, in: 1...5)
-                                .disabled(journal.current != nil)
-                        }.navigationTitle("Settings")
-                            .toolbar { Button("Done") { configuring = false } }
-                        }
+                }
+            }
+            .sheet(isPresented: $configuring) { profileSettings }
+        }
+    }
+
+    @ViewBuilder private var profileStats: some View {
+        SWStat(name: "Sessions", value: journal.history.count)
+        SWStat(name: "Posts", value: localPostCount)
+        SWStat(name: "Following", value: community.following.count)
+    }
+
+    private var profileSettings: some View {
+        NavigationStack {
+            Form {
+                Section("Heart rate") {
+                    NavigationLink {
+                        AgeWeightForm(account: account, onboarding: false)
+                    } label: {
+                        Label("Age & weight", systemImage: "heart.fill")
+                    }
+                    ZoneSettingsLink()
+                }
+                .listRowBackground(Color.swSurface)
+
+                Section("Session preferences") {
+                    Picker("Temperature", selection: $unit) {
+                        if unit.isEmpty { Text("Choose").tag("") }
+                        Text("°F").tag("F")
+                        Text("°C").tag("C")
+                    }.disabled(!temperature.isEmpty)
+                    Picker("Favorite", selection: $favorite) {
+                        ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
                     }
                 }
-                Button(account.isEmpty ? "Leave guest mode" : "Sign out", role: .destructive, action: logout)
-            }.navigationTitle("Profile")
-            .toolbar { Button("Done") { profileOpen = false } }
+                .listRowBackground(Color.swSurface)
+
+                Section("Goals and rounds") {
+                    Stepper("Weekly goal · \(goal) sessions", value: $goal, in: 1...30)
+                    Stepper("Contrast · \(rounds) rounds", value: $rounds, in: 1...5)
+                        .disabled(journal.current != nil)
+                }
+                .monospacedDigit()
+                .listRowBackground(Color.swSurface)
+            }
+            .swList()
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { configuring = false } }
         }
     }
 }
@@ -1030,18 +1792,45 @@ struct PostReplies: View {
     private var comment: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        Button { post.liked.toggle() } label: {
-            Label("\(post.likes + (post.liked ? 1 : 0)) likes", systemImage: post.liked ? "heart.fill" : "heart")
-        }
-        ForEach(post.comments.indices, id: \.self) { index in
-            Text("You · " + post.comments[index]).font(.subheadline)
-        }
-        HStack {
-            TextField("Add a comment", text: $draft, axis: .vertical)
-            Button("Post") {
-                post.comments.append(comment)
-                draft = ""
-            }.buttonStyle(.borderless).disabled(comment.isEmpty)
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            HStack {
+                let likes = post.likes + (post.liked ? 1 : 0)
+                Button { post.liked.toggle() } label: {
+                    Label(likes == 1 ? "1 like" : "\(likes) likes", systemImage: post.liked ? "heart.fill" : "heart")
+                        .foregroundStyle(post.liked ? Color.swHeat : .secondary)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                Label("\(post.comments.count)", systemImage: "bubble.right")
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(post.comments.count == 1 ? "1 comment" : "\(post.comments.count) comments")
+            }
+            .font(.subheadline.weight(.semibold).monospacedDigit())
+            ForEach(post.comments.indices, id: \.self) { index in
+                Text("You · " + post.comments[index]).font(.subheadline)
+            }
+            HStack {
+                TextField("Add a comment", text: $draft, axis: .vertical)
+                Button("Post") {
+                    post.comments.append(comment)
+                    draft = ""
+                }
+                .buttonStyle(.borderless)
+                .fontWeight(.bold)
+                .disabled(comment.isEmpty)
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
+            .background(Color.swRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(.white.opacity(0.10), lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            }
         }
     }
 }
@@ -1062,10 +1851,20 @@ struct ProfileEditor: View {
     var body: some View {
         Form {
             Section {
-                draft.picture
-                PhotosPicker("Choose avatar", selection: $photo, matching: .images)
-                if loading { ProgressView() }
-                if failed { Text("Couldn’t load this photo. Try another image.") }
+                VStack(spacing: 12) {
+                    draft.picture(size: 80).accessibilityHidden(true)
+                    PhotosPicker(selection: $photo, matching: .images) {
+                        Label("Choose avatar", systemImage: "photo")
+                    }
+                    .buttonStyle(.bordered)
+                    if loading { ProgressView() }
+                    if failed {
+                        Text("Couldn’t load this photo. Try another image.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
                 if draft.avatar != nil {
                     Button("Remove avatar", role: .destructive) {
                         photo = nil
@@ -1074,14 +1873,26 @@ struct ProfileEditor: View {
                     }.disabled(loading)
                 }
             }
-            Section("Username") {
+            .listRowBackground(Color.swSurface)
+            Section {
                 TextField("Username", text: $draft.username)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
-                Text("Use 1–24 letters, numbers or underscores.").font(.caption)
+            } header: {
+                Text("Username").swEyebrow()
+            } footer: {
+                Text("Use 1–24 letters, numbers or underscores.")
             }
-            Section("Bio") { TextField("About you", text: $draft.bio, axis: .vertical) }
+            .listRowBackground(Color.swSurface)
+            Section("Bio") {
+                TextField("About you", text: $draft.bio, axis: .vertical)
+                    .lineLimit(3...8)
+            }
+            .listRowBackground(Color.swSurface)
         }
+        .swList()
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Edit profile")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Button("Save") {
                 community.username = draft.username

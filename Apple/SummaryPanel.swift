@@ -22,8 +22,12 @@ struct SummaryPanel: View {
     private var busy: Bool { action != .idle }
 
     var body: some View {
-        Section(source) {
+        Section {
             Text(text ?? analysis.facts)
+                .font(.body.monospacedDigit())
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 6)
                 .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
                     if case .success(let file) = result { action = .install(file) }
                     else { message = "Couldn’t open the file. Try again from Files." }
@@ -37,26 +41,32 @@ struct SummaryPanel: View {
             if busy {
                 ProgressView(action == .cloud ? "Asking OpenAI…" : action == .local ? "Checking on-device summary…" : "Updating Gemma…")
                     .font(.footnote)
+                    .tint(Color.swHeat)
             }
-            if !message.isEmpty { Text(message).font(.footnote).foregroundStyle(.secondary) }
+            if !message.isEmpty {
+                Label(message, systemImage: "info.circle")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             DisclosureGroup("On-device Gemma", isExpanded: $gemmaOpen) {
                 if installed {
-                    Text("Gemma 3 270M · Installed on this iPhone").font(.footnote)
+                    Label("Gemma 3 270M · Installed on this iPhone", systemImage: "checkmark.circle")
+                        .font(.footnote).foregroundStyle(.secondary)
                     Button("Try Gemma again") { action = .local }.disabled(busy)
                     Button("Remove model", role: .destructive) { removing = true }.disabled(busy)
                 } else {
                     Text("Import the 304 MB Gemma 3 270M IT model once to use it for summaries on this iPhone. Review and accept the publisher’s terms on Hugging Face before downloading.")
-                        .font(.footnote)
+                        .font(.footnote).foregroundStyle(.secondary)
                     Link("Model page and terms", destination: URL(string: "https://huggingface.co/litert-community/gemma-3-270m-it")!)
                     Text(Gemma.filename).font(.caption.monospaced()).textSelection(.enabled)
                     Button("Import from Files") { picking = true }.disabled(busy)
                 }
             }
+            .font(.subheadline.weight(.medium))
             if let service = CloudSummary.configured {
                 DisclosureGroup("Summarize with OpenAI", isExpanded: $cloudOpen) {
                     if service.local || token != nil {
                         Text("Send this session’s type, duration and previous average through SaunaWise to OpenAI once. Notes, temperature, heart rate and profile stay out of the prompt.")
-                            .font(.footnote)
+                            .font(.footnote).foregroundStyle(.secondary)
                         Button("Send timing and summarize") {
                             // Only a tap may start a paid request. A List row
                             // disappearing and reappearing must never retry it.
@@ -65,11 +75,16 @@ struct SummaryPanel: View {
                             Task { await perform(.cloud) }
                         }.disabled(busy)
                     } else {
-                        Text("Sign in to request a cloud summary. Local analysis works in guest mode.").font(.footnote)
+                        Text("Sign in again to request a cloud summary. Local analysis is still available.").font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                 }
+                .font(.subheadline.weight(.medium))
             }
+        } header: {
+            Text(source).swEyebrow()
         }
+        .listRowBackground(Color.swSurface)
     }
 
     @MainActor private func perform(_ current: Action) async {

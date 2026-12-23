@@ -2,7 +2,7 @@
 # A disposable iPhone keeps synthetic cutoffs and the test workout isolated.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-flags='$(inherited)'
+flags='$(inherited) -DSAUNAWISE_UI_TESTS'
 case "${1:-}" in
   '') ;;
   --live)
@@ -19,5 +19,5 @@ cleanup_test_iphone() {
 trap cleanup_test_iphone EXIT
 trap 'exit 1' HUP INT TERM
 xcodebuild -project SaunaWise.xcodeproj -scheme SaunaWiseTimer -destination "platform=iOS Simulator,id=$device" \
-  -derivedDataPath "$PWD/DerivedData" -parallel-testing-enabled NO -quiet \
+  -derivedDataPath "$PWD/DerivedData/iphone-ui" -parallel-testing-enabled NO -quiet \
   "OTHER_SWIFT_FLAGS=$flags" test

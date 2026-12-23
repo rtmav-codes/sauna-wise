@@ -23,9 +23,11 @@ function run(env, status, ...args) {
   return output
 }
 
-test('no settings gives a guest checklist, explicit targets require their pairs', () => {
+test('missing settings disable provider sign-in, explicit targets require their pairs', () => {
   const checklist = run({}, 0)
-  assert.equal(checklist.match(/Guest mode only/g)?.length, 2)
+  for (const client of ['Web', 'iPhone']) {
+    assert.ok(checklist.includes(client + ' settings absent. Provider sign-in unavailable.'))
+  }
   for (const item of ['docs/SIGN_IN.md', 'Supabase', 'Google', 'Apple']) assert.ok(checklist.includes(item))
   assert.ok(run({}, 1, '--web').includes('VITE_SUPABASE_URL'))
   assert.ok(run(web, 1, '--both').includes('SUPABASE_PUBLISHABLE_KEY'))

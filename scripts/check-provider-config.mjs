@@ -14,7 +14,7 @@ function checkPair(label, required) {
   const raw = process.env[urlName]?.trim()
   const key = process.env[keyName]?.trim()
   if (!required && raw === undefined && key === undefined) {
-    console.log(label + ' settings absent. Guest mode only.')
+    console.log(label + ' settings absent. Provider sign-in unavailable.')
     return
   }
 

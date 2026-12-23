@@ -88,6 +88,43 @@ enum HealthZoneTests {
         check(draft.range(for: 1) == "10 to <20.50 bpm", "Interior range")
         check(draft.range(for: 2) == "20.50 bpm and up", "Open final range")
 
+        for age in ["", "12", "110.1", "111", "30.0", "30 years"] {
+            check(AgeWeightZones.parseAge(age) == nil, "Reject invalid age \(age)")
+        }
+        check(AgeWeightZones.parseAge("13") == 13 && AgeWeightZones.parseAge("110") == 110,
+              "Age bounds are inclusive")
+        for weight in ["", "29.99", "300.01", "1e2", "nan", "70.1.2"] {
+            check(AgeWeightZones.parseWeight(weight, unit: .kg, decimalSeparator: ".") == nil,
+                  "Reject invalid kg input \(weight)")
+        }
+        check(AgeWeightZones(age: 13, weightKg: 30) != nil && AgeWeightZones(age: 110, weightKg: 300) != nil,
+              "Weight bounds are inclusive")
+        check(AgeWeightZones(age: 12, weightKg: 70) == nil && AgeWeightZones(age: 30, weightKg: .nan) == nil,
+              "Stored values must pass validation too")
+        check(AgeWeightZones.parseWeight("70,5", unit: .kg, decimalSeparator: ",") == 70.5, "Local decimal weight")
+        check(AgeWeightZones.parseWeight("66", unit: .lb, decimalSeparator: ".") == nil &&
+              AgeWeightZones.parseWeight("661.4", unit: .lb, decimalSeparator: ".") == nil, "Check pounds in kg")
+        for kg in [30.0, 300.0] {
+            let pounds = String(WeightUnit.lb.displayValue(kg))
+            check(AgeWeightZones.parseWeight(pounds, unit: .lb) == kg, "Pounds preserve the inclusive \(kg) kg bound")
+        }
+        let kilograms = AgeWeightZones.parseWeight("150.5", unit: .lb, decimalSeparator: ".")!
+        check(abs(kilograms - 150.5 * 0.45359237) < 1e-9 &&
+              abs(WeightUnit.lb.displayValue(kilograms) - 150.5) < 1e-9, "Decimal pounds round trip through kg")
+
+        let estimate = AgeWeightZones(age: 30, weightKg: 70)!
+        check(estimate.maxHR == 187 && AgeWeightZones(age: 70, weightKg: 70)?.maxHR == 159,
+              "Tanaka estimates at reference weight")
+        check(estimate.cutoffs.fields == ["112", "131", "150", "168"], "Five zones from rounded percentages")
+        check(AgeWeightZones.weightAdjustment(50) == 1 && AgeWeightZones.weightAdjustment(90) == -1,
+              "Weight correction changes sign at 70 kg")
+        // The positive cap can only be exercised outside the valid input range.
+        check(AgeWeightZones.weightAdjustment(-50) == 5 && AgeWeightZones.weightAdjustment(300) == -5,
+              "Weight adjustment stays within five bpm")
+        let revised = AgeWeightZones(age: 35, weightKg: 90)!
+        check(revised.maxHR == 182.5 && revised.cutoffs.fields == ["110", "128", "146", "164"],
+              "Apply percentages before rounding the adjusted estimate")
+
         let displayCutoffs = ZoneCutoffs(["110", "120.125", "130.001"])!
         func displayed(_ value: Double, locale: String = "en_US") -> String {
             PulseReading.displayBPM(value, cutoffs: displayCutoffs, locale: Locale(identifier: locale))
@@ -223,7 +260,55 @@ enum HealthZoneTests {
         try guest.save(nil)
         check(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty, "Clearing again leaves no data")
 
+        let suite = "SaunaWiseTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let account = UUID().uuidString
+        for (unit, goal) in [("", 3), ("K", 3), ("F", 0), ("C", 31)] {
+            check(!estimate.completeOnboarding(account: account, weightUnit: .lb, temperature: unit,
+                                               favorite: .ice, goal: goal, defaults: defaults),
+                  "Require a temperature unit and weekly goal in range")
+        }
+        check(!defaults.bool(forKey: "onboarded" + account) &&
+              AgeWeightZones.load(account: account, defaults: defaults) == nil,
+              "An incomplete survey saves no measurements or completion flag")
+        check(estimate.completeOnboarding(account: account, weightUnit: .lb, temperature: "C",
+                                          favorite: .ice, goal: 3, defaults: defaults), "Complete the survey")
+        check(defaults.bool(forKey: "onboarded" + account) && defaults.string(forKey: "unit" + account) == "C" &&
+              defaults.string(forKey: "favorite" + account) == Mode.ice.rawValue &&
+              defaults.integer(forKey: "goal" + account) == 3,
+              "Persist the dashboard preferences and completion flag")
+        check(defaults.integer(forKey: "age" + account) == 30 && defaults.double(forKey: "weightKg" + account) == 70 &&
+              defaults.string(forKey: "weightUnit" + account) == "lb", "Store kg separately from the display unit")
+        check(AgeWeightZones.load(account: account, defaults: defaults) == estimate &&
+              AgeWeightZones.displayUnit(account: account, defaults: defaults) == .lb, "Reload profile measurements")
+        for other in ["", id] {
+            check(!defaults.bool(forKey: "onboarded" + other) && AgeWeightZones.load(account: other, defaults: defaults) == nil,
+                  "Guest and other accounts remain separate")
+        }
+
         #if canImport(Combine)
+        let automatic = PulseSettings(account: account, directory: root, defaults: defaults)
+        check(automatic.cutoffs?.fields == estimate.cutoffs.fields, "Use profile estimates by default")
+        check(automatic.save(draft) && automatic.cutoffs?.fields == draft.fields, "Manual cutoffs override estimates")
+        revised.save(account: account, unit: .kg, defaults: defaults)
+        automatic.reload()
+        check(automatic.estimate == revised && automatic.cutoffs?.fields == draft.fields,
+              "Updating measurements refreshes the estimate and preserves the override")
+        let restored = PulseSettings(account: account, directory: root, defaults: defaults)
+        check(restored.cutoffs?.fields == draft.fields, "Manual override survives relaunch")
+        check(restored.save(nil) && restored.cutoffs?.fields == revised.cutoffs.fields,
+              "Removing the override immediately restores the latest estimate")
+        automatic.reload()
+        check(automatic.cutoffs?.fields == revised.cutoffs.fields, "Clearing the manual override persists")
+        try Data("[]".utf8).write(to: folder.appendingPathComponent(account + ".json"))
+        automatic.reload()
+        check(automatic.loadFailed && automatic.cutoffs == nil, "Never silently replace unreadable manual cutoffs")
+        check(automatic.save(nil), "An unreadable override can still be removed")
+        defaults.removeObject(forKey: "weightKg" + account)
+        automatic.reload()
+        check(automatic.cutoffs == nil, "Incomplete measurements leave zones off")
+
         // Exercise the same settings object that each account's dashboard owns.
         let firstProfile = PulseSettings(account: id, directory: root)
         let original = ZoneCutoffs(["84"])!

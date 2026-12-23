@@ -2,11 +2,14 @@
 import Combine
 import Foundation
 
-/// Owned by the account-identified Dashboard. Only the cutoffs survive logout.
+/// Profile settings persist locally. Health access lasts for this dashboard only.
 @MainActor
 final class PulseSettings: ObservableObject {
+    private let account: String
+    private let defaults: UserDefaults
     private let file: ZoneFile?
-    @Published private(set) var cutoffs: ZoneCutoffs?
+    @Published private(set) var estimate: AgeWeightZones?
+    @Published private(set) var manualCutoffs: ZoneCutoffs?
     @Published private(set) var loadFailed = false
     @Published private(set) var requestedHealth = false
     private(set) var healthRequest: Task<Void, Never>?
@@ -14,7 +17,15 @@ final class PulseSettings: ObservableObject {
     @Published private(set) var healthRequestFailed = false
     @Published private(set) var metricsRequestID: UUID?
 
-    init(account: String, directory: URL = .applicationSupportDirectory) {
+    // A locked or corrupt file may contain an override. Only fall back to the
+    // profile estimate when we know there are no saved cutoffs.
+    var cutoffs: ZoneCutoffs? {
+        loadFailed ? nil : manualCutoffs ?? estimate?.cutoffs
+    }
+
+    init(account: String, directory: URL = .applicationSupportDirectory, defaults: UserDefaults = .standard) {
+        self.account = account
+        self.defaults = defaults
         file = ZoneFile(account: account, directory: directory)
         reload()
     }
@@ -46,11 +57,12 @@ final class PulseSettings: ObservableObject {
     }
 
     func reload() {
+        estimate = file == nil ? nil : AgeWeightZones.load(account: account, defaults: defaults)
         do {
-            cutoffs = try file?.load()
+            manualCutoffs = try file?.load()
             loadFailed = file == nil
         } catch {
-            cutoffs = nil
+            manualCutoffs = nil
             loadFailed = true
         }
     }
@@ -59,7 +71,7 @@ final class PulseSettings: ObservableObject {
         guard let file else { return false }
         do {
             try file.save(value)
-            cutoffs = value
+            manualCutoffs = value
             loadFailed = false
             return true
         } catch {
@@ -79,16 +91,37 @@ struct ZoneSettingsLink: View {
         NavigationLink {
             ZoneEditor(cutoffs: settings.cutoffs)
         } label: {
-            VStack(alignment: .leading) {
-                Label("Heart rate zones", systemImage: "heart.text.square")
-                if settings.loadFailed {
-                    Text("Settings unavailable").font(.caption)
-                } else if let cutoffs = settings.cutoffs {
-                    Text("\(cutoffs.fields.count + 1) zones · Edit or preview").font(.caption)
-                } else {
-                    Text("Off · Set cutoffs or preview").font(.caption)
+            #if os(iOS)
+            HStack(spacing: 12) {
+                Image(systemName: "heart.text.square")
+                    .font(.title2).foregroundStyle(Color.swHeat)
+                    .frame(width: 42, height: 42)
+                    .background(Color.swHeat.opacity(0.13), in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Heart rate zones").font(.headline)
+                    status.foregroundStyle(.secondary).monospacedDigit()
                 }
             }
+            .padding(.vertical, 6)
+            #else
+            VStack(alignment: .leading) {
+                Label("Heart rate zones", systemImage: "heart.text.square")
+                status
+            }
+            #endif
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        if settings.loadFailed {
+            Text("Settings unavailable").font(.caption)
+        } else if let manual = settings.manualCutoffs {
+            Text("\(manual.fields.count + 1) zones · Manual").font(.caption)
+        } else if settings.estimate != nil {
+            Text("5 zones · Age & weight").font(.caption)
+        } else {
+            Text("Off · Set cutoffs or preview").font(.caption)
         }
     }
 }
@@ -119,10 +152,51 @@ private struct ZoneEditor: View {
         else { saveFailed = true }
     }
 
+    private var canClear: Bool {
+        settings.manualCutoffs != nil || settings.loadFailed
+    }
+
+    private func estimatedZones(_ estimate: AgeWeightZones) -> some View {
+        let cutoffs = estimate.cutoffs
+        return Section("Age & weight") {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Estimated max HR", systemImage: "heart.fill")
+                    .font(.subheadline.bold())
+                    #if os(iOS)
+                    .foregroundStyle(Color.swHeat)
+                    #endif
+                Text("\(estimate.maxHR, format: .number.precision(.fractionLength(0...2))) bpm")
+                    .font(.title2.bold().monospacedDigit())
+                Text("These estimates use your age and weight. They are not medical advice.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 4)
+            .privacySensitive()
+            ForEach(0...cutoffs.fields.count, id: \.self) { index in
+                LabeledContent("Zone \(index + 1)", value: cutoffs.range(for: index))
+                    .font(.subheadline.monospacedDigit())
+                    .privacySensitive()
+            }
+            if canClear {
+                Button("Use age & weight zones") { confirmingClear = true }
+                    #if os(iOS)
+                    .buttonStyle(SWPrimaryButtonStyle())
+                    #endif
+            } else {
+                Label("Using age & weight zones", systemImage: "checkmark.circle.fill")
+                    .font(.footnote.bold())
+            }
+        }
+        #if os(iOS)
+        .listRowBackground(Color.swSurface)
+        #endif
+    }
+
     var body: some View {
         let entries = fields.map(\.value)
         let draft = ZoneCutoffs(entries, decimalSeparator: locale.decimalSeparator ?? ".")
         Form {
+            if let estimate = settings.estimate { estimatedZones(estimate) }
             Section("Your cutoffs") {
                 #if TIMER_ONLY
                 Text("Apple Health is off in this build. Only the synthetic preview is available.")
@@ -130,10 +204,14 @@ private struct ZoneEditor: View {
                 #endif
                 Text("Enter positive bpm values in increasing order. Each cutoff starts the next zone.")
                     .font(.footnote)
+                if settings.estimate != nil {
+                    Text("Saving manual cutoffs keeps them fixed when your age or weight changes.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 ForEach($fields) { $field in
                     TextField("Cutoff \(field.id + 1) (bpm)", text: $field.value)
                         #if os(iOS)
-                        .keyboardType(.decimalPad)
+                        .keyboardType(.decimalPad).font(.headline.monospacedDigit())
                         #endif
                         .privacySensitive()
                 }
@@ -147,6 +225,9 @@ private struct ZoneEditor: View {
                         .font(.caption).foregroundStyle(.orange)
                 }
             }
+            #if os(iOS)
+            .listRowBackground(Color.swSurface)
+            #endif
             Section {
                 Text("Cutoffs stay with this profile on this device.").font(.footnote)
                 #if !TIMER_ONLY
@@ -163,15 +244,17 @@ private struct ZoneEditor: View {
                 Button("Save zones") {
                     if let draft { commit(draft) }
                 }.disabled(draft == nil)
-                if settings.cutoffs != nil || settings.loadFailed {
+                #if os(iOS)
+                .buttonStyle(SWPrimaryButtonStyle())
+                #endif
+                if canClear {
                     Button("Clear zones", role: .destructive) { confirmingClear = true }
-                        .alert("Remove saved cutoffs?", isPresented: $confirmingClear) {
-                            Button("Clear zones", role: .destructive) { commit(nil) }
-                            Button("Cancel", role: .cancel) {}
-                        }
                 }
                 if saveFailed { Text("Couldn’t update zones. Try again.").font(.caption) }
             }
+            #if os(iOS)
+            .listRowBackground(Color.swSurface)
+            #endif
             Section("Local preview · Synthetic") {
                 Text("Try cutoffs without saving. These sample values are made up.").font(.footnote)
                 if let report = PulseReport.syntheticPreview {
@@ -184,9 +267,21 @@ private struct ZoneEditor: View {
                     }
                 }
             }
+            #if os(iOS)
+            .listRowBackground(Color.swSurface)
+            .monospacedDigit()
+            #endif
+        }
+        .alert("Remove saved cutoffs?", isPresented: $confirmingClear) {
+            Button("Clear zones", role: .destructive) { commit(nil) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(settings.estimate == nil ? "This turns off heart rate zones." :
+                    "Your zones will follow your age and weight.")
         }
         .navigationTitle("Heart rate zones")
         #if os(iOS)
+        .swList()
         .scrollDismissesKeyboard(.immediately)
         #endif
     }
@@ -222,7 +317,12 @@ struct ZoneDistribution: View {
                     }
                     Text(cutoffs.range(for: index)).foregroundStyle(.secondary)
                     ProgressView(value: Double(counts[index]), total: Double(total))
+                        #if os(iOS)
+                        .progressViewStyle(.linear).tint(Color.swHeat).accessibilityHidden(true)
+                        .padding(.vertical, 4)
+                        #else
                         .progressViewStyle(.linear).tint(.orange).accessibilityHidden(true)
+                        #endif
                 }
                 .font(.caption)
                 .accessibilityElement(children: .combine)
