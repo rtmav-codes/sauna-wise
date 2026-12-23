@@ -14,26 +14,34 @@ struct WatchHeartRateChart: View {
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
-            let elapsed = run.elapsed(now)
             let hidden = redaction.contains(.privacy)
             let bpm = hidden ? nil : pulse.bpm(since: run.start, now: now)
-            VStack(spacing: width * 0.025) {
-                HStack(spacing: width * 0.035) {
-                    Image(systemName: "heart.fill").accessibilityHidden(true)
-                    Text("HEART RATE")
+            VStack(spacing: width * 0.035) {
+                HStack(spacing: width * 0.03) {
+                    VStack(spacing: 1) {
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: width * 0.115))
+                            .foregroundStyle(Color.watchHeat)
+                        Text("BPM")
+                            .font(.system(size: width * 0.072, weight: .bold).width(.condensed))
+                    }
+                    .fixedSize()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("HEART RATE")
+                    .accessibilityAddTraits(.isHeader)
+                    current(bpm, width: width)
+                    zoneBadge(bpm, width: width)
                 }
-                .font(.system(size: width * 0.105, weight: .bold).width(.condensed))
-                .accessibilityAddTraits(.isHeader)
-                current(bpm, width: width)
-                PulsePlot(points: hidden ? [] : pulse.points, elapsed: elapsed, ink: run.dialInk)
+                .frame(height: width * 0.26)
+                PulsePlot(points: hidden ? [] : pulse.points, elapsed: run.elapsed(now),
+                          ink: run.dialInk, cutoffs: cutoffs)
                 footer
-                    .buttonStyle(ChartButtonStyle(width: width, color: run.dialInk.glow))
+                    .buttonStyle(WatchPillStyle(fill: .watchRaised, ink: run.dialInk.glow))
                     .font(.system(size: width * 0.095, weight: .semibold, design: .rounded))
-                    .frame(height: width * 0.22)
             }
             .lineLimit(1)
             .minimumScaleFactor(0.65)
-            .foregroundStyle(run.dialInk.glow)
+            .foregroundStyle(.white)
             .tint(run.dialInk.glow)
             .opacity(dimmed ? 0.7 : 1)
         }
@@ -43,21 +51,35 @@ struct WatchHeartRateChart: View {
     private func current(_ bpm: Double?, width: CGFloat) -> some View {
         let value = bpm.map { PulseReading.dialLabel($0, cutoffs: cutoffs) }
         let paused = run.start == nil
-        return HStack(alignment: value == nil ? .center : .firstTextBaseline, spacing: width * 0.035) {
-            if paused {
-                Image(systemName: "pause.fill")
+        return Text(verbatim: paused ? "PAUSED" : value ?? "—")
+            .font(paused ? .system(size: width * 0.12, weight: .bold).width(.condensed) :
+                    .system(size: width * 0.24, weight: .bold, design: .rounded).monospacedDigit())
+            .minimumScaleFactor(0.45)
+            .frame(maxWidth: .infinity)
+            .accessibilityLabel("Current heart rate")
+            .accessibilityValue(paused ? "Paused" : value.map { "\($0) beats per minute" } ?? "Unavailable")
+    }
+
+    private func zoneBadge(_ bpm: Double?, width: CGFloat) -> some View {
+        Group {
+            if let bpm, let cutoffs, let index = cutoffs.zones.zoneIndex(for: bpm) {
+                Text("ZONE \(index + 1)")
+                    .padding(.horizontal, width * 0.032)
+                    .foregroundStyle(.black)
+                    .frame(width: width * 0.35, height: width * 0.16)
+                    .background(Color.watchZone(index: index, count: cutoffs.fields.count + 1), in: Capsule())
+                    .accessibilityValue("Zone \(index + 1), \(cutoffs.range(for: index))")
             } else {
-                Text(verbatim: value ?? "—")
-                    .font(.system(size: width * 0.21, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(run.dialInk.white)
+                Text("ZONE —")
+                    .padding(.horizontal, width * 0.032)
+                    .foregroundStyle(.white.opacity(0.72))
+                    .frame(width: width * 0.35, height: width * 0.16)
+                    .background(Color.watchRaised, in: Capsule())
+                    .accessibilityValue("Unavailable")
             }
-            Text(paused ? "PAUSED" : "BPM")
         }
-        .font(.system(size: width * 0.11, weight: .bold).width(.condensed))
-        .frame(height: width * 0.25)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Current heart rate")
-        .accessibilityValue(paused ? "Paused" : value.map { "\($0) beats per minute" } ?? "Unavailable")
+        .font(.system(size: width * 0.074, weight: .bold).width(.condensed).monospacedDigit())
+        .accessibilityLabel("Heart rate zone")
     }
 
     @ViewBuilder private var footer: some View {
@@ -81,76 +103,71 @@ struct WatchHeartRateChart: View {
         }
         .accessibilityLabel("Session controls")
     }
-
-    private struct ChartButtonStyle: ButtonStyle {
-        let width: CGFloat
-        let color: Color
-
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label
-                .frame(width: width * 0.84, height: width * 0.22)
-                .background(color.opacity(configuration.isPressed ? 0.32 : 0.15), in: Capsule())
-                .contentShape(Capsule())
-        }
-    }
 }
 
 private struct PulsePlot: View {
     let points: [WatchPulse.Point]
     let elapsed: TimeInterval
     let ink: DialInk
+    let cutoffs: ZoneCutoffs?
 
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
             let low = points.lazy.map(\.bpm).min()
             let high = points.lazy.map(\.bpm).max()
-            let axisWidth = points.isEmpty ? 0 : width * 0.26
-            VStack(spacing: width * 0.025) {
-                HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                if let low, let high {
+                    HStack(spacing: 0) {
+                        stat("LOW", low, width: width)
+                        Color.watchLine.frame(width: 0.5, height: width * 0.08)
+                        stat("HIGH", high, width: width)
+                    }
+                    .frame(height: width * 0.155)
+                    Color.watchLine.frame(height: 0.5)
+                }
+                Canvas { context, size in
+                    drawGrid(in: &context, size: size)
                     if let low, let high {
-                        VStack(alignment: .trailing, spacing: 0) {
-                            Text(high, format: .number.precision(.fractionLength(0...1)))
-                            if low < high {
-                                Spacer(minLength: 0)
-                                Text(low, format: .number.precision(.fractionLength(0...1)))
-                            }
-                        }
-                        .padding(.trailing, width * 0.03)
-                        .padding(.bottom, 5)
-                        .frame(width: axisWidth, alignment: .trailing)
-                    }
-                    Canvas { context, size in
-                        let plot = CGSize(width: size.width, height: size.height - 5)
-                        drawGrid(in: &context, size: plot)
-                        if let low, let high {
-                            drawSamples(in: &context, size: plot, low: low, high: high)
-                        }
-                    }
-                    .overlay {
-                        if points.isEmpty {
-                            Text("No readings yet")
-                                .font(.system(size: width * 0.103, weight: .medium, design: .rounded))
-                                .foregroundStyle(ink.white)
-                                .padding(.horizontal, width * 0.045)
-                                .padding(.vertical, width * 0.025)
-                                .background(.black)
-                                .padding(.bottom, 5)
-                        }
+                        drawSamples(in: &context, size: size, low: low, high: high)
                     }
                 }
+                .overlay {
+                    if points.isEmpty {
+                        Text("No readings yet")
+                            .font(.system(size: width * 0.095, weight: .semibold, design: .rounded))
+                            .padding(4)
+                            .background(Color.watchSurface)
+                    }
+                }
+                .padding(.horizontal, 5)
+                .padding(.top, 4)
                 HStack {
                     Text(verbatim: clock(0))
                     Spacer()
                     Text(verbatim: clock(elapsed))
                 }
-                .padding(.leading, axisWidth)
+                .font(.system(size: width * 0.073, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
             }
-            .font(.system(size: width * 0.084, weight: .semibold, design: .rounded).monospacedDigit())
+            .watchCard(padding: 0)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Session heart rate chart")
             .accessibilityValue(description(low: low, high: high))
         }
+    }
+
+    private func stat(_ label: String, _ bpm: Double, width: CGFloat) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Text(verbatim: label)
+                .font(.system(size: width * 0.068, weight: .bold).width(.condensed))
+                .foregroundStyle(.secondary)
+            Text(verbatim: PulseReading.dialLabel(bpm, cutoffs: cutoffs))
+                .font(.system(size: width * 0.094, weight: .bold, design: .rounded).monospacedDigit())
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func description(low: Double?, high: Double?) -> String {
@@ -162,7 +179,7 @@ private struct PulsePlot: View {
     }
 
     private func drawGrid(in context: inout GraphicsContext, size: CGSize) {
-        var grid = Path(), ticks = Path()
+        var grid = Path()
         for index in 0...4 {
             let x = size.width * CGFloat(index) / 4
             grid.move(to: CGPoint(x: x, y: 0))
@@ -173,18 +190,12 @@ private struct PulsePlot: View {
             grid.move(to: CGPoint(x: 0, y: y))
             grid.addLine(to: CGPoint(x: size.width, y: y))
         }
-        for index in 0...40 {
-            let x = size.width * CGFloat(index) / 40
-            ticks.move(to: CGPoint(x: x, y: size.height))
-            ticks.addLine(to: CGPoint(x: x, y: size.height + (index.isMultiple(of: 5) ? 4 : 2)))
-        }
-        context.stroke(grid, with: .color(ink.scale.opacity(0.35)), lineWidth: 0.6)
-        context.stroke(ticks, with: .color(ink.scale.opacity(0.8)), lineWidth: 0.8)
+        context.stroke(grid, with: .color(.watchLine), lineWidth: 0.5)
     }
 
     private func drawSamples(in context: inout GraphicsContext, size: CGSize, low: Double, high: Double) {
         var trace = Path(), dots = Path()
-        let inset: CGFloat = 6
+        let inset: CGFloat = min(5, size.height / 2)
         for point in points {
             let progress = elapsed > 0 ? min(1, max(0, point.elapsed / elapsed)) : 0
             let x = 4 + (size.width - 8) * progress

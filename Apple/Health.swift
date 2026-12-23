@@ -372,7 +372,14 @@ import SwiftUI
 #if TIMER_ONLY
 struct HealthPanel: View {
     let unit: String
-    var body: some View { Text("Timer test build · Apple Health disabled").font(.caption) }
+    var body: some View {
+        Text("Timer test build · Apple Health disabled").font(.caption)
+            #if os(watchOS)
+            .foregroundStyle(.secondary)
+            .watchCard()
+            .watchRow()
+            #endif
+    }
 }
 struct HeartReading: View {
     let run: Session
@@ -408,6 +415,9 @@ struct HealthPanel: View {
             #if os(iOS)
             .buttonStyle(SWPrimaryButtonStyle())
             .padding(.vertical, 4)
+            #else
+            .buttonStyle(WatchPillStyle(fill: .watchRaised, ink: .watchHeat))
+            .watchRow()
             #endif
             .task(id: settings.metricsRequestID) {
                 if settings.metricsRequestID != nil { await load() }
@@ -419,6 +429,11 @@ struct HealthPanel: View {
                 Text(row).font(.footnote).privacySensitive()
                     #if os(iOS)
                     .monospacedDigit().lineSpacing(3).padding(.vertical, 4)
+                    #else
+                    .fontWeight(.semibold).monospacedDigit()
+                    .lineSpacing(3)
+                    .watchCard()
+                    .watchRow()
                     #endif
             }
             Text("Also use available heart readings for timers and recaps on this device.")
@@ -431,6 +446,8 @@ struct HealthPanel: View {
         }
         #if os(iOS)
         .listRowBackground(Color.swSurface)
+        #else
+        .listRowBackground(Color.watchSurface)
         #endif
     }
 
@@ -592,10 +609,26 @@ private struct CompletedPulse: View {
             if loading {
                 Text("Reading Apple Health…").font(.caption)
             } else if let report {
+                #if os(watchOS)
+                Label("Heart rate · BPM", systemImage: "heart.fill")
+                    .font(.footnote.bold())
+                    .foregroundStyle(Color.watchHeat)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { metrics(report) }
+                    VStack(alignment: .leading, spacing: 6) { metrics(report) }
+                }
+                #else
                 Label("Average · \(PulseReading.displayBPM(report.average, cutoffs: settings.cutoffs)) bpm", systemImage: "heart.fill")
                 Label("Peak · \(PulseReading.displayBPM(report.peak, cutoffs: settings.cutoffs)) bpm", systemImage: "waveform.path.ecg")
+                #endif
                 Text("Individual readings from \(report.sourceName) · \(report.samples.count)").font(.caption)
+                    #if os(watchOS)
+                    .monospacedDigit().foregroundStyle(.secondary)
+                    #endif
                 if let cutoffs = settings.cutoffs, let counts = report.counts(for: cutoffs) {
+                    #if os(watchOS)
+                    Divider()
+                    #endif
                     ZoneDistribution(cutoffs: cutoffs, counts: counts, title: "Readings by zone")
                 }
             } else {
@@ -614,6 +647,24 @@ private struct CompletedPulse: View {
             loading = false
         }
     }
+
+    #if os(watchOS)
+    @ViewBuilder private func metrics(_ report: PulseReport) -> some View {
+        metric("AVG", label: "Average", bpm: report.average)
+        metric("MAX", label: "Peak", bpm: report.peak)
+    }
+
+    private func metric(_ title: String, label: String, bpm: Double) -> some View {
+        let value = PulseReading.displayBPM(bpm, cutoffs: settings.cutoffs)
+        return VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.caption2.bold()).foregroundStyle(.secondary)
+            Text(value).font(.title2.bold().monospacedDigit())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label) · \(value) bpm")
+    }
+    #endif
 }
 
 #endif

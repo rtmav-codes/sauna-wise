@@ -376,6 +376,9 @@ struct Dashboard: View {
     @State private var recap: Session?
     #if os(watchOS)
     @State private var confirmingResend = false
+    @State private var confirmingDiscard = false
+    @State private var discardFailed = false
+    @AppStorage("watch.localTimerID") private var localTimerID: String?
     #endif
 
     init(account: String, logout: @escaping () -> Void) {
@@ -415,6 +418,9 @@ struct Dashboard: View {
         var updated = journal
         guard updated.apply(command, to: run?.id ?? UUID(), host: GuestTransfer.timerHostID, at: now,
                             defaultRounds: rounds, temperature: temperatureLabel), store.save(updated) else { return }
+        #if os(watchOS)
+        if case .start = action { localTimerID = updated.current?.id.uuidString }
+        #endif
         setup = false
         if action == .finish, let record = updated.history.first { showRecap(record) }
     }
@@ -474,9 +480,10 @@ struct Dashboard: View {
                 #endif
             }
             #if os(watchOS)
-            .onChange(of: scenePhase == .active && onboarded && !setup && recap == nil && journal.current == nil,
+            .onChange(of: scenePhase == .active && onboarded && !setup && !warning && recap == nil && journal.current == nil,
                       initial: true) { _, ready in GuestTransfer.shared.acceptsTimerStart = ready }
             .onChange(of: journal.current?.id) { previous, current in
+                if current == nil { localTimerID = nil }
                 // The phone can finish the Watch timer while this view is open.
                 if current == nil, let previous, let record = journal.history.first, record.id == previous {
                     temperature = ""
@@ -522,10 +529,10 @@ struct Dashboard: View {
                 }
             }
             .id(run.id)
-            .tint(.watchIce)
+            .tint(run.stage.watchAccent)
         } else {
             // Reset the scroll position after saving preferences so the favorite is visible.
-            tracker.id(onboarded).tint(.watchIce)
+            tracker.id(onboarded).tint(setup ? mode.watchAccent : .watchHeat)
         }
         #endif
     }
@@ -581,9 +588,13 @@ struct Dashboard: View {
                         Picker("First session on menu", selection: $favorite) {
                             ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
                         }
-                        watchStepper("Weekly goal (sessions)", value: $goal, in: 1...30)
-                        Button("Save preferences") { onboarded = true }.disabled(unit.isEmpty)
                     }
+                    .listRowBackground(RoundedRectangle(cornerRadius: 16).fill(Color.watchSurface))
+                    watchStepper("Weekly goal (sessions)", value: $goal, in: 1...30)
+                    Button("Save preferences") { onboarded = true }
+                        .buttonStyle(WatchPillStyle(fill: .watchHeat))
+                        .watchRow()
+                        .disabled(unit.isEmpty)
                     #endif
                 } else {
                     #if os(iOS)
@@ -607,29 +618,10 @@ struct Dashboard: View {
                         #if os(iOS)
                         phoneSetup.disabled(account.isEmpty && watch.busy)
                         #else
-                        Section {
-                            Button { setup = false } label: {
-                                Label("All sessions", systemImage: "chevron.left")
-                            }
-                            if manual {
-                                watchStepper("Minutes", value: $minutes, in: 1...240)
-                                temperatureField(mode)
-                                Button("Save session") { saveManual() }
-                                Button("Back to timer") { manual = false; temperature = "" }
-                            } else {
-                                if mode == .contrast {
-                                    watchStepper("Rounds", value: $rounds, in: 1...5)
-                                    Text("Switch from sauna to ice bath with Next stage.").font(.caption)
-                                }
-                                Button { startOnWatch = false; warning = true } label: {
-                                    Label("Start timer", systemImage: "play.fill")
-                                        .frame(maxWidth: .infinity)
-                                }.buttonStyle(.borderedProminent).tint(mode.color).foregroundStyle(.black)
-                                Button("Log manually") { manual = true }
-                            }
-                        }
+                        watchSetup
                         #endif
                     } else {
+                        #if os(iOS)
                         Section("Choose a session") {
                             ForEach(orderedModes, id: \.self) { option in
                                 Button {
@@ -638,7 +630,6 @@ struct Dashboard: View {
                                     manual = false
                                     setup = true
                                 } label: {
-                                    #if os(iOS)
                                     HStack(spacing: 14) {
                                         SWModeBadge(mode: option)
                                         Text(option.rawValue).font(.headline)
@@ -650,21 +641,15 @@ struct Dashboard: View {
                                     }
                                     .padding(.vertical, 6)
                                     .contentShape(Rectangle())
-                                    #else
-                                    HStack {
-                                        Label(option.rawValue, systemImage: option.icon)
-                                        Spacer()
-                                        Image(systemName: "chevron.right").font(.caption)
-                                    }.foregroundStyle(option.color).padding(.vertical, 8)
-                                    #endif
                                 }
-                                #if os(iOS)
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(option.rawValue)
                                 .listRowBackground(Color.swSurface)
-                                #endif
                             }
                         }
+                        #else
+                        watchPicker
+                        #endif
                     }
                     if !(setup && manual) {
                         Section { ZoneSettingsLink() }
@@ -674,17 +659,10 @@ struct Dashboard: View {
                     }
                     #if os(watchOS)
                     if !setup && journal.current == nil {
-                        Section("This week") {
-                            let interval = Calendar.current.dateInterval(of: .weekOfYear, for: Date())
-                            let recent = journal.history.filter { interval?.contains($0.date) == true }
-                            let seconds = recent.reduce(0) { $0 + $1.saved }
-                            VStack(alignment: .leading) {
-                                Text("\(Int(seconds / 60)) min").font(.title.bold()).foregroundStyle(Color.watchIce)
-                                Text("Weekly goal · \(recent.count) / \(goal) sessions").font(.caption)
-                            }
-                        }
                         if account.isEmpty && !journal.history.isEmpty {
                             Button("Resend to iPhone") { confirmingResend = true }
+                                .buttonStyle(WatchPillStyle(fill: .watchRaised, ink: .white))
+                                .watchRow()
                                 .alert("Resend history?", isPresented: $confirmingResend) {
                                     Button("Cancel", role: .cancel) {}
                                     Button("Resend") { GuestTransfer.shared.resendHistory() }
@@ -693,26 +671,29 @@ struct Dashboard: View {
                                 }
                         }
                         Section("History") {
-                            if journal.history.isEmpty { Text("No saved sessions yet").foregroundStyle(.secondary) }
+                            if journal.history.isEmpty {
+                                Text("No saved sessions yet").font(.footnote).foregroundStyle(.secondary)
+                                    .watchCard().watchRow()
+                            }
                             ForEach(journal.history) { item in
                                 Button { recap = item } label: {
-                                    VStack(alignment: .leading) {
-                                        Text(item.mode.rawValue + " · " + clock(item.saved)).foregroundStyle(item.mode.color)
-                                        Text(item.date.formatted() + " " + item.temperature).font(.caption)
-                                        ForEach(item.splits.indices, id: \.self) { i in
-                                            let duration = item.splits[i] - (i == 0 ? 0 : item.splits[i - 1])
-                                            Text((i.isMultiple(of: 2) ? "Sauna " : "Ice bath ") + clock(duration)).font(.caption)
-                                        }
-                                    }
-                                }.accessibilityHint("Open session recap")
+                                    WatchSessionSummary(record: item)
+                                }
+                                .buttonStyle(.plain)
+                                .watchRow()
+                                .accessibilityHint("Open session recap")
                             }
                         }
                         HealthPanel(unit: unit).id(unit)
                         Button("Edit preferences") { onboarded = false }
+                            .buttonStyle(WatchPillStyle(fill: .watchRaised, ink: .white))
+                            .watchRow()
                         Picker("Temperature", selection: $unit) {
                             Text("°F").tag("F")
                             Text("°C").tag("C")
-                        }.disabled(!temperature.isEmpty)
+                        }
+                        .listRowBackground(Color.watchSurface)
+                        .disabled(!temperature.isEmpty)
                     }
                     #endif
                 }
@@ -722,7 +703,35 @@ struct Dashboard: View {
             .navigationTitle(trackerTitle)
             .toolbar { dashboardToolbar }
             #else
+            .scrollContentBackground(.hidden)
+            .background(Color.black.ignoresSafeArea())
+            .id(recap?.id)
+            .id(setup)
             .navigationTitle(journal.current?.mode.rawValue ?? (setup ? mode.rawValue : "SaunaWise"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if setup {
+                        Button {
+                            manual = false
+                            temperature = ""
+                            setup = false
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.headline.bold())
+                                .foregroundStyle(.white)
+                                .frame(width: 30, height: 30)
+                                .background(Color.watchRaised, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("All sessions")
+                    } else {
+                        SteamMark().fill(Color.watchHeat)
+                            .frame(width: 19, height: 19)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
             #endif
             .alert("Leave your phone outside", isPresented: $warning) {
                 Button("Cancel", role: .cancel) {}
@@ -744,18 +753,146 @@ struct Dashboard: View {
     }
 
     #if os(watchOS)
+    @ViewBuilder private var watchPicker: some View {
+        let options = orderedModes
+        if let preferred = options.first {
+            watchModeButton(preferred, featured: true)
+            watchStart(preferred)
+            weeklyGoal
+        }
+        Section("Choose a session") {
+            ForEach(options.dropFirst(), id: \.self) { option in
+                watchModeButton(option, featured: false)
+            }
+        }
+    }
+
+    private func watchModeButton(_ option: Mode, featured: Bool) -> some View {
+        let roundCount = rounds == 1 ? "1 round" : "\(rounds) rounds"
+        return Button {
+            mode = option
+            temperature = ""
+            manual = false
+            setup = true
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: option.icon)
+                    .foregroundStyle(LinearGradient(stops: [
+                        .init(color: option.watchAccent, location: 0.5),
+                        .init(color: option == .contrast ? .watchIce : option.watchAccent, location: 0.5)
+                    ], startPoint: .top, endPoint: .bottom))
+                    .font(.title3.bold())
+                    .frame(width: 30, height: 30)
+                    .background(option.watchAccent.opacity(0.13), in: Circle())
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(option.rawValue)
+                        .font(featured ? .title3.weight(.heavy) : .headline)
+                        .lineLimit(1).minimumScaleFactor(0.65)
+                    if option == .contrast {
+                        Text(roundCount)
+                            .font(.caption2.bold().monospacedDigit()).foregroundStyle(Color.watchIce)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+            }
+            .frame(minHeight: 30)
+            .watchCard(padding: 7)
+        }
+        .buttonStyle(.plain)
+        .watchRow()
+        .accessibilityLabel(option.rawValue)
+        .accessibilityValue(option == .contrast ? roundCount : "")
+        .accessibilityHint("Session options")
+    }
+
+    private func watchStart(_ option: Mode) -> some View {
+        Button {
+            mode = option
+            temperature = ""
+            startOnWatch = false
+            warning = true
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "play.fill").font(.headline)
+                Text("Start").font(.title3.weight(.heavy))
+            }
+        }
+        .buttonStyle(WatchPillStyle(fill: option.watchAccent))
+        .watchRow()
+        .accessibilityLabel("Start timer")
+        .accessibilityHint(option.rawValue)
+    }
+
+    private var weeklyGoal: some View {
+        let week = Calendar.current.dateInterval(of: .weekOfYear, for: Date())
+        let recent = journal.history.filter { week?.contains($0.date) == true }
+        let minutes = Int(recent.reduce(0) { $0 + $1.saved } / 60)
+        let progress = min(1, CGFloat(recent.count) / CGFloat(max(1, goal)))
+        return HStack(spacing: 7) {
+            ZStack {
+                Circle().stroke(Color.watchLine, lineWidth: 3)
+                Circle().trim(from: 0, to: progress)
+                    .stroke(Color.watchHeat, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Image(systemName: progress == 1 ? "checkmark" : "flag.fill")
+                    .font(.caption2.bold()).foregroundStyle(Color.watchHeat)
+            }
+            .frame(width: 25, height: 25)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("This week").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                Text("\(recent.count)/\(goal) · \(minutes) min").font(.footnote.bold().monospacedDigit())
+            }
+            .lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .padding(.horizontal, 5)
+        .watchCard(padding: 4)
+        .watchRow()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("This week")
+        .accessibilityValue("Weekly goal · \(recent.count) / \(goal) sessions, \(minutes) min")
+    }
+
+    @ViewBuilder private var watchSetup: some View {
+        if manual {
+            watchStepper("Minutes", value: $minutes, in: 1...240)
+            temperatureField(mode)
+            Button("Save session") { saveManual() }
+                .buttonStyle(WatchPillStyle(fill: mode.watchAccent))
+                .watchRow()
+            Button("Back to timer") { manual = false; temperature = "" }
+                .buttonStyle(WatchPillStyle(fill: .watchRaised, ink: .white))
+                .watchRow()
+        } else {
+            if mode == .contrast {
+                watchStepper("Rounds", value: $rounds, in: 1...5)
+            }
+            watchStart(mode)
+            if mode == .contrast {
+                Text("Switch from sauna to ice bath with Next stage.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .listRowBackground(Color.clear)
+            }
+            Button("Log manually") { manual = true }
+                .buttonStyle(WatchPillStyle(fill: .watchRaised, ink: .white))
+                .watchRow()
+        }
+    }
+
     // On a 40 mm Watch the space between the stepper buttons fits only the number.
     private func watchStepper(_ title: LocalizedStringKey, value: Binding<Int>, in range: ClosedRange<Int>) -> some View {
         VStack(spacing: 0) {
-            Text(title).font(.caption).accessibilityHidden(true)
+            Text(title).font(.caption.bold()).foregroundStyle(.secondary).accessibilityHidden(true)
             Stepper(value: value, in: range) {
                 Text(value.wrappedValue, format: .number)
-                    .monospacedDigit()
+                    .font(.title3.bold().monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
             }
             .accessibilityLabel(Text(title))
         }
+        .watchCard(padding: 6)
+        .watchRow()
     }
     #endif
 
@@ -920,22 +1057,43 @@ struct Dashboard: View {
     @ViewBuilder func temperatureField(_ selected: Mode) -> some View {
         if selected != .contrast {
             let input = temperatureInput
+            #if os(iOS)
             TextField("Temperature °" + input.unit + " (optional)", text: input.text)
-                #if os(iOS)
                 .monospacedDigit()
                 .padding(12)
                 .background(Color.swRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                #endif
+            #else
+            TextField("Temp °" + input.unit + " (optional)", text: input.text)
+                .font(.footnote.monospacedDigit())
+                .watchRow()
+                .accessibilityLabel("Temperature °" + input.unit + " (optional)")
+            #endif
         }
     }
 
     #if os(watchOS)
-    @ViewBuilder private func sessionAction(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+    private func sessionAction(_ title: String, symbol: String, fill: Color, ink: Color = .black,
+                               action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label { Text(title) } icon: {
-                Image(systemName: symbol).foregroundStyle(Color.watchIce)
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                Text(title).lineLimit(1)
             }
         }
+        .buttonStyle(WatchPillStyle(fill: fill, ink: ink))
+        .watchRow()
+        .accessibilityLabel(title)
+    }
+
+    // Only a local start can be abandoned. A linked iPhone needs a completed
+    // session to resolve its pending handoff, even if the Watch is offline.
+    private func discard(_ run: Session) {
+        var updated = journal
+        guard updated.current == run, run.id.uuidString == localTimerID else { return }
+        updated.current = nil
+        guard store.save(updated) else { discardFailed = true; return }
+        temperature = ""
+        setup = false
     }
     #endif
 
@@ -964,21 +1122,46 @@ struct Dashboard: View {
         }
         .listRowBackground(Color.swSurface)
         #else
-        Section(run.stage.rawValue) {
-            sessionAction(run.start == nil ? "Resume" : "Pause",
-                          symbol: run.start == nil ? "play.fill" : "pause.fill") {
-                local(run.start == nil ? .resume : .pause, run: run)
-            }
-            let stages = run.stageCount(defaultRounds: rounds)
-            if run.splits.count + 1 < stages {
-                sessionAction("Next stage", symbol: "forward.end.fill") {
-                    local(.nextStage, run: run)
-                }.disabled(run.start == nil)
-            }
+        let paused = run.start == nil
+        let stages = run.stageCount(defaultRounds: rounds)
+        sessionAction(paused ? "Resume" : "Pause", symbol: paused ? "play.fill" : "pause.fill",
+                      fill: paused ? .green : run.stage.watchAccent) {
+            local(paused ? .resume : .pause, run: run)
+        }
+        if run.splits.count + 1 < stages {
+            sessionAction("Next stage", symbol: "forward.end.fill", fill: .watchRaised,
+                          ink: run.stage == .ice ? .watchHeat : .watchIce) {
+                local(.nextStage, run: run)
+            }.disabled(paused)
+        }
+        VStack(alignment: .leading, spacing: 6) {
             Label("Stage \(run.splits.count + 1) of \(stages)", systemImage: "chart.bar.fill")
+                .font(.footnote.bold().monospacedDigit()).foregroundStyle(run.dialInk.glow)
+            #if !TIMER_ONLY
+            Divider()
             HeartReading(run: run, reading: reading)
-            temperatureField(run.mode)
-            sessionAction("Finish and save", symbol: "checkmark.circle.fill") { local(.finish, run: run) }
+                .buttonStyle(WatchPillStyle(fill: .watchRaised, ink: .white))
+            #endif
+        }
+        .watchCard()
+        .watchRow()
+        temperatureField(run.mode)
+        sessionAction("Finish and save", symbol: "checkmark", fill: .watchRaised, ink: .green) {
+            local(.finish, run: run)
+        }
+        if run.id.uuidString == localTimerID {
+            sessionAction("Discard", symbol: "trash", fill: .watchRaised, ink: .red) { confirmingDiscard = true }
+                .alert("Discard session?", isPresented: $confirmingDiscard) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Discard", role: .destructive) { discard(run) }
+                } message: {
+                    Text("This ends your timer without saving the session.")
+                }
+                .alert("Couldn’t discard session", isPresented: $discardFailed) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text("Your timer is still available. Try again.")
+                }
         }
         #endif
     }

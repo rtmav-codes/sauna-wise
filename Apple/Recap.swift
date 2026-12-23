@@ -138,20 +138,59 @@ struct Recap: View {
         }
         #else
         Section("Session complete") {
-            Label(record.mode.rawValue, systemImage: record.mode.icon).foregroundStyle(record.mode.color)
-            Label(clock(record.saved), systemImage: "timer").font(.title2.monospacedDigit())
-            Label("Session \(analysis.count) in this mode", systemImage: "chart.bar.fill")
-            if let intervals = record.intervals { SessionPulse(intervals: intervals) }
-            if !record.temperature.isEmpty { Label(record.temperature, systemImage: "thermometer.medium") }
-            ForEach(record.splits.indices, id: \.self) { i in
-                let start = i == 0 ? 0 : record.splits[i-1]
-                Label(clock(record.splits[i]-start), systemImage: i.isMultiple(of: 2) ? "flame.fill" : "snowflake")
+            WatchSessionSummary(record: record, isHistory: false)
+                .watchRow()
+            #if !TIMER_ONLY
+            if let intervals = record.intervals {
+                VStack(alignment: .leading, spacing: 8) {
+                    SessionPulse(intervals: intervals)
+                }
+                .buttonStyle(WatchPillStyle(fill: .watchRaised, ink: .watchHeat))
+                .watchCard()
+                .watchRow()
+            }
+            #endif
+        }
+        if !record.splits.isEmpty {
+            Section("Stages") {
+                VStack(spacing: 8) {
+                    ForEach(record.splits.indices, id: \.self) { index in
+                        let start = index == 0 ? 0 : record.splits[index - 1]
+                        let mode: Mode = index.isMultiple(of: 2) ? .sauna : .ice
+                        if index != 0 { Divider() }
+                        HStack(spacing: 4) {
+                            Label(mode.rawValue, systemImage: mode.icon)
+                                .foregroundStyle(mode.watchAccent)
+                            Spacer(minLength: 0)
+                            Text(clock(record.splits[index] - start))
+                                .font(.headline.monospacedDigit())
+                                .layoutPriority(1)
+                        }
+                        .font(.caption.bold())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .watchCard()
+                .watchRow()
             }
         }
         Section("Session analysis · Calculated") {
-            Text(analysis.facts)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Session \(analysis.count) in this mode")
+                    .font(.footnote.bold().monospacedDigit())
+                Text(analysis.facts)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .watchCard()
+            .watchRow()
         }
         Button("Return to main menu", action: done)
+            .buttonStyle(WatchPillStyle(fill: record.mode.watchAccent))
+            .watchRow()
         #endif
     }
 
@@ -171,6 +210,59 @@ struct Recap: View {
         }
     }
     #endif
+}
+#endif
+
+#if os(watchOS)
+struct WatchSessionSummary: View {
+    let record: Session
+    var isHistory = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Label(record.mode.rawValue, systemImage: record.mode.icon)
+                    .font(.footnote.bold())
+                    .foregroundStyle(record.mode.watchAccent)
+                if isHistory {
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.bold())
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) { metrics }
+                VStack(alignment: .leading, spacing: 3) { metrics }
+            }
+            Text(record.date.formatted())
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1).minimumScaleFactor(0.75)
+            if isHistory && !record.splits.isEmpty {
+                Text(record.splits.count == 1 ? "1 stage" : "\(record.splits.count) stages")
+                    .font(.caption2.bold().monospacedDigit())
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .watchCard()
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var metrics: some View {
+        Text(clock(record.saved))
+            .font(isHistory ? .title2.bold() : .largeTitle.bold())
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .foregroundStyle(.white)
+        if !record.temperature.isEmpty {
+            Label(record.temperature, systemImage: "thermometer.medium")
+                .font(.footnote.bold().monospacedDigit())
+                .foregroundStyle(record.mode.watchAccent)
+        }
+    }
 }
 #endif
 

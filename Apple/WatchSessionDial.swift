@@ -3,6 +3,14 @@ import SwiftUI
 struct DialInk {
     let white, glow, scale, stroke: Color
 
+    #if os(watchOS)
+    private static let orange = Color(red: 1, green: 91 / 255, blue: 48 / 255)
+    private static let iceBlue = Color(red: 159 / 255, green: 220 / 255, blue: 1)
+    static let warm = DialInk(white: .white, glow: Color(red: 1, green: 121 / 255, blue: 71 / 255),
+                              scale: orange, stroke: orange)
+    static let ice = DialInk(white: .white, glow: iceBlue, scale: iceBlue, stroke: iceBlue)
+    #else
+    // The iPhone also uses these inks for its mode colors.
     static let warm = DialInk(
         white: Color(red: 1, green: 0.97, blue: 0.94),
         glow: Color(red: 1, green: 136 / 255, blue: 78 / 255),
@@ -17,8 +25,10 @@ struct DialInk {
         scale: iceStroke,
         stroke: iceStroke
     )
+    #endif
 }
 
+#if os(watchOS)
 extension Session {
     var dialInk: DialInk { stage == .ice ? .ice : .warm }
 }
@@ -41,38 +51,49 @@ struct WatchSessionDial: View {
 
     var body: some View {
         GeometryReader { proxy in
-            // Size every complication from the same circular scale, including on square pages.
-            let d = min(proxy.size.width * 0.88, proxy.size.height * 0.78)
+            // Keep the dial clear of the system clock and the vertical page indicators.
+            let side = min(proxy.size.width, proxy.size.height)
             let total = run.elapsed(now)
             let moving = animate && !dimmed && !paused
-            ZStack {
-                Color.black
-                MinuteScale(diameter: d, seconds: Int(total) % 60, ink: ink)
-                    .opacity(dimmed ? 0.36 : 1)
-                    .accessibilityHidden(true)
-                elapsed(total, diameter: d)
-                DialLogo(size: d * 0.155, animate: moving, ink: ink)
-                    .offset(y: d * 0.207)
-                    .accessibilityHidden(true)
-                calendar(d)
-                mode(d)
-                stage(total - (run.splits.last ?? 0), diameter: d)
-                DialPulse(bpm: paused ? nil : bpm, cutoffs: cutoffs, diameter: d, animate: moving, ink: ink)
-                    .offset(x: d * 0.267, y: d * 0.378)
-                    .privacySensitive()
-                Image(systemName: "chevron.down")
-                    .font(.system(size: d * 0.077, weight: .bold))
-                    .foregroundStyle(ink.glow.opacity(0.84))
-                    .offset(y: d * 0.568)
-                    .accessibilityHidden(true)
+            VStack(spacing: 0) {
+                ZStack {
+                    MinuteScale(seconds: Int(max(0, total)) % 60, ink: ink)
+                        .opacity(dimmed ? 0.36 : 1)
+                        .accessibilityHidden(true)
+                    mode(side)
+                        .offset(y: -side * 0.16)
+                    SevenSegmentTime(text: clock(total))
+                        .frame(width: side * 0.50, height: side * 0.18)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(paused ? "Session paused" : "Session elapsed")
+                        .accessibilityValue(spokenDuration(total))
+                        .accessibilitySortPriority(4)
+                    DialLogo(size: side * 0.093, animate: moving, ink: ink)
+                        .offset(y: side * 0.176)
+                        .accessibilityHidden(true)
+                }
+                .frame(width: side * 0.67, height: side * 0.67)
+
+                Spacer(minLength: 0)
+
+                HStack(spacing: 0) {
+                    stage(total - (run.splits.last ?? 0), side: side)
+                        .frame(maxWidth: .infinity)
+                    Rectangle().fill(Color.watchLine).frame(width: 0.5, height: side * 0.14)
+                    DialPulse(bpm: paused ? nil : bpm, cutoffs: cutoffs, side: side, animate: moving, ink: ink)
+                        .frame(maxWidth: .infinity)
+                        .privacySensitive()
+                }
+                .font(.system(size: side * 0.113, weight: .bold).monospacedDigit())
+                .frame(height: side * 0.225)
+                .watchCard(padding: 0)
+                .frame(width: side * 0.86)
+
+                footer(side)
+                    .frame(width: side * 0.76, height: side * 0.083)
             }
-            .overlay(alignment: .bottomTrailing) {
-                DialTemperature(temperature: run.recordedTemperature, diameter: d)
-                    .foregroundStyle(ink.glow)
-                    .padding(.trailing, d * 0.15)
-                    .offset(y: d * 0.01)
-                    .privacySensitive()
-            }
+            .frame(width: side, height: side)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .foregroundStyle(ink.white)
             .lineLimit(1)
             .minimumScaleFactor(0.65)
@@ -81,88 +102,57 @@ struct WatchSessionDial: View {
         }
     }
 
-    private func elapsed(_ time: TimeInterval, diameter d: CGFloat) -> some View {
-        ZStack {
-            SevenSegmentTime(text: clock(time))
-                .frame(width: d * 0.55, height: d * 0.19)
-            if paused {
-                Label("PAUSED", systemImage: "pause.fill")
-                    .font(.system(size: d * 0.076, weight: .bold, design: .rounded))
-                    .foregroundStyle(ink.glow)
-                    .offset(y: -d * 0.194)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(paused ? "Session paused" : "Session elapsed")
-        .accessibilityValue(spokenDuration(time))
-        .accessibilitySortPriority(4)
-    }
-
     private func spokenDuration(_ seconds: TimeInterval) -> String {
         Duration.seconds(max(0, seconds.rounded(.down)))
             .formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
     }
 
-    private func calendar(_ d: CGFloat) -> some View {
-        ZStack {
-            Text(now, format: .dateTime.weekday(.abbreviated))
-                .font(.system(size: d * 0.089, weight: .bold).width(.condensed))
-                .frame(width: d * 0.235)
-                .offset(y: -d * 0.636)
-            HStack(spacing: d * 0.014) {
-                Text(now, format: .dateTime.month(.abbreviated))
-                    .foregroundStyle(ink.glow)
-                Text(now, format: .dateTime.day(.twoDigits))
-                    .foregroundStyle(.black)
-                    .frame(width: d * 0.122, height: d * 0.082)
-                    .background(ink.glow, in: RoundedRectangle(cornerRadius: d * 0.021))
-            }
-            .font(.system(size: d * 0.073, weight: .bold, design: .rounded))
-            .frame(width: d * 0.33)
-            .offset(y: -d * 0.554)
+    private func mode(_ side: CGFloat) -> some View {
+        HStack(spacing: side * 0.02) {
+            Image(systemName: paused ? "pause.fill" : run.mode.icon)
+            Text(paused ? "PAUSED" : run.mode == .steam ? "STEAM" : run.mode.rawValue.uppercased())
         }
-        .textCase(.uppercase)
-        .rotationEffect(.degrees(-35))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(now, format: .dateTime.weekday(.wide).month(.wide).day()))
-    }
-
-    private func mode(_ d: CGFloat) -> some View {
-        ZStack {
-            Image(systemName: run.mode.icon)
-                .font(.system(size: d * 0.112, weight: .semibold))
-                .offset(y: -d * 0.648)
-                .accessibilityHidden(true)
-            Text(run.mode == .steam ? "STEAM" : run.mode.rawValue.uppercased())
-                .font(.system(size: d * 0.079, weight: .bold).width(.condensed))
-                .foregroundStyle(ink.glow)
-                .frame(width: d * 0.36)
-                .offset(y: -d * 0.553)
-        }
-        .rotationEffect(.degrees(35))
+        .font(.system(size: side * 0.074, weight: .heavy).width(.condensed))
+        .foregroundStyle(ink.glow)
+        .frame(width: side * 0.38)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(run.mode.rawValue)
         .accessibilitySortPriority(1)
     }
 
-    private func stage(_ time: TimeInterval, diameter d: CGFloat) -> some View {
-        let progress = stages > 1 ? "\(stageNumber)/\(stages) · " + clock(time) : "\(Int(max(0, time)))"
-        return ZStack {
-            Text(verbatim: progress)
-                .font(.system(size: d * 0.081, weight: .bold).width(.condensed).monospacedDigit())
+    private func stage(_ time: TimeInterval, side: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            Text(verbatim: stages > 1 ? clock(time) : "\(Int(max(0, time)))")
+                .frame(height: side * 0.12)
+            Text(stages > 1 ? "\(stageNumber)/\(stages) \(run.stage.rawValue.uppercased())" : "SECONDS")
+                .font(.system(size: side * 0.064, weight: .bold).width(.condensed).monospacedDigit())
                 .foregroundStyle(ink.glow)
-                .frame(width: d * 0.375)
-                .offset(y: d * 0.553)
-            Text(stages > 1 ? run.stage.rawValue.uppercased() : "SECONDS")
-                .font(.system(size: d * 0.086, weight: .bold).width(.condensed))
-                .frame(width: d * 0.34)
-                .offset(y: d * 0.636)
+                .frame(height: side * 0.072)
         }
-        .rotationEffect(.degrees(35))
+        .padding(.horizontal, side * 0.024)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(run.stage.rawValue), stage \(stageNumber) of \(stages)")
         .accessibilityValue(spokenDuration(time))
         .accessibilitySortPriority(3)
+    }
+
+    private func footer(_ side: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            Text(now, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day())
+                .font(.system(size: side * 0.059, weight: .semibold).width(.condensed).monospacedDigit())
+                .textCase(.uppercase)
+                .foregroundStyle(.white.opacity(0.74))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityLabel(Text(now, format: .dateTime.weekday(.wide).month(.wide).day()))
+            Image(systemName: "chevron.down")
+                .font(.system(size: side * 0.061, weight: .bold))
+                .frame(width: side * 0.105)
+                .accessibilityHidden(true)
+            DialTemperature(temperature: run.recordedTemperature, side: side)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .privacySensitive()
+        }
+        .foregroundStyle(ink.glow)
     }
 }
 
@@ -231,20 +221,9 @@ private struct DialLogo: View {
     let animate: Bool
     let ink: DialInk
 
-    // The three steam strokes from the SaunaWise splash mark, in its 100×100 view box.
-    private static let steam = Path { path in
-        path.move(to: CGPoint(x: 28, y: 72))
-        path.addCurve(to: CGPoint(x: 29, y: 29), control1: CGPoint(x: 45, y: 50), control2: CGPoint(x: 14, y: 52))
-        path.move(to: CGPoint(x: 50, y: 82))
-        path.addCurve(to: CGPoint(x: 51, y: 18), control1: CGPoint(x: 74, y: 49), control2: CGPoint(x: 27, y: 51))
-        path.move(to: CGPoint(x: 72, y: 72))
-        path.addCurve(to: CGPoint(x: 73, y: 29), control1: CGPoint(x: 89, y: 50), control2: CGPoint(x: 58, y: 52))
-    }
-
     var body: some View {
-        Self.steam.applying(CGAffineTransform(scaleX: size / 100, y: size / 100))
-            .stroke(LinearGradient(colors: [ink.glow, ink.stroke], startPoint: .top, endPoint: .bottom),
-                    style: StrokeStyle(lineWidth: size * 0.09, lineCap: .round))
+        SteamMark()
+            .fill(LinearGradient(colors: [ink.glow, ink.stroke], startPoint: .top, endPoint: .bottom))
             .frame(width: size, height: size)
             .background {
                 if animate {
@@ -255,7 +234,7 @@ private struct DialLogo: View {
                                 let phase = (cycle + Double(index) / 2).truncatingRemainder(dividingBy: 1)
                                 Circle()
                                     .stroke(ink.glow, lineWidth: size * 0.035)
-                                    .scaleEffect(0.78 + 0.6 * phase)
+                                    .scaleEffect(1.05 + 0.62 * phase)
                                     .opacity(0.75 * min(1, phase * 8) * (1 - phase))
                             }
                         }
@@ -267,73 +246,64 @@ private struct DialLogo: View {
 
 private struct DialTemperature: View {
     let temperature: String?
-    let diameter: CGFloat
+    let side: CGFloat
 
     @Environment(\.redactionReasons) private var redaction
 
     var body: some View {
         let value = redaction.contains(.privacy) ? nil : temperature
         Text(verbatim: value ?? "—°")
-            .font(.system(size: max(9, diameter * 0.065), weight: .semibold).monospacedDigit())
-            .frame(width: diameter * 0.26, alignment: .trailing)
+            .font(.system(size: max(9, side * 0.05), weight: .semibold).monospacedDigit())
             .accessibilityLabel("Session temperature")
             .accessibilityValue(value ?? "Unavailable")
     }
 }
 
 private struct MinuteScale: View {
-    let diameter: CGFloat
     let seconds: Int
     let ink: DialInk
 
-    // Reuse the same bearings for the two scales. Draw each ink in a single pass.
-    private static let bearings = (0..<120).map { index in
-        let angle = CGFloat(index) * .pi / 60
+    // One mark per second. Cache the bearings so only the active paths change on a tick.
+    private static let bearings = (0..<60).map { index in
+        let angle = CGFloat(index) * .pi / 30
         return CGPoint(x: sin(angle), y: -cos(angle))
     }
 
     var body: some View {
         Canvas { context, size in
             context.translateBy(x: size.width / 2, y: size.height / 2)
+            // Include the white marker's overhang in the drawing bounds.
+            let diameter = min(size.width, size.height) / 1.02
             context.scaleBy(x: diameter, y: diameter)
-            var minor = Path(), major = Path(), remaining = Path(), elapsed = Path()
+            var major = Path(), minor = Path(), elapsed = Path()
             for (index, bearing) in Self.bearings.enumerated() {
-                func mark(_ path: inout Path, from: CGFloat, to: CGFloat) {
-                    path.move(to: CGPoint(x: bearing.x * from, y: bearing.y * from))
-                    path.addLine(to: CGPoint(x: bearing.x * to, y: bearing.y * to))
+                func mark(_ path: inout Path) {
+                    let inner: CGFloat = index.isMultiple(of: 5) ? 0.425 : 0.443
+                    path.move(to: CGPoint(x: bearing.x * inner, y: bearing.y * inner))
+                    path.addLine(to: CGPoint(x: bearing.x * 0.465, y: bearing.y * 0.465))
                 }
-                if index.isMultiple(of: 5) {
-                    mark(&major, from: 0.456, to: 0.498)
-                } else {
-                    mark(&minor, from: 0.464, to: 0.498)
-                }
-                if index.isMultiple(of: 2) {
-                    let inner: CGFloat = index.isMultiple(of: 10) ? 0.32 : 0.334
-                    if index / 2 < seconds {
-                        mark(&elapsed, from: inner, to: 0.36)
-                    } else {
-                        mark(&remaining, from: inner, to: 0.36)
-                    }
-                }
+                if index < seconds { mark(&elapsed) }
+                else if index.isMultiple(of: 5) { mark(&major) }
+                else { mark(&minor) }
             }
             func stroke(_ path: Path, width: CGFloat, opacity: Double) {
                 context.stroke(path, with: .color(ink.scale.opacity(opacity)),
                                style: StrokeStyle(lineWidth: width, lineCap: .round))
             }
-            stroke(minor, width: 0.006, opacity: 0.61)
-            stroke(major, width: 0.008, opacity: 0.94)
-            stroke(remaining, width: 0.011, opacity: 0.27)
-            stroke(elapsed, width: 0.012, opacity: 1)
-            for radius: CGFloat in [0.444, 0.379] {
-                let bounds = CGRect(x: -radius, y: -radius, width: 2 * radius, height: 2 * radius)
-                stroke(Path(ellipseIn: bounds), width: 0.005, opacity: 0.54)
-            }
-            var index = Path()
-            index.move(to: CGPoint(x: -0.022, y: -0.565))
-            index.addLine(to: CGPoint(x: 0.022, y: -0.565))
-            index.addLine(to: CGPoint(x: 0, y: -0.526))
-            index.closeSubpath()
-            context.fill(index, with: .color(ink.stroke))
+            stroke(minor, width: 0.008, opacity: 0.36)
+            stroke(major, width: 0.012, opacity: 0.78)
+            stroke(elapsed, width: 0.013, opacity: 1)
+
+            let radius: CGFloat = 0.488
+            let ring = Path(ellipseIn: CGRect(x: -radius, y: -radius, width: 2 * radius, height: 2 * radius))
+            stroke(ring, width: 0.008, opacity: 0.35)
+            var progress = Path()
+            progress.addArc(center: .zero, radius: radius, startAngle: .degrees(-90),
+                            endAngle: .degrees(Double(seconds) * 6 - 90), clockwise: false)
+            stroke(progress, width: 0.019, opacity: 1)
+            let head = Self.bearings[seconds]
+            let point = CGRect(x: head.x * radius, y: head.y * radius, width: 0, height: 0)
+            context.fill(Path(ellipseIn: point.insetBy(dx: -0.022, dy: -0.022)), with: .color(ink.white))
         }
     }
 }
@@ -341,7 +311,7 @@ private struct MinuteScale: View {
 private struct DialPulse: View {
     let bpm: Double?
     let cutoffs: ZoneCutoffs?
-    let diameter: CGFloat
+    let side: CGFloat
     let animate: Bool
     let ink: DialInk
 
@@ -353,70 +323,65 @@ private struct DialPulse: View {
     }
 
     var body: some View {
-        let d = diameter
         let zone = reading.flatMap { value in cutoffs.flatMap { Zone(value, cutoffs: $0) } }
         let value = reading.map { PulseReading.dialLabel($0, cutoffs: cutoffs) }
-        ZStack {
-            Circle().fill(.black).frame(width: d * 0.443, height: d * 0.443)
-            Circle().trim(from: 0, to: 250.0 / 360)
-                .stroke(ink.stroke.opacity(value == nil ? 0.52 : 1),
-                        style: StrokeStyle(lineWidth: d * 0.035, lineCap: .round))
-                .frame(width: d * 0.36, height: d * 0.36)
-                .rotationEffect(.degrees(145))
-            if let fraction = zone?.fraction {
-                Circle().fill(ink.white)
-                    .overlay(Circle().stroke(.black, lineWidth: d * 0.012))
-                    .frame(width: d * 0.052, height: d * 0.052)
-                    .offset(x: d * 0.18)
-                    .rotationEffect(.degrees(145 + 250 * fraction))
-            }
-            HStack(spacing: d * 0.012) {
-                let heart = Image(systemName: "heart.fill")
+        VStack(spacing: 0) {
+            HStack(spacing: side * 0.025) {
+                heart
+                    .font(.system(size: side * 0.075, weight: .bold))
                     .foregroundStyle(DialInk.warm.glow)
                     .accessibilityHidden(true)
-                if animate {
-                    heart.keyframeAnimator(initialValue: 1.0) { icon, scale in
-                        icon.scaleEffect(scale)
-                    } keyframes: { _ in
-                        CubicKeyframe(1.17, duration: 0.12)
-                        CubicKeyframe(1.0, duration: 0.13)
-                        CubicKeyframe(1.09, duration: 0.10)
-                        CubicKeyframe(1.0, duration: 0.16)
-                        LinearKeyframe(1.0, duration: 0.55)
-                    }
-                } else {
-                    heart
-                }
-                if zone != nil { Text("BPM") }
+                Text(verbatim: value ?? "—")
+                    .minimumScaleFactor(0.45)
             }
-            // Leave room inside the arc for the larger beat when the heart shares the row.
-            .font(.system(size: d * (zone == nil ? 0.083 : 0.06), weight: .bold).width(.condensed))
-            .foregroundStyle(ink.glow)
-            .offset(y: -d * 0.095)
-            Text(verbatim: value ?? "—")
-                .font(.system(size: d * 0.156, weight: .bold, design: .rounded).monospacedDigit())
-                .minimumScaleFactor(0.45)
-                .frame(width: d * 0.28)
-                .offset(y: d * 0.015)
+            .frame(height: side * 0.12)
             Group {
                 if let zone {
                     ViewThatFits(in: .horizontal) {
-                        Text(verbatim: zone.bounds).fixedSize()
-                        Text(verbatim: "Z\(zone.number)")
+                        Text(verbatim: "BPM \(zone.bounds)").fixedSize()
+                        Text(verbatim: "BPM · Z\(zone.number)")
                     }
                 } else {
                     Text("BPM")
                 }
             }
-            .font(.system(size: d * 0.077, weight: .bold).width(.condensed))
+            .font(.system(size: side * 0.064, weight: .bold).width(.condensed).monospacedDigit())
             .foregroundStyle(ink.glow)
-            .frame(width: d * 0.32)
-            .offset(y: d * 0.156)
+            .frame(height: side * 0.072)
+        }
+        .padding(.horizontal, side * 0.024)
+        .overlay(alignment: .bottom) {
+            if let fraction = zone?.fraction {
+                Capsule()
+                    .fill(Color.watchLine)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(ink.glow).frame(width: side * 0.25 * fraction)
+                    }
+                    .frame(width: side * 0.25, height: 1)
+                    .offset(y: 1)
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Heart rate")
         .accessibilityValue(value.map { "\($0) beats per minute" + (zone?.spoken ?? "") } ?? "Unavailable")
         .accessibilitySortPriority(2)
+    }
+
+    @ViewBuilder private var heart: some View {
+        let icon = Image(systemName: "heart.fill")
+        if animate {
+            icon.keyframeAnimator(initialValue: 1.0) { icon, scale in
+                icon.scaleEffect(scale)
+            } keyframes: { _ in
+                CubicKeyframe(1.17, duration: 0.12)
+                CubicKeyframe(1.0, duration: 0.13)
+                CubicKeyframe(1.09, duration: 0.10)
+                CubicKeyframe(1.0, duration: 0.16)
+                LinearKeyframe(1.0, duration: 0.55)
+            }
+        } else {
+            icon
+        }
     }
 
     // A one-sided zone has no proportional position. Never invent the missing endpoint.
@@ -445,3 +410,4 @@ private struct DialPulse: View {
         }
     }
 }
+#endif

@@ -15,7 +15,7 @@ struct WelcomeProfile {
 import SwiftUI
 
 // The three curves in web/public/steam.svg, cropped to the stroke bounds.
-private struct SteamMark: Shape {
+struct SteamMark: Shape {
     func path(in rect: CGRect) -> Path {
         var steam = Path()
         steam.move(to: CGPoint(x: 29, y: 29))
@@ -32,9 +32,6 @@ private struct SteamMark: Shape {
 }
 
 struct Welcome: View {
-    #if os(watchOS)
-    private let accent = Color.watchIce
-    #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var profile: WelcomeProfile?
@@ -85,17 +82,20 @@ struct Welcome: View {
 
     #if os(watchOS)
     private var splash: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                SteamMark().fill(accent).frame(width: 36, height: 36)
-                    .padding(20).background(accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 24))
-                    .overlay { Circle().stroke(accent.opacity(animate ? 0 : 0.7)).scaleEffect(animate ? 2 : 1) }
-                    .scaleEffect(animate ? 1 : 0.7)
-                Text("SaunaWise").font(.title.bold())
-            }
-            .disabled(busy)
+        VStack(spacing: 14) {
+            SteamMark()
+                .fill(LinearGradient(colors: [DialInk.warm.glow, .watchHeat], startPoint: .top, endPoint: .bottom))
+                .frame(width: 44, height: 44)
+                .scaleEffect(animate ? 1 : 0.84)
+                .accessibilityHidden(true)
+            Text("SaunaWise")
+                .font(.title2.weight(.heavy)).tracking(-0.6)
+                .lineLimit(1).minimumScaleFactor(0.65)
+                .accessibilityAddTraits(.isHeader)
         }
-        .background(RadialGradient(colors: [accent.opacity(0.15), .black], center: .top, startRadius: 0, endRadius: 480))
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.ignoresSafeArea())
     }
     #else
     private var splash: some View {

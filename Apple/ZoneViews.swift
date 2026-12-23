@@ -84,6 +84,17 @@ final class PulseSettings: ObservableObject {
 #if os(iOS) || os(watchOS)
 import SwiftUI
 
+#if os(watchOS)
+extension Color {
+    // Spread custom zone counts over the same scale as the five estimated zones.
+    static func watchZone(index: Int, count: Int) -> Color {
+        let palette: [Color] = [.watchIce, .mint, .yellow, .orange, .watchHeat]
+        let fraction = Double(index) / Double(max(1, count - 1))
+        return palette[Int((fraction * Double(palette.count - 1)).rounded())]
+    }
+}
+#endif
+
 struct ZoneSettingsLink: View {
     @EnvironmentObject private var settings: PulseSettings
 
@@ -105,12 +116,19 @@ struct ZoneSettingsLink: View {
             }
             .padding(.vertical, 6)
             #else
-            VStack(alignment: .leading) {
+            VStack(alignment: .leading, spacing: 3) {
                 Label("Heart rate zones", systemImage: "heart.text.square")
-                status
+                    .font(.footnote.bold())
+                    .foregroundStyle(Color.watchHeat)
+                status.monospacedDigit().foregroundStyle(.secondary)
             }
+            .watchCard()
             #endif
         }
+        #if os(watchOS)
+        .buttonStyle(.plain)
+        .watchRow()
+        #endif
     }
 
     @ViewBuilder private var status: some View {
@@ -156,6 +174,14 @@ private struct ZoneEditor: View {
         settings.manualCutoffs != nil || settings.loadFailed
     }
 
+    private var surface: Color {
+        #if os(iOS)
+        .swSurface
+        #else
+        .watchSurface
+        #endif
+    }
+
     private func estimatedZones(_ estimate: AgeWeightZones) -> some View {
         let cutoffs = estimate.cutoffs
         return Section("Age & weight") {
@@ -164,6 +190,8 @@ private struct ZoneEditor: View {
                     .font(.subheadline.bold())
                     #if os(iOS)
                     .foregroundStyle(Color.swHeat)
+                    #else
+                    .foregroundStyle(Color.watchHeat)
                     #endif
                 Text("\(estimate.maxHR, format: .number.precision(.fractionLength(0...2))) bpm")
                     .font(.title2.bold().monospacedDigit())
@@ -176,20 +204,24 @@ private struct ZoneEditor: View {
                 LabeledContent("Zone \(index + 1)", value: cutoffs.range(for: index))
                     .font(.subheadline.monospacedDigit())
                     .privacySensitive()
+                    #if os(watchOS)
+                    .foregroundStyle(Color.watchZone(index: index, count: cutoffs.fields.count + 1))
+                    #endif
             }
             if canClear {
                 Button("Use age & weight zones") { confirmingClear = true }
                     #if os(iOS)
                     .buttonStyle(SWPrimaryButtonStyle())
+                    #else
+                    .buttonStyle(WatchPillStyle(fill: .watchHeat))
+                    .watchRow()
                     #endif
             } else {
                 Label("Using age & weight zones", systemImage: "checkmark.circle.fill")
                     .font(.footnote.bold())
             }
         }
-        #if os(iOS)
-        .listRowBackground(Color.swSurface)
-        #endif
+        .listRowBackground(surface)
     }
 
     var body: some View {
@@ -211,8 +243,9 @@ private struct ZoneEditor: View {
                 ForEach($fields) { $field in
                     TextField("Cutoff \(field.id + 1) (bpm)", text: $field.value)
                         #if os(iOS)
-                        .keyboardType(.decimalPad).font(.headline.monospacedDigit())
+                        .keyboardType(.decimalPad)
                         #endif
+                        .font(.headline.monospacedDigit())
                         .privacySensitive()
                 }
                 Button("Add cutoff") { fields.append(Field(id: fields.count, value: "")) }
@@ -225,9 +258,7 @@ private struct ZoneEditor: View {
                         .font(.caption).foregroundStyle(.orange)
                 }
             }
-            #if os(iOS)
-            .listRowBackground(Color.swSurface)
-            #endif
+            .listRowBackground(surface)
             Section {
                 Text("Cutoffs stay with this profile on this device.").font(.footnote)
                 #if !TIMER_ONLY
@@ -246,15 +277,16 @@ private struct ZoneEditor: View {
                 }.disabled(draft == nil)
                 #if os(iOS)
                 .buttonStyle(SWPrimaryButtonStyle())
+                #else
+                .buttonStyle(WatchPillStyle(fill: .watchHeat))
+                .watchRow()
                 #endif
                 if canClear {
                     Button("Clear zones", role: .destructive) { confirmingClear = true }
                 }
                 if saveFailed { Text("Couldn’t update zones. Try again.").font(.caption) }
             }
-            #if os(iOS)
-            .listRowBackground(Color.swSurface)
-            #endif
+            .listRowBackground(surface)
             Section("Local preview · Synthetic") {
                 Text("Try cutoffs without saving. These sample values are made up.").font(.footnote)
                 if let report = PulseReport.syntheticPreview {
@@ -267,10 +299,8 @@ private struct ZoneEditor: View {
                     }
                 }
             }
-            #if os(iOS)
-            .listRowBackground(Color.swSurface)
+            .listRowBackground(surface)
             .monospacedDigit()
-            #endif
         }
         .alert("Remove saved cutoffs?", isPresented: $confirmingClear) {
             Button("Clear zones", role: .destructive) { commit(nil) }
@@ -283,6 +313,9 @@ private struct ZoneEditor: View {
         #if os(iOS)
         .swList()
         .scrollDismissesKeyboard(.immediately)
+        #else
+        .scrollContentBackground(.hidden)
+        .background(Color.black)
         #endif
     }
 }
@@ -295,6 +328,10 @@ struct ZoneReadout: View {
         if let zone = cutoffs.zones.zoneIndex(for: bpm) {
             Text("Zone \(zone + 1) · \(cutoffs.range(for: zone))")
                 .font(.footnote.bold()).privacySensitive()
+                #if os(watchOS)
+                .monospacedDigit()
+                .foregroundStyle(Color.watchZone(index: zone, count: cutoffs.fields.count + 1))
+                #endif
         }
     }
 }
@@ -310,6 +347,22 @@ struct ZoneDistribution: View {
             Text(title).font(.headline)
             ForEach(counts.indices, id: \.self) { index in
                 VStack(alignment: .leading, spacing: 3) {
+                    #if os(watchOS)
+                    let color = Color.watchZone(index: index, count: counts.count)
+                    HStack(spacing: 3) {
+                        Text("Zone \(index + 1)").foregroundStyle(color)
+                        Spacer(minLength: 0)
+                        Text("\(counts[index]) of \(total)")
+                    }
+                    .font(.caption.bold().monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    Text(cutoffs.range(for: index))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    ProgressView(value: Double(counts[index]), total: Double(total))
+                        .progressViewStyle(.linear).tint(color).accessibilityHidden(true)
+                    #else
                     HStack {
                         Text("Zone \(index + 1)").bold()
                         Spacer()
@@ -317,12 +370,9 @@ struct ZoneDistribution: View {
                     }
                     Text(cutoffs.range(for: index)).foregroundStyle(.secondary)
                     ProgressView(value: Double(counts[index]), total: Double(total))
-                        #if os(iOS)
                         .progressViewStyle(.linear).tint(Color.swHeat).accessibilityHidden(true)
                         .padding(.vertical, 4)
-                        #else
-                        .progressViewStyle(.linear).tint(.orange).accessibilityHidden(true)
-                        #endif
+                    #endif
                 }
                 .font(.caption)
                 .accessibilityElement(children: .combine)
