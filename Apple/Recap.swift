@@ -36,26 +36,6 @@ struct RecapAnalysis: Hashable {
     }
 }
 
-#if os(iOS) || os(macOS)
-struct SummarySection: Equatable {
-    let heading: String?
-    let text: String
-
-    // Preserve line breaks within each section and keep unheaded paragraphs.
-    static func parse(_ response: String) -> [Self] {
-        response.components(separatedBy: "\n\n").compactMap { block in
-            let lines = block.trimmingCharacters(in: .whitespacesAndNewlines)
-                .split(separator: "\n", maxSplits: 1)
-            guard let first = lines.first else { return nil }
-            if lines.count == 2, first.count <= 64 {
-                return Self(heading: String(first), text: String(lines[1]))
-            }
-            return Self(heading: nil, text: block)
-        }
-    }
-}
-#endif
-
 #if os(iOS) || os(watchOS)
 import SwiftUI
 
@@ -122,7 +102,7 @@ struct Recap: View {
         .listRowBackground(Color.swSurface)
         ComfortCard(record: record)
         SessionNotes(record: record).id(record.id)
-        if !tracking {
+        if !tracking || snapshot?.text != nil {
             SummaryPanel(analysis: analysis, snapshot: snapshot) { recaps.retry += 1 }
         }
         ExposureCards(record: record, pulse: snapshot?.pulse)

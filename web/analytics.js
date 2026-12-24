@@ -11,7 +11,7 @@ function comparison(ms,mean){
 export function analytics(item,log){
   const prior=log.filter(x=>x.mode===item.mode&&x!==item&&(item.date==null||x.date<item.date))
   const mean=prior.length?prior.reduce((sum,x)=>sum+x.ms,0)/prior.length:null
-  const stages=item.splits.map((end,i)=>({label:modes[i%2*2],ms:end-(item.splits[i-1]??0)}))
+  const stages=(item.splits??[]).map((end,i)=>({label:modes[i%2*2],ms:end-(item.splits[i-1]??0)}))
   const facts=mean===null?'This is your first recorded '+modes[item.mode].toLowerCase()+' session.':
     'Your session '+comparison(item.ms,mean)
   return {stages,mean,facts,count:prior.length+1}
@@ -22,14 +22,21 @@ function localSummaryServer(){
 }
 
 // Match the Go validator and recheck locally cached text before display.
-const unsafe=/[<>\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069]|https?:|www\.|javascript:|data:/i
+const unsafe=/[<>\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069]|https?:|www\.|javascript:|data:|\]\s*[\[(:]|&(?:#\w+|[a-z][a-z0-9]+);/i
+const provider=/\b(?:open[ -]*ai|gem(?:ma|ini)|gpt|chat[ -]*gpt|anthropic|claude|deepseek|llama|mistral)(?:\b|\d)/i
+const internalTemperature=/\b(?:core|internal)[\s-]+(?:body[\s-]+)?temp(?:erature)?s?\b/i
 export function checkedSummary(raw,{mode,durationSeconds}){
   if(typeof raw!=='string')return
   const text=raw.trim()
   const size=new TextEncoder().encode(text).length
-  if(size<160||size>12000||unsafe.test(text)||text.split('\n').filter(line=>line.trim()).length<3)return
-  const time=clock(durationSeconds*1000)
-  if(new RegExp('\\b'+mode+'\\b','i').test(text)&&new RegExp('(^|[^\\w:])'+time+'($|[^\\w:])').test(text))return text
+  if(size<160||size>12000||text.split('\n').filter(line=>line.trim()).length<3)return
+  const sessionMode=new RegExp('\\b'+mode+'\\b','i')
+  const duration=new RegExp('(^|[^\\w:])'+clock(durationSeconds*1000)+'($|[^\\w:])')
+  for(const version of [text,text.replace(/[*_`]/g,'')]){
+    if(unsafe.test(version)||provider.test(version)||internalTemperature.test(version))return
+    if(!sessionMode.test(version)||!duration.test(version))return
+  }
+  return text
 }
 
 function failure(status){
@@ -62,7 +69,7 @@ const pending=new Map()
 
 // The journal identifies workouts by (account, date). Keep both out of the
 // request and cache only verified text, separately from journal sync.
-export async function openAIRecap(item,{mean},{client,userId}){
+export async function requestSummary(item,{mean},{client,userId}){
   const local=localSummaryServer()
   if(!Number.isInteger(item.mode)||!modes[item.mode]||
     ![item.ms,...(mean===null?[]:[mean])].every(x=>Number.isFinite(x)&&x>=0&&x<=86400000)){

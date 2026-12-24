@@ -3,11 +3,15 @@ import {renderFeed} from './feed.js'
 import {renderProfile,notifications} from './profile.js'
 import {compose} from './compose.js'
 import {insights} from './insights.js'
+import {installNavigation} from './navigation.js'
+import {activityHistory,hypertrophyAlert,installActivities,modePaths} from './activities.js'
 import {modes,phases,elapsed,clock,week,restoreLocalFeed,postForWorkout,publishWorkout} from './model.js'
 import {enter,leave,client} from './auth.js'
 import {createCloud} from './cloud.js'
 import {renderNetwork} from './network.js'
-import {analytics,openAIRecap} from './analytics.js'
+import {analytics,requestSummary} from './analytics.js'
+import {renderSummary} from './summary.js'
+import {renderHeartChart} from './heart-chart.js'
 import {renderZones} from './zones.js'
 import './zones.css'
 // A reload reopens Home or a running timer, even if another tab was scrolled.
@@ -27,7 +31,6 @@ viewport?.addEventListener('resize',fitPhoneViewport)
 viewport?.addEventListener('scroll',fitPhoneViewport)
 
 const colors=['#ff7943','#ff723d','#7ec8f0','#88e9be']
-const paths=['M5 22Q9 18 5 13T5 4M12 20Q16 16 12 11T12 2M19 22Q23 18 19 13T19 4','M2 8H16Q23 8 20 3Q17 1 16 4M2 12H20M2 16H13Q20 16 17 21Q14 23 13 20','M12 2V22M3 7L21 17M3 17L21 7M9 4L12 7L15 4M9 20L12 17L15 20','M3 12A9 9 0 0 1 20 8L20 3M20 8H15M21 12A9 9 0 0 1 4 16V21M4 16H9']
 let data,storageKey,cloud,userId
 let revision=0
 async function flushCloud(){
@@ -145,31 +148,25 @@ async function openJournal(id){
   if(needsPreferences()&&!data.run)settings()
 }
 let tab='home', setup=false
-const tabs={
-  home:'M3 10 12 3 21 10V21H15V14H9V21H3Z',
-  feed:'M3 4H21V16H10L5 20V16H3ZM7 8H17M7 12H13',
-  insights:'M4 19V13M10 19V5M16 19V10M22 19V3',
-  start:'M12 4V20M4 12H20',
-
-}
-for(const [id,path] of Object.entries(tabs)){
-  const button=document.createElement('button')
-  button.id=id
-  button.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>${id[0].toUpperCase()+id.slice(1)}`
-  button.onclick=()=>navigate(id)
-  document.querySelector('nav').append(button)
-}
-function navigate(next,{showSetup=false}={}){
+const selectTab=installNavigation(document.querySelector('#app>nav'),[$('historyTab'),$('all')],navigate)
+const activities=installActivities({
+  filters:$('activityFilters'),list:$('activityList'),count:$('activityCount')
+},showRecap)
+function showApp(){
   currentRecap=null
-  tab=next
-  setup=showSetup
   $('recap').hidden=true
   $('app').hidden=false
+  fitPhoneViewport()
+}
+function navigate(next,{showSetup=false}={}){
+  if(tab==='activities'&&next!=='activities')activities.clear()
+  tab=next
+  setup=showSetup
+  showApp()
   render()
   // Phone layouts scroll main independently of the header and tabs.
   document.querySelector('#app>main').scrollTop=0
   window.scrollTo(0,0)
-  fitPhoneViewport()
 }
 $('activeRun').onclick=()=>navigate('start')
 $('bell').onclick=()=>notifications(data,save)
@@ -234,7 +231,6 @@ function settings(){
   $('modal').showModal()
 }
 $('modal').oncancel=e=>{if(needsPreferences()&&!data.run)e.preventDefault()}
-$('historyTab').onclick=$('all').onclick=()=>navigate('history')
 function finish(manual=false){
   const r=data.run
   if(r?.start!=null){r.saved=elapsed(r);r.start=null;render()}
@@ -307,15 +303,9 @@ function render(){
   save()
   const {mode,run:r,log,rounds}=data
   const sequence=phases(mode,rounds), index=r?.splits.length??0
-  const history=tab==='history'
   const dashboard=tab==='home'
   const showTimer=tab==='start' || dashboard&&!r
-  for(const key of Object.keys(tabs)){
-    const current=tab===key || history&&key==='insights'
-    $(key).classList.toggle('active',current)
-    if(current)$(key).setAttribute('aria-current','page')
-    else $(key).removeAttribute('aria-current')
-  }
+  selectTab(tab)
   $('activeRun').hidden=!r||tab==='start'
   if(r)$('activeRun').textContent='Return to '+modes[mode].toLowerCase()+' · '+(r.start==null?'Paused':'Timer running')+' →'
   $('welcome').hidden=!dashboard||setup
@@ -331,7 +321,8 @@ function render(){
     profile.append(img)
   }
   $('analysis').hidden=tab!=='insights'
-  $('recent').hidden=!(history || tab==='insights'||dashboard&&!setup)
+  $('activityHistory').hidden=tab!=='activities'
+  $('recent').hidden=!dashboard||setup
   $('historyTab').hidden=setup||!!r
   $('stats').hidden=!!r||!dashboard
   $('tracking').hidden=!r
@@ -340,7 +331,8 @@ function render(){
   document.documentElement.style.setProperty('--accent',colors[0])
   if(tab==='feed'&&cloud)return showNetwork()
   if(tab==='feed')return renderFeed($('social'),data,save)
-  if(tab==='insights')insights($('analysis'),log,colors)
+  if(tab==='activities')return activities.render(log)
+  if(tab==='insights')return insights($('analysis'),log,colors)
   const complete=weeklyCount(), goal=data.goal??3
   $('progress').textContent=complete+' / '+goal
   $('goalRing').style.setProperty('--filled',Math.min(100,complete/goal*100)+'%')
@@ -359,7 +351,7 @@ function render(){
   $('title').textContent=menu?'Choose a session':modes[mode]
   document.documentElement.style.setProperty('--accent',colors[menu||!showTimer?0:mode])
   const descriptions=['Dry heat','Humid heat','Cold immersion','Alternate sauna and ice bath']
-  $('modes').innerHTML=modes.map((name,i)=>`<button aria-label="${name}" style="--c:${colors[i]}"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"><path d="${paths[i]}"/></svg><div>${name}<span>${descriptions[i]}</span></div><b aria-hidden="true">›</b></button>`).join('')
+  $('modes').innerHTML=modes.map((name,i)=>`<button aria-label="${name}" style="--c:${colors[i]}"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"><path d="${modePaths[i]}"/></svg><div>${name}<span>${descriptions[i]}</span></div><b aria-hidden="true">›</b></button>`).join('')
   Array.from($('modes').children).forEach((b,i)=>b.onclick=()=>{
     data.mode=i
     navigate('start',{showSetup:true})
@@ -396,15 +388,14 @@ function render(){
     action('Finish',()=>finish())
   }
   tick()
+  if(!dashboard)return
   const days=week(log)
   $('total').textContent=Math.floor(days.reduce((a,b)=>a+b,0)/60000)+' min'
   $('chart').innerHTML=days.map((n,i)=>`<div title="${clock(n)}"><i style="height:${Math.max(5,n/Math.max(...days,1)*120)}px;${n?'background:var(--accent)':''}"></i><span>${'MTWTFSS'[i]}</span></div>`).join('')
   $('count').textContent=weeklyCount()+' / '+(data.goal??3)+' sessions · Weekly goal'
-  $('heading').textContent=history?'Session history':'Recent sessions'
-  $('all').hidden=history
   $('log').replaceChildren()
   if(!log.length)$('log').innerHTML='<p>Your first saved session will appear here.</p>'
-  for(const item of log.slice(0,history?undefined:3)){
+  for(const item of activityHistory(log).slice(0,3)){
     const row=document.createElement('div')
     row.className='row'
     row.innerHTML='<div><button class="viewRecap"></button><br><span></span></div><b></b>'
@@ -412,7 +403,7 @@ function render(){
     recap.textContent=modes[item.mode]
     recap.setAttribute('aria-label','View '+modes[item.mode]+' recap for '+new Date(item.date).toLocaleString())
     recap.onclick=()=>showRecap(item)
-    const stages=item.mode===3?item.splits.map((end,i)=>modes[i%2*2]+' '+clock(end-(item.splits[i-1]??0))):[]
+    const stages=item.mode===3?(item.splits??[]).map((end,i)=>modes[i%2*2]+' '+clock(end-(item.splits[i-1]??0))):[]
     row.querySelector('span').textContent=[new Date(item.date).toLocaleString(),...thermalDetails(item),...stages,item.notes].filter(Boolean).join(' · ')
     row.lastChild.textContent=clock(item.ms)
     const share=document.createElement('button')
@@ -435,38 +426,40 @@ function shareWorkout(item){
   if(postForWorkout(data,item))navigate('feed')
   else compose(item,data,save,()=>navigate('feed'))
 }
-function thermalDetails(item){
+function thermalDetails(item,showManualAverage=true){
   return [
-    item.venue_name,...item.temps,
+    item.venue_name,...(item.temps??[]),
     item.humidity_pct!=null && item.humidity_pct+'% humidity',
-    item.manual_avg_bpm && item.manual_avg_bpm+' bpm average',
+    item.heartRate?.averageBPM ? item.heartRate.averageBPM+' bpm average' :
+      showManualAverage && item.manual_avg_bpm && item.manual_avg_bpm+' bpm manual average',
     item.time_cap_minutes && item.time_cap_minutes+' min cap',
     item.thermal_comfort && 'Comfort '+item.thermal_comfort+'/5',
+    hypertrophyAlert(item) && 'Hypertrophy alert',
     item.mood_tag,
     item.ending_modality && 'Finished with '+item.ending_modality,
     item.transition_lags?.length && 'Transition times '+item.transition_lags.map(s=>s+'s').join(', ')
   ].filter(Boolean)
 }
-function renderSummary(text){
-  const insight=$('insight')
-  insight.replaceChildren()
-  // Plain text only. The service puts headings on their own lines.
-  for(const section of text.split(/\n{2,}/)){
-    const firstBreak=section.indexOf('\n')
-    const heading=firstBreak>0&&firstBreak<=72
-    if(heading){
-      const title=document.createElement('h2')
-      title.textContent=section.slice(0,firstBreak)
-      insight.append(title)
-    }
-    const paragraph=document.createElement('p')
-    paragraph.textContent=heading?section.slice(firstBreak+1):section
-    insight.append(paragraph)
-  }
-}
-
 let currentRecap
-function showRecap(item){
+function showRecap(item,activityRow){
+  const main=document.querySelector('#app>main')
+  const pageTop=window.scrollY, mainTop=main.scrollTop
+  $('activityBack').hidden=!activityRow
+  $('recapLabel').hidden=!!activityRow
+  $('done').textContent=activityRow?'Back to Activities':'Return to main menu'
+  $('activityBack').onclick=$('done').onclick=()=>{
+    if(activityRow){
+      // Return to the selected filter and the same workout, even in a long journal.
+      showApp()
+      main.scrollTop=mainTop
+      window.scrollTo(0,pageTop)
+      activityRow.focus({preventScroll:true})
+    }else{
+      navigate('home')
+      $('greeting').focus({preventScroll:true})
+    }
+    if(needsPreferences())settings()
+  }
   $('shareSession').textContent=postForWorkout(data,item)?'Edit post':'Share workout'
   $('shareSession').onclick=()=>compose(item,data,save,()=>navigate('feed'))
   const stats=analytics(item,data.log)
@@ -474,8 +467,12 @@ function showRecap(item){
   $('recap').hidden=false
   $('result').textContent=modes[item.mode]+' complete'
   $('cards').innerHTML=metric(0,'Duration',clock(item.ms))+metric(2,'Sessions in mode',stats.count)+metric(1,'Previous average',stats.mean===null?'—':clock(stats.mean))
+  renderHeartChart($('heartChart'),item,data.log)
+  const details=[...thermalDetails(item,$('heartChart').hidden),
+    ...(item.mode===3?stats.stages.map(x=>x.label+' · '+clock(x.ms)):[]),item.notes].filter(Boolean)
+  $('breakdown').hidden=!details.length
   $('breakdown').replaceChildren()
-  for(const line of [...thermalDetails(item),...(item.mode===3?stats.stages.map(x=>x.label+' · '+clock(x.ms)):[])]){
+  for(const line of details){
     const el=document.createElement('div')
     el.textContent=line
     $('breakdown').append(el)
@@ -487,19 +484,19 @@ function showRecap(item){
     retry.hidden=true
     status.textContent='Preparing your AI summary…'
     try{
-      const text=await openAIRecap(item,stats,{client,userId})
+      const text=await requestSummary(item,stats,{client,userId})
       if(currentRecap!==load)return
       $('source').textContent='✦ AI summary'
-      renderSummary(text)
+      renderSummary($('insight'),text)
       status.textContent=''
     }catch(error){
       if(currentRecap!==load)return
       status.textContent=({
         401:'Sign in again to get an AI summary.',
-        422:'We couldn’t verify the summary for this session. Try again.',
-        429:'Wait a minute before requesting another summary.',
-        503:'AI summaries aren’t configured on this server.'
-      })[error.status]??'Summary unavailable. Check your connection and try again.'
+        422:'We couldn’t verify the AI summary for this session. Try again.',
+        429:'Wait a minute before requesting another AI summary.',
+        503:'AI summary isn’t configured on this server.'
+      })[error.status]??'AI summary unavailable. Check your connection and try again.'
       retry.hidden=false
     }
   }
@@ -508,11 +505,6 @@ function showRecap(item){
   void load()
   $('result').focus({preventScroll:true})
   window.scrollTo(0,0)
-}
-$('done').onclick=()=>{
-  navigate('home')
-  $('greeting').focus({preventScroll:true})
-  if(needsPreferences())settings()
 }
 const restore=Object.keys(localStorage).some(k=>k.startsWith('saunawise.v1')&&localStorage[k].includes('"run":{'))
 const delay=restore||matchMedia('(prefers-reduced-motion: reduce)').matches?0:1800

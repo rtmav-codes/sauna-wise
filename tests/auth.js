@@ -45,7 +45,7 @@ try{
     args:['--host-resolver-rules=MAP * ~NOTFOUND']})
   const page=await browser.newPage({serviceWorkers:'block',reducedMotion:'reduce'})
   page.setDefaultTimeout(5000)
-  const errors=[],requests=[]
+  const errors=[],requests=[],workouts=[]
   page.on('pageerror',error=>errors.push(error.message))
   let enabled=false,verified=true,settingsOffline=false,journalOffline=true
   const fixture=async route=>{
@@ -57,6 +57,10 @@ try{
       if(url.pathname==='/rest/v1/profiles'){
         if(journalOffline)return json({message:'Unavailable'},403)
         return json([{id:user.id,unit:'C',goal:3}])
+      }
+      if(url.pathname==='/rest/v1/workouts'){
+        if(url.searchParams.get('user_id')!=='eq.'+user.id)errors.push('Unscoped activity history')
+        return json(workouts)
       }
       return json([])
     }
@@ -228,6 +232,30 @@ try{
   assert.deepEqual(cache.log,[])
   assert.equal(cache.run,null)
   assert.equal(cache.mode,0)
+  await journalIntact()
+  // A completed workout arrives from another device. The untouched guest
+  // journal and an account with no posts must not change what Activities shows.
+  workouts.push({user_id:user.id,session_id:crypto.randomUUID(),date:Date.UTC(2026,11,19),
+    mode:1,ms:630000,splits:[],temps:['Steam room 42°C'],venue_name:'North baths',
+    manual_avg_bpm:103,thermal_comfort:4,notes:'Private check-in'})
+  workouts.push({...workouts[0],session_id:crypto.randomUUID(),date:Date.UTC(2026,11,13),manual_avg_bpm:97})
+  await page.reload()
+  await page.click('#activities')
+  const rows=page.locator('#activityList .viewRecap')
+  assert.equal(await rows.count(),2)
+  const preview=await rows.first().innerText()
+  for(const detail of ['Steam room','10:30','42°C','North baths','103 bpm','Comfort 4/5']){
+    assert.ok(preview.includes(detail),'Missing synced activity detail '+detail)
+  }
+  assert.doesNotMatch(await page.innerText('#activityList'),/Local only/)
+  await rows.first().click()
+  assert.deepEqual(await page.locator('#heartChart .manualRate b').allInnerTexts(),['103 bpm','97 bpm'])
+  assert.equal(await page.locator('#heartChart svg').count(),0)
+  await page.click('#activityBack')
+  await rows.last().click()
+  assert.ok(await page.isHidden('#heartChart'))
+  assert.match(await page.innerText('#breakdown'),/97 bpm manual average/)
+  await page.click('#activityBack')
   await journalIntact()
   // A rejected return must win over the signed-in session in this browser.
   const beforeFailure=requests.length

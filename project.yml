@@ -46,7 +46,7 @@ targets:
     # Includes shared ThermalMetrics.swift and platform-specific ThermalViews.swift.
     sources:
       - path: Apple
-        excludes: [SupabaseSync.swift]
+        excludes: [Activities.swift, SummaryMarkdown.swift, SupabaseSync.swift]
     info:
       path: SaunaWiseWatch-Info.plist
       properties:

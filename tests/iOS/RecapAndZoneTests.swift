@@ -14,9 +14,20 @@ final class RecapAndZoneTests: XCTestCase {
             "SAUNAWISE_TEST_WATCH_ID": UUID().uuidString
         ]
         // A retry at the next launch must reopen a single saved row.
-        for _ in 0..<2 {
+        for launch in 0..<2 {
             app.launch()
             XCTAssertTrue(app.tabBars.buttons["Home"].waitForExistence(timeout: 15))
+            if launch == 1 {
+                // Home's history shortcut must clear any previous filter.
+                app.tabBars.buttons["Activities"].tap()
+                app.buttons["Sauna"].tap()
+                XCTAssertTrue(app.staticTexts["No sauna sessions"].waitForExistence(timeout: 5))
+                app.tabBars.buttons["Home"].tap()
+                let history = app.buttons["See all history"]
+                if !history.isHittable { app.swipeUp() }
+                history.tap()
+                XCTAssertTrue(app.navigationBars["Activities"].waitForExistence(timeout: 5))
+            }
             let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "02:10"))
             if !rows.firstMatch.isHittable { app.swipeUp() }
             XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
@@ -149,7 +160,8 @@ final class RecapAndZoneTests: XCTestCase {
         app.launch()
         let start = app.tabBars.buttons["Start"]
         XCTAssertTrue(start.waitForExistence(timeout: 15))
-        XCTAssertEqual(app.tabBars.buttons.allElementsBoundByIndex.map(\.label), ["Home", "Feed", "Insights", "Start"])
+        XCTAssertEqual(app.tabBars.buttons.allElementsBoundByIndex.map(\.label),
+                       ["Home", "Feed", "Start", "Activities", "Insights"])
         start.tap()
         app.buttons["Contrast"].tap()
         app.buttons["Start timer"].tap()

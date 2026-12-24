@@ -79,28 +79,40 @@ struct SummaryRequest: Encodable, Hashable, Sendable {
         return body
     }
 
-    // Same plain-text, mode and clock checks as the Go service. Interpret no
-    // markup or links, including when reading previously cached responses.
+    // Apply the same checks to network and cached summaries, including the
+    // visible text after emphasis. Keep the original Markdown for rendering.
     func validated(_ raw: String) -> String? {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let time = String(format: "%02d:%02d", durationSeconds / 60, durationSeconds % 60)
-        let lower = text.lowercased()
         guard (160...12_000).contains(text.utf8.count),
               text.split(separator: "\n").filter({ !$0.trimmingCharacters(in: .whitespaces).isEmpty }).count >= 3,
-              lower.range(of: "\\b\(NSRegularExpression.escapedPattern(for: mode))\\b", options: .regularExpression) != nil,
-              lower.range(of: "(?:^|[^\\w:])\(time)(?:$|[^\\w:])", options: .regularExpression) != nil,
-              !["<", ">", "http:", "https:", "www.", "javascript:", "data:"].contains(where: lower.contains),
               !text.unicodeScalars.contains(where: {
                   ($0 != "\n" && $0.properties.generalCategory == .control) || $0.properties.isBidiControl
               }) else { return nil }
+        let lower = text.lowercased()
+        let plain = lower.filter { !"*_`".contains($0) }
+        guard accepts(lower), plain == lower || accepts(plain) else { return nil }
+        return text
+    }
+
+    private func accepts(_ lower: String) -> Bool {
+        let time = String(format: "%02d:%02d", durationSeconds / 60, durationSeconds % 60)
+        let provider = #"\b(?:open[ -]*ai|gem(?:ma|ini)|(?:chat[ -]*)?gpt|anthropic|claude|deepseek|llama|mistral)(?:\b|[0-9])"#
+        let internalTemperature = #"\b(?:core|internal)[\s-]+(?:body[\s-]+)?temp(?:erature)?s?\b"#
+        let unsafe = #"[<>]|https?:|www\.|javascript:|data:|\]\s*[\[(:]|&(?:#\w+|[a-z][a-z0-9]+);"#
+        guard lower.range(of: provider, options: .regularExpression) == nil,
+              lower.range(of: internalTemperature, options: .regularExpression) == nil,
+              lower.range(of: unsafe, options: .regularExpression) == nil,
+              lower.range(of: "\\b\(NSRegularExpression.escapedPattern(for: mode))\\b", options: .regularExpression) != nil,
+              lower.range(of: "(?:^|[^\\w:])\(time)(?:$|[^\\w:])", options: .regularExpression) != nil
+        else { return false }
         let rates = [heartRate?.averageBPM, heartRate?.peakBPM, metrics?.manualAverageBPM].compactMap { $0 }
         if !rates.isEmpty {
-            guard lower.range(of: "\\bbpm\\b", options: .regularExpression) != nil else { return nil }
+            guard lower.range(of: "\\bbpm\\b", options: .regularExpression) != nil else { return false }
             for rate in rates {
-                guard lower.range(of: "\\b\(rate)\\b", options: .regularExpression) != nil else { return nil }
+                guard lower.range(of: "\\b\(rate)\\b", options: .regularExpression) != nil else { return false }
             }
         }
-        return text
+        return true
     }
 }
 

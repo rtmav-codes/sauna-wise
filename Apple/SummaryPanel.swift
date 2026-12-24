@@ -12,9 +12,9 @@ struct RecapSnapshot {
 @MainActor
 final class RecapResults: ObservableObject {
     @Published var current: RecapSnapshot?
-    // Keep measured averages available to this account's Feed while switching
-    // recaps. Apple Health readings never enter the persisted Community.
-    @Published var measuredAverages: [UUID: Int] = [:]
+    // Keep measured averages and guardrails local to this dashboard. Apple
+    // Health readings never enter the persisted Journal or Community.
+    @Published var previews: [UUID: ActivityPreview] = [:]
     @Published var retry = 0
 
     func snapshot(for id: UUID) -> RecapSnapshot? {
@@ -69,7 +69,7 @@ struct RecapPreloader: ViewModifier {
                     guard !Task.isCancelled else { return }
                     let pulse = await settings.recapPulse(record: record, history: history, nextStart: nil)
                     guard !Task.isCancelled else { return }
-                    results.measuredAverages[record.id] = pulse.heartRate?.averageBPM
+                    results.previews[record.id] = ActivityPreview(pulse: pulse)
                     let analysis = RecapAnalysis(record: record, history: history, format: clock)
                     let input = SummaryRequest(analysis, record: record, pulse: pulse,
                                                readiness: thermal.readiness(after: record))
@@ -110,19 +110,9 @@ struct SummaryPanel: View {
             if let text = snapshot?.text {
                 let sections = SummarySection.parse(text)
                 ForEach(sections.indices, id: \.self) { index in
-                    let section = sections[index]
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let heading = section.heading {
-                            Text(verbatim: heading).font(.headline).foregroundStyle(Color.swHeat)
-                                .accessibilityAddTraits(.isHeader)
-                        }
-                        Text(verbatim: section.text)
-                            .font(.body.monospacedDigit()).lineSpacing(3)
-                            .textSelection(.enabled)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 6)
-                    .privacySensitive()
+                    SummarySectionView(section: sections[index])
+                        .listRowSeparatorTint(.white.opacity(0.12))
+                        .privacySensitive()
                 }
             } else {
                 Text(analysis.facts).font(.body.monospacedDigit())
@@ -142,6 +132,57 @@ struct SummaryPanel: View {
             Text(Self.disclosure).font(.caption).foregroundStyle(.secondary)
         }
         .listRowBackground(Color.swSurface)
+    }
+}
+
+private extension SummaryTopic {
+    var accent: Color {
+        switch self {
+        case .overview: .swHeat
+        case .heart: .pink
+        case .recovery: .mint
+        case .thermal: .orange
+        case .hydration: .cyan
+        case .hypertrophy: Color(red: 0.78, green: 0.64, blue: 1)
+        case .next: .green
+        case .other: .secondary
+        }
+    }
+}
+
+private struct SummarySectionView: View {
+    let section: SummarySection
+    @ScaledMetric(relativeTo: .headline) private var iconSize = 32
+
+    var body: some View {
+        let topic = section.topic
+        let blocks = section.blocks
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: topic.symbol)
+                    .foregroundStyle(topic.accent)
+                    .frame(width: iconSize, height: iconSize)
+                    .background(topic.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+                    .accessibilityHidden(true)
+                Text(section.title)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .font(.headline.bold())
+            ForEach(blocks.indices, id: \.self) { index in
+                let block = blocks[index]
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    if block.isBullet {
+                        Text("•").bold().foregroundStyle(topic.accent).accessibilityHidden(true)
+                    }
+                    Text(block.content)
+                        .font(.body.monospacedDigit())
+                        .lineSpacing(4)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 12)
     }
 }
 #endif

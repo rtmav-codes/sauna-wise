@@ -1240,6 +1240,26 @@ private func workoutContext(mode: Mode, before start: Date, store: HKHealthStore
 }
 #endif
 
+extension ActivityPreview {
+    // A history row can appear after a cold launch, before its recap has ever
+    // been opened. Query only its recorded windows, without requesting access,
+    // fetching other health metrics or starting an AI summary.
+    static func read(for record: Session) async -> Self {
+        #if TIMER_ONLY
+        return Self()
+        #else
+        guard !Task.isCancelled, let windows = RecapPulse.windows(record),
+              let start = windows.first?.start, HKHealthStore.isHealthDataAvailable() else { return Self() }
+        let store = HKHealthStore()
+        let readings = await heartReadings(in: windows, store: store)
+        guard !Task.isCancelled else { return Self() }
+        let workout = record.mode == .ice || record.mode == .contrast
+            ? await workoutContext(mode: record.mode, before: start, store: store) : nil
+        return Self(pulse: RecapPulse(record: record, readings: readings, cutoffs: nil, postWorkout: workout))
+        #endif
+    }
+}
+
 extension PulseSettings {
     #if !TIMER_ONLY
     fileprivate func prepareHeartRate(in store: HKHealthStore) async -> Bool {

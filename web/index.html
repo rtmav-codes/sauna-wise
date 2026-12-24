@@ -46,6 +46,11 @@ html{background:#0b0c0e;color-scheme:dark}
 <button id="dismissProfile">Done</button><div id="account"></div>
 </dialog>
 <section id="analysis" hidden></section>
+<section id="activityHistory" aria-labelledby="activityTitle" hidden>
+  <div class="row"><h1 id="activityTitle">Activities</h1><span id="activityCount" role="status"></span></div>
+  <div id="activityFilters" role="group" aria-label="Filter activities"></div>
+  <div id="activityList"></div>
+</section>
 <section id="welcome" hidden>
 <div><small id="calendar"></small><h1 id="greeting" tabindex="-1"></h1><p id="encouragement"></p></div>
 <div id="goalRing"><div><b id="progress"></b><span>Weekly goal</span></div></div>
@@ -65,20 +70,22 @@ html{background:#0b0c0e;color-scheme:dark}
 </div>
 
 </section>
-<section id="recent"><div class="row"><h2 id="heading"></h2><button id="all">View all →</button></div>
+<section id="recent"><div class="row"><h2 id="heading">Recent sessions</h2><button id="all">View all →</button></div>
 <div id="log"></div>
 </section>
 </main></div>
 <main id="recap" hidden>
-<small>✓ SESSION SAVED</small>
+<button id="activityBack" hidden>‹ Activities</button>
+<small id="recapLabel">✓ SESSION SAVED</small>
 <h1 id="result" tabindex="-1"></h1>
 <div id="cards"></div>
+<article id="heartChart" hidden></article>
+<article id="breakdown" hidden></article>
 <article>
   <small id="source"></small>
   <div id="insight" aria-live="polite"></div>
   <p id="summaryStatus" role="status"></p>
   <button id="retrySummary" aria-describedby="summaryStatus" hidden>Summarize with AI</button>
-  <div id="breakdown"></div>
 </article>
 <button class="primary" id="shareSession">Share workout</button>
 <button id="done">Return to main menu</button>

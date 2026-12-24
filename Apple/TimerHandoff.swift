@@ -266,7 +266,7 @@ final class WatchTimerLink: ObservableObject {
         }
         switch reply.status {
         case .missing: message = "Start canceled. The Watch did not start a timer."
-        case .completed: message = "Watch session saved in History."
+        case .completed: message = "Watch session saved in Activities."
         case .active(let run):
             if let pending = link.pending, run.timeline?.events.contains(where: { $0.command == pending }) != true {
                 message = "Command canceled. Check the latest Watch status before trying again."

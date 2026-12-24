@@ -79,7 +79,7 @@ The two browsers update independently. After a profile edit or workout, close th
 1. In each browser choose Celsius and a weekly goal of 3, then **Save preferences**. Both journals should be empty. **Feed → Discover** should show **No workouts in your feed yet.**
 2. Use **Profile → Edit profile → Save changes**. Give A the display name `Alpha`, username `qa.alpha` and bio `Alpha bio`. Give B `Bravo`, `qa.bravo` and `Bravo bio`. Confirm **Private** on both profiles and choose **Done**.
 3. For each row below choose **Home → Sauna → Log manually**. Enter the values, select the listed audience under **Post to Feed** and choose **Save session**. Each save creates one post automatically. From the recap choose **Edit post**, check **ACCOUNT FEED**, enter the caption and choose **Save changes**. Attach the PNG only to `A-open` and wait for its preview.
-4. For the 6-minute workout, check **Feed → Discover** and delete that post before continuing. Confirm the workout remains in History. This exercises deletion before the two-account visibility checks.
+4. For the 6-minute workout, check **Feed → Discover** and delete that post before continuing. Confirm the workout remains in **Activities**. This exercises deletion before the two-account visibility checks.
 
 | Account | Minutes | Synthetic °C | Private notes | Audience | Caption |
 | --- | ---: | ---: | --- | --- | --- |
@@ -88,7 +88,7 @@ The two browsers update independently. After a profile edit or workout, close th
 | A | 7 | 13 | `A-note-2` | Public | `A-open` |
 | A | 8 | 14 | `A-note-3` | Followers | `A-circle` |
 
-Reload both tabs. In **Home → History**, A should have three rows and B one, each with the matching notes and temperatures. The 6-minute entry should offer **Share** and all published entries **View post**. Check [totals](#verify-report-and-deletion-totals) before adding any interactions.
+Reload both tabs. Open **Activities** from Home. A should have three rows and B one. Open the recaps to check the notes and temperatures. The 6-minute entry should offer **Share workout** and all published entries **Edit post**. Check [totals](#verify-report-and-deletion-totals) before adding any interactions.
 
 ### Check visibility and interactions
 
@@ -105,7 +105,7 @@ Close the share preview, profile or comments dialog after each check. After a re
 | 5. B follows A again. Both like `A-open`. B unlikes it, submits spaces in **Comments**, posts a temporary comment, deletes it using **Delete comment**, then posts `First`. A refreshes and posts `Second`. Reload both pages and reopen Feed. | Spaces add no comment. Only A has a selected like. Both see one like and two comments in order. B appears as **Anonymous** to A in the thread. Only A can delete this post. |
 | 6. B chooses **Post options → Report post** on `A-open`, reloads and repeats. A opens **Delete post** on `A-open` and chooses **Close**. Check [totals](#verify-report-and-deletion-totals), then A confirms **Delete post** and checks totals again. | Both reports show **Post reported.** The app handles the duplicate. Cancel leaves one report and the post intact. Confirmation removes `A-open`, its interactions and its report. A still has three journal entries after reload. |
 | 7. B chooses **Post options → Block author** on `A-circle`. Refresh both browsers. | B sees only `B-open`. A sees only `A-circle`. The deleted 6- and 7-minute posts stay hidden. Check both Discover responses and totals again. |
-| 8. Both choose **Profile → Settings → Sign out**. Reload, swap logins between browsers, verify the handle under **Profile**, then check **Home → History** and **Feed → Discover**. | Both profiles return to `/?app=1` with sign-in controls and no journal. After the swap, A sees three journal entries and one shared post, `A-circle`. Neither deleted post reappears in the new browser. The 6- and 7-minute journal rows offer **Share** again. B sees one journal entry and only `B-open` in Feed. Blocking persists. |
+| 8. Both choose **Profile → Settings → Sign out**. Reload, swap logins between browsers, verify the handle under **Profile**, then check **Activities** and **Feed → Discover**. | Both profiles return to `/?app=1` with sign-in controls and no journal. After the swap, A sees three journal entries and one shared post, `A-circle`. Neither deleted post reappears in the new browser. The 6- and 7-minute recaps offer **Share workout** again. B sees one journal entry and only `B-open` in Feed. Blocking persists. |
 
 ### Check iPhone and web sync
 

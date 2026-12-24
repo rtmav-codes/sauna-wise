@@ -46,6 +46,69 @@ import Foundation
         return RecapAnalysis(record: saved[0], history: saved, format: clock)
     }
 
+    static func checkMarkdown(_ request: SummaryRequest) {
+        let markdown = """
+        ## Overview
+        Your **ice bath** lasted **02:10**.
+
+        Keep this paragraph
+        with the same section.
+        ## Heart Rate & Zones
+        - **104 BPM** average
+        - **127 BPM** peak
+        We only measured a *short window* in `Zone 2`.
+
+        ### Recovery & Strain
+        Check how you feel before the next session.
+        """
+        precondition(request.validated(markdown) == markdown)
+        let sections = SummarySection.parse(markdown)
+        precondition(sections.map(\.topic) == [.overview, .heart, .recovery])
+        precondition(sections[0].blocks.count == 2)
+        let blocks = sections[1].blocks
+        precondition(blocks.map(\.isBullet) == [true, true, false])
+        let first = blocks[0].content
+        precondition(String(first.characters) == "104 BPM average")
+        precondition(first.runs.contains { run in
+            run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true
+                && String(first[run.range].characters) == "104 BPM"
+        })
+        let last = blocks[2].content
+        precondition(String(last.characters) == "We only measured a short window in Zone 2.")
+        precondition(last.runs.contains { $0.inlinePresentationIntent?.contains(.emphasized) == true })
+        precondition(last.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+        let literal = "[tap](custom:action) <b>raw</b>"
+        let inert = SummarySection.parse(literal)[0].blocks[0].content
+        precondition(String(inert.characters) == literal && inert.runs.allSatisfy { $0.link == nil })
+        precondition(SummarySection.parse(" \n\n ").isEmpty)
+        let fallback = SummarySection.parse("One unheaded paragraph.\n\nA second.")
+        precondition(fallback.count == 1 && fallback[0].topic == .overview && fallback[0].blocks.count == 2)
+        let labels = SummarySection.parse("Summary:\r\nTiming only.\r\nVenue:\r\nSteam room.\n\nRecovery (HRR)\nNo readings.")
+        precondition(labels.compactMap(\.heading) == ["Summary", "Venue", "Recovery (HRR)"])
+        let titles = SummarySection.parse("## **Overview**:\nSome notes.\n# Heart Rate & **Zones** #\nReadings.")
+        precondition(titles.map { String($0.title.characters) } == ["Overview", "Heart Rate & Zones"])
+        let topics: [(String, SummaryTopic, String)] = [
+            ("Summary", .overview, "sparkles"), ("Heart-rate response", .heart, "heart.fill"),
+            ("Heart rate recovery (HRR)", .recovery, "arrow.down.heart.fill"),
+            ("Thermal strain & venue", .thermal, "flame.fill"),
+            ("Hydration & Next Session", .hydration, "drop.fill"),
+            ("Electrolytes", .hydration, "drop.fill"),
+            ("Hypertrophy guardrails", .hypertrophy, "figure.strengthtraining.traditional"),
+            ("Next Session", .next, "arrow.right.circle.fill"), ("Takeaways", .next, "arrow.right.circle.fill"),
+            ("Notes", .other, "text.alignleft")
+        ]
+        for (heading, expected, symbol) in topics {
+            let topic = SummaryTopic(heading: heading)
+            precondition(topic == expected && topic.symbol == symbol)
+        }
+        for unsafe in ["[tap](custom:action)", "[tap][ref]", "<img src=x>", "java**script**:x",
+                       "&lt;script&gt;", "OpenAI", "GEMMA", "Open**AI**", "ge*mm*a", "core **temperature**"] {
+            precondition(request.validated(markdown + " " + unsafe) == nil)
+        }
+        precondition(request.validated(markdown.replacingOccurrences(of: "**02:10**", with: "1**02:10**")) == nil)
+        print("Passed Markdown sections, emphasis, code, lists, plain fallback, topic symbols and cached text safety")
+    }
+
     static func main() async throws {
         let first = example(.sauna, 65, [])
         let shorter = example(.contrast, 540, [600, 720])
@@ -77,6 +140,7 @@ import Foundation
         """
         let sections = SummarySection.parse(response)
         precondition(sections.count == 5 && sections[1].text.contains("\nThere were"))
+        precondition(sections.map(\.topic) == [.overview, .heart, .heart, .recovery, .recovery])
         precondition(sections.last?.heading == "Recovery and next session")
         let rebuilt = sections.map { [$0.heading, $0.text].compactMap { $0 }.joined(separator: "\n") }
             .joined(separator: "\n\n")
@@ -88,6 +152,7 @@ import Foundation
                                      recoveryBPM: 89, recoverySeconds: 60,
                                      recentAverageBPM: 102, recentPeakBPM: 118, recentCount: 1)
         let detailed = SummaryRequest(longer, heartRate: heart)
+        checkMarkdown(detailed)
         precondition(detailed.validated(" \n" + response + "\n") == response)
         precondition(detailed.validated(response.replacingOccurrences(of: "104", with: "105")) == nil)
         precondition(detailed.validated(response.replacingOccurrences(of: "127", with: "126")) == nil)

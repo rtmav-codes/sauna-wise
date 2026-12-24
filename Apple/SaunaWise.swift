@@ -514,8 +514,8 @@ struct Dashboard: View {
     private var validManualHR: Bool { manualHR.isEmpty || (30...240).contains(Int(manualHR) ?? 0) }
     @ObservedObject private var watch = WatchTimerLink.shared
     @State private var timerToDisconnect: WatchHandoff?
-    enum Tab { case home, feed, start, insights }
-    @State private var tab = Tab.home
+    @State private var tab = DashboardTab.home
+    @State private var activityFilter = ActivityFilter.all
     @State private var detail: Session?
     @State private var composePost: Session?
     @State private var deletingSession: Session?
@@ -652,16 +652,25 @@ struct Dashboard: View {
 
     var mainTabs: some View {
         TabView(selection: $tab) {
-            home.tabItem { Label("Home", systemImage: "house.fill") }.tag(Tab.home)
-            feed.tabItem { Label("Feed", systemImage: "person.2.fill") }.tag(Tab.feed)
-            insights.tabItem { Label("Insights", systemImage: "chart.xyaxis.line") }.tag(Tab.insights)
-            tracker.tabItem { Label("Start", systemImage: "play.circle.fill") }.tag(Tab.start)
+            ForEach(DashboardTab.allCases, id: \.self) { item in
+                Group {
+                    switch item {
+                    case .home: home
+                    case .feed: feed
+                    case .start: tracker
+                    case .activities: activities
+                    case .insights: insights
+                    }
+                }
+                .tabItem { Label(item.rawValue, systemImage: item.symbol) }
+                .tag(item)
+            }
         }
         .tint(.swHeat)
         .toolbarColorScheme(.dark, for: .tabBar)
         .onAppear { if journal.current != nil || journal.handoff != nil { tab = .start } }
         .onChange(of: tab) { _, tab in
-            if tab == .feed { store.requestRefresh() }
+            if tab == .feed || tab == .activities { store.requestRefresh() }
         }
         .onChange(of: journal.history.map(\.id)) { _, ids in
             if let detail, !ids.contains(detail.id) { self.detail = nil }
@@ -687,7 +696,11 @@ struct Dashboard: View {
                 List {
                     Recap(record: journal.history.first { $0.id == item.id } ?? item, history: journal.history) { detail = nil }
                     sharing(item)
-                }.swList().navigationTitle("Recap")
+                }
+                .swList()
+                .navigationTitle("Recap")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Done") { detail = nil } }
             }
         }
     }
@@ -1872,9 +1885,12 @@ extension Dashboard {
                     HStack {
                         Text("Recent sessions").swEyebrow()
                         Spacer()
-                        Button("See all history") { tab = .insights }
-                            .textCase(nil).font(.subheadline.weight(.semibold))
-                            .contentShape(Rectangle().inset(by: -10))
+                        Button("See all history") {
+                            activityFilter = .all
+                            tab = .activities
+                        }
+                        .textCase(nil).font(.subheadline.weight(.semibold))
+                        .contentShape(Rectangle().inset(by: -10))
                     }
                 }
             }
@@ -1892,13 +1908,41 @@ extension Dashboard {
         return onboarded ? "Start a session" : "Set up your first session"
     }
 
-    @ViewBuilder func historyRows(_ records: [Session]) -> some View {
+    var activities: some View {
+        let records = activityFilter.records(in: journal)
+        return NavigationStack {
+            List {
+                if journal.history.isEmpty && store.syncing {
+                    ProgressView("Loading activities…").swCardRow()
+                } else {
+                    Section {
+                        historyRows(records, filter: activityFilter)
+                    } header: {
+                        Text(records.count == 1 ? "1 workout" : "\(records.count) workouts").swEyebrow()
+                    }
+                }
+            }
+            .swList()
+            .safeAreaInset(edge: .top, spacing: 0) { ActivityFilters(selection: $activityFilter) }
+            .refreshable { await store.refresh() }
+            .navigationTitle("Activities")
+            .toolbar { dashboardToolbar }
+        }
+    }
+
+    @ViewBuilder func historyRows(_ records: [Session], filter: ActivityFilter? = nil) -> some View {
         if records.isEmpty {
             VStack(spacing: 8) {
-                Image(systemName: "stopwatch").font(.title2).foregroundStyle(Color.swHeat)
-                Text("No saved sessions yet").font(.headline)
-                Text("Finish a timer or log a session manually to start your history.")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                if let mode = filter?.mode, !journal.history.isEmpty {
+                    Image(systemName: mode.icon).font(.title2).foregroundStyle(mode.color)
+                    Text("No \(mode.rawValue.lowercased()) sessions").font(.headline)
+                    Text("Choose All to see your other workouts.").font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    Image(systemName: "stopwatch").font(.title2).foregroundStyle(Color.swHeat)
+                    Text("No saved sessions yet").font(.headline)
+                    Text("Finish a timer or log a session manually to start your history.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity).padding(.vertical, 12)
@@ -1907,21 +1951,7 @@ extension Dashboard {
         }
         ForEach(records) { item in
             Button { detail = item } label: {
-                HStack(spacing: 12) {
-                    SWModeBadge(mode: item.mode)
-                    LabeledContent {
-                        Text(clock(item.saved))
-                            .font(.title3.bold().monospacedDigit()).foregroundStyle(.primary)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(item.mode.rawValue).font(.headline)
-                            Text(item.date.formatted(date: .abbreviated, time: .shortened))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
-                }
-                .padding(.vertical, 6).contentShape(Rectangle())
+                ActivityRow(record: item, showDetails: filter != nil)
             }
             .buttonStyle(.plain)
             .accessibilityHint("Open session recap")
@@ -1962,7 +1992,6 @@ extension Dashboard {
                     HealthPanel(unit: unit, history: journal.history).id(unit)
                 }
                 Section { ZoneSettingsLink() }.listRowBackground(Color.swSurface)
-                Section("History") { historyRows(journal.history) }
             }
             .swList()
             .refreshable { await store.refresh() }
@@ -2042,7 +2071,7 @@ extension Dashboard {
                     ContentUnavailableView("No workouts in your feed yet", systemImage: "figure.cooldown",
                         description: Text(journal.history.isEmpty
                             ? "Finish a session on iPhone or Apple Watch to post it here."
-                            : "Finish a session or share a workout again from History in Insights."))
+                            : "Finish a session or share a workout again from Activities."))
                         .allowsHitTesting(false)
                 }
             }
@@ -2278,7 +2307,7 @@ private struct FeedDetails: View {
     @EnvironmentObject private var store: JournalStore
 
     var body: some View {
-        let measured = store.owns(post) ? recaps.measuredAverages[post.sessionID ?? post.id] : nil
+        let measured = store.owns(post) ? recaps.previews[post.sessionID ?? post.id]?.averageBPM : nil
         let average = measured.map { "Avg \($0) bpm" } ?? post.manualAverageBPM.map { "Manual avg \($0) bpm" }
         let reading = post.temperature.map { post.mode == .contrast ? "Heat \($0)" : $0 }
         let humidity = post.humidityPct.map { "\($0)% humidity" }

@@ -7,8 +7,10 @@ Saving finishes before analysis starts. The recap immediately compares the displ
 | Client | What happens |
 | --- | --- |
 | iPhone | Saving a session, receiving a Watch completion or opening a history row loads available Health data. The active dashboard requests an AI summary after the query finishes. A Watch delivery received before sign-in is processed when a profile claims it. |
-| Web | Saving or reopening a session requests a timing-based AI summary. The browser does not save manual pulse readings. |
-| Watch | Shows timing comparisons and available readings. Open the transferred row in iPhone Home or Insights → History for the chart and AI summary. |
+| Web | Saving or reopening a session requests a timing-based AI summary. The browser does not save temporary timer readings. Recaps can compare a synced manual heart-rate average with earlier manual averages for the same activity. |
+| Watch | Shows timing comparisons and available readings. Open the transferred row in Home or Activities on iPhone for the chart and AI summary. |
+
+On iPhone and web, the AI summary groups observations and next steps under topic icons. New recaps use Markdown headings, short paragraphs, bullets and bold highlights for key measurements and takeaways. Older plain-text summaries still open from the local cache.
 
 The regular iPhone app checks whether HealthKit needs authorization. An empty result can mean missing samples, pending synchronization or restricted access. TimerOnly builds and entries without known measurement intervals skip HealthKit. A manually logged average can supply context when there is no heart-rate trace. The service can also summarize timing alone.
 
@@ -40,7 +42,7 @@ The [Go service](../summary) accepts POST requests to `/api/summary` with a JSON
 
 Notes, venue names, mood tags, absolute temperatures, photos, names, dates, age, weight, raw sleep and HRV readings, device details and account or session IDs stay out of the summary body. Hosted clients send a Supabase access token in the Authorization header. The service verifies it against Supabase and rejects anonymous sessions. It sends only its own fixed instructions and formatted facts to OpenAI using the Responses API with `store: false`. Review [OpenAI data controls](https://developers.openai.com/api/docs/guides/your-data) when evaluating retention.
 
-The response contains `summary` and `model`. The service and clients check for 160–12,000 UTF-8 bytes of plain text, at least three nonempty lines, the correct mode and clock, and the average and peak BPM when supplied. They reject markup delimiters, URL markers and unsafe control characters. These checks cannot verify every statement. Generated text stays separate from the journal and shared posts.
+The response contains `summary` and `model`. Only the summary is displayed. The service and clients check for 160–12,000 UTF-8 bytes, at least three nonempty lines, the correct mode and clock, and the average and peak BPM when supplied. They reject raw HTML, URL markers, provider names and unsafe control characters. The clients render section headings, bullets, bold, italics and inline code without activating links or loading images. These checks cannot verify every statement. Generated text stays separate from the journal and shared posts.
 
 Successful summaries are cached per account and workout using a SHA-256 hash of the request fields with the local session identity. The iPhone stores text in protected Application Support files excluded from backup. Web uses browser storage. Concurrent requests share the same work. Reopening or relaunching with the same inputs uses cached text. New measurements, comfort or readiness ratings, late Watch sync, changed cutoffs or an updated comparison can produce a new request. Each new generation may incur API charges.
 
@@ -57,9 +59,9 @@ The provider budget is 2,200 output tokens. The handler has a 60-second deadline
 
 | Command | Checks |
 | --- | --- |
-| `npm test` | Web request construction, authentication, validation and caching. |
+| `npm test` | Web navigation, activity filters, Markdown rendering, request construction, authentication, validation and caching. |
 | `npm run test:ai` and `npm run test:summary` | Chrome fixtures for automatic summaries, full sections, failed responses, retry and reload. |
-| `sh scripts/test-swift.sh` | Watch import, interval matching, sparse chart data, zones, Bearer handling, redirects, summary validation and cache behavior. |
+| `sh scripts/test-swift.sh` | Watch import, interval matching, sparse chart data, zones, Activities filters, Markdown parsing, topic icons, Bearer handling, redirects, summary validation and cache behavior. |
 | `go test ./...` | Server-side input, authentication, quotas, generated prompt and upstream response checks using test transports. |
 | `pnpm test:iphone` | TimerOnly UI checks in a disposable simulator, including missing readings and a disabled service. |
 

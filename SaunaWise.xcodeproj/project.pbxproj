@@ -13,6 +13,7 @@
 		1F11666038BB9B0C458BFC0B /* SummaryPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DF0F49E524525C9024E5BF0 /* SummaryPanel.swift */; };
 		2951D62B29017CC51E89F380 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B180F3FA53EE668342A66291 /* Assets.xcassets */; };
 		2F73179C2C2A412165933EF0 /* WatchSessionDial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D7649D5336EA6693F811419 /* WatchSessionDial.swift */; };
+		30A19D9339C95A170AA67201 /* SummaryMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40CF3FE05C09EB4B6FC56378 /* SummaryMarkdown.swift */; };
 		30CF3A6801481ED38FB9C7D5 /* SupabaseSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 774CE1AA482010E46EC0650F /* SupabaseSync.swift */; };
 		3176E1AAF5F6D45332D97236 /* SaunaWise.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6487257E10913BD536803A2C /* SaunaWise.swift */; };
 		336135C52168151C0351D5EC /* Welcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BD5F35B52B59B39B3EA06E4 /* Welcome.swift */; };
@@ -22,6 +23,7 @@
 		4B4D6C71C87B848E5828E157 /* AuthSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = D859F9D18EC319E35E8FB322 /* AuthSession.swift */; };
 		55343966F2A8A8E5C210AF72 /* SaunaWise.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6487257E10913BD536803A2C /* SaunaWise.swift */; };
 		56DACADB089EDE3183A0E2E7 /* TimerHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D724DBA236C0C7BE25FFE0A /* TimerHandoff.swift */; };
+		6BEFB22AD3A18069A3648F02 /* Activities.swift in Sources */ = {isa = PBXBuildFile; fileRef = B73EE10081514BA3310EE90E /* Activities.swift */; };
 		6CF38F7DAC67AE43D7DF7761 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6526F394585DC1110462643F /* Session.swift */; };
 		6EBE052720F9CCB9E74385DF /* Health.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3426BCB026D86D59267AF406 /* Health.swift */; };
 		70ABD07961D6D6B754643B8A /* Health.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3426BCB026D86D59267AF406 /* Health.swift */; };
@@ -90,6 +92,7 @@
 		3426BCB026D86D59267AF406 /* Health.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Health.swift; sourceTree = "<group>"; };
 		3D724DBA236C0C7BE25FFE0A /* TimerHandoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerHandoff.swift; sourceTree = "<group>"; };
 		3E2885CBA9737BBDCFE7CD96 /* SaunaWiseWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SaunaWiseWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		40CF3FE05C09EB4B6FC56378 /* SummaryMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryMarkdown.swift; sourceTree = "<group>"; };
 		4BE7D7969CE2B64AE6D0A514 /* ZoneViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoneViews.swift; sourceTree = "<group>"; };
 		4D7649D5336EA6693F811419 /* WatchSessionDial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSessionDial.swift; sourceTree = "<group>"; };
 		5D7B82BE7B0CF602EF0F8C1B /* WatchWorkout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchWorkout.swift; sourceTree = "<group>"; };
@@ -102,6 +105,7 @@
 		A5D1EC4AE6E36C4D7E052E76 /* RecapAndZoneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecapAndZoneTests.swift; sourceTree = "<group>"; };
 		AE33A5289CE8754F16749C78 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		B180F3FA53EE668342A66291 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		B73EE10081514BA3310EE90E /* Activities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Activities.swift; sourceTree = "<group>"; };
 		B751062CA5B820E737E8E58C /* WatchPulse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchPulse.swift; sourceTree = "<group>"; };
 		BD3383E6888B235F995AE776 /* SaunaWise.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SaunaWise.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D859F9D18EC319E35E8FB322 /* AuthSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthSession.swift; sourceTree = "<group>"; };
@@ -133,6 +137,7 @@
 		94A3AFD16C9E602C475CD8D0 /* Apple */ = {
 			isa = PBXGroup;
 			children = (
+				B73EE10081514BA3310EE90E /* Activities.swift */,
 				B180F3FA53EE668342A66291 /* Assets.xcassets */,
 				D859F9D18EC319E35E8FB322 /* AuthSession.swift */,
 				14F781576F07174BA5ABD714 /* CloudSummary.swift */,
@@ -141,6 +146,7 @@
 				8B4613EBE296A6549372E044 /* Recap.swift */,
 				6487257E10913BD536803A2C /* SaunaWise.swift */,
 				6526F394585DC1110462643F /* Session.swift */,
+				40CF3FE05C09EB4B6FC56378 /* SummaryMarkdown.swift */,
 				1DF0F49E524525C9024E5BF0 /* SummaryPanel.swift */,
 				774CE1AA482010E46EC0650F /* SupabaseSync.swift */,
 				91EF545345D0FC459D4A60D8 /* ThermalMetrics.swift */,
@@ -312,12 +318,14 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				6BEFB22AD3A18069A3648F02 /* Activities.swift in Sources */,
 				46944672FD32146B2AD3545C /* AuthSession.swift in Sources */,
 				710FB68B7ABC1CEF9E430406 /* CloudSummary.swift in Sources */,
 				6EBE052720F9CCB9E74385DF /* Health.swift in Sources */,
 				A4097E82BF229FAC679359F6 /* Recap.swift in Sources */,
 				55343966F2A8A8E5C210AF72 /* SaunaWise.swift in Sources */,
 				6CF38F7DAC67AE43D7DF7761 /* Session.swift in Sources */,
+				30A19D9339C95A170AA67201 /* SummaryMarkdown.swift in Sources */,
 				1F11666038BB9B0C458BFC0B /* SummaryPanel.swift in Sources */,
 				30CF3A6801481ED38FB9C7D5 /* SupabaseSync.swift in Sources */,
 				11A9494A9CAD11D451C9B4FA /* ThermalMetrics.swift in Sources */,

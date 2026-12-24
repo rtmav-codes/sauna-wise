@@ -14,7 +14,7 @@ Start with the [physical Watch installation checklist](docs/WATCH_DEVICE_TEST.md
 
 1. Run `pnpm check:watch` for an offline preflight. Open `SaunaWise.xcodeproj` in Xcode. Use the same signing team for both app targets. Regenerate the project with `xcodegen generate` after changing `project.yml`.
 2. Run **SaunaWiseTimer** on the paired iPhone, sign in, then run **SaunaWiseWatchTimer** on the Watch. These schemes omit HealthKit. Save preferences on each device.
-3. Finish one two-stage Contrast timer on the Watch. After background delivery, check **Insights → History** on iPhone. Reopen both apps and look for one matching entry on each. Then check [delivery recovery](docs/WATCH_TEST.md#check-recovery-on-the-same-pair).
+3. Finish one two-stage Contrast timer on the Watch. After background delivery, check **Activities** on iPhone. Reopen both apps and look for one matching entry on each. Then check [delivery recovery](docs/WATCH_TEST.md#check-recovery-on-the-same-pair).
 
 Open a transferred row to see the [automatic recap](docs/SUMMARIES.md). The regular Health-enabled build also shows the chart when measurements are available. If the phone was signed out, the next account to sign in claims unassigned entries. Use **Resend to iPhone** on the Watch to recover missing history after a phone replacement.
 
@@ -22,7 +22,9 @@ Open a transferred row to see the [automatic recap](docs/SUMMARIES.md). The regu
 
 With Node 22.12+ and pnpm installed, run `pnpm install --frozen-lockfile` and `pnpm dev`. Open [the local landing page](http://127.0.0.1:4317/landing/) or [the local app](http://127.0.0.1:4317/?app=1). Sign in, select a unit, favorite mode and weekly goal, then try both manual logging and a timed session. Pause and resume, reload mid-session and use **Next** to change Contrast stages.
 
-Home shows weekly progress. Start opens the session menu. Insights contains history. The profile and notifications open from the top right. Saving a workout automatically creates a **Feed** post. The default audience is **Public** for both private and public profiles, and **Followers** for followers-only profiles. On web, choose an audience when saving and use **Edit post** in the recap to change it or add a caption and photo. Deleting a post keeps the workout in History. **Share workout** in the recap can publish it again.
+The bottom tabs on iPhone and web are **Home**, **Feed**, **Start**, **Activities** and **Insights**. Home shows weekly progress and recent sessions. Open Activities from Home or the tab bar to browse your own workouts, newest first. Filter by Sauna, Steam, Ice or Contrast and tap a row for its full recap. Start opens the session menu. Insights shows trends and totals. Profile and notifications open from the top right.
+
+Saving a workout automatically creates a **Feed** post. The default audience is **Public** for both private and public profiles, and **Followers** for followers-only profiles. On web, choose an audience when saving and use **Edit post** in the recap to change it or add a caption and photo. Deleting a post keeps the workout in Activities. **Share workout** in the recap can publish it again.
 
 ## Accounts and privacy
 
@@ -71,7 +73,7 @@ Run commands from the repository root. All use local or synthetic data.
 
 Set `MOBILE_SHOTS` to a directory when running `pnpm test:mobile`. Set `MOBILE_ORIGIN` if the server uses a different port. To repeat the journeys in WebKit, set `MOBILE_WEBKIT` to the Playwright WebKit executable.
 
-Before the tab swap, the iPhone 16e simulator showed the empty guest journal in [Safari](docs/mobile/ios-safari-390x844.png) and [an in-app browser using SafariServices](docs/mobile/ios-in-app-390x844.png). The Chrome captures below show the updated tab order with synthetic sessions.
+These [Safari](docs/mobile/ios-safari-390x844.png), [in-app browser](docs/mobile/ios-in-app-390x844.png) and Chrome captures predate the Activities tab. The mobile check also captures the current Activities screen when `MOBILE_SHOTS` is set.
 
 | Viewport | Home | End of history |
 | --- | --- | --- |

@@ -29,6 +29,17 @@ test('retain long plain-text sections, line breaks and exact duration',()=>{
   assert.equal(checkedSummary(steam,{mode:'steam room',durationSeconds:6210}),steam)
 })
 
+test('accept clean Markdown while checking the text a reader sees after emphasis',()=>{
+  const formatted=recap.replace('Session overview','## Overview').replace('contrast','**contrast**')
+    .replace('01:30','**01:30**').replace('Next session\nRecord','## Next Session\n- *Record*')
+  assert.equal(checkedSummary(formatted,facts),formatted)
+  for(const raw of [formatted.replace('**01:30**','1**01:30**'),formatted.replace('**contrast**','**contrast**ing'),
+    ...['OpenAI','Gemma','Open**AI**','Gem`ma`','core **temperature**','[link](/relative)',
+      '![image][ref]','java**script**:','<svg onload="run()">','&lt;script&gt;','&#60;img&#62;'].map(value=>formatted+' '+value)]){
+    assert.equal(checkedSummary(raw,facts),undefined)
+  }
+})
+
 test('reject malformed, ungrounded or unsafe summaries',()=>{
   for(const raw of [null,{},42,' ',recap.replaceAll('\n',' '),'Contrast\n01:30\nSession',
     recap.replace('contrast','sauna'),recap.replace('contrast','contrasting'),

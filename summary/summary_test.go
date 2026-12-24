@@ -140,6 +140,60 @@ func TestTimingFacts(t *testing.T) {
 	}
 }
 
+func TestMarkdownPrompt(t *testing.T) {
+	for _, want := range []string{
+		"350–600 words", "Markdown", "**bold**", `"- " bullets`, "physiological takeaways", "actionable callouts",
+		"## Overview", "## Heart Rate & Zones", "## Recovery & Strain", "## Thermal Strain",
+		"## Hydration & Electrolytes", "## Hypertrophy Guardrails", "## Next Session",
+		"No HTML", "Never name a model, vendor or AI provider",
+	} {
+		if !strings.Contains(instruction, want) {
+			t.Errorf("missing prompt guidance %q", want)
+		}
+	}
+	if strings.Contains(instruction, "No Markdown") || providerMention.MatchString(instruction) {
+		t.Error("prompt conflicts with the recap format or names a provider")
+	}
+}
+
+func TestMarkdownSummary(t *testing.T) {
+	const text = `## Overview
+Your **steam room** session lasted **02:00**, a second longer than your previous average of 01:59.
+
+## Heart Rate & Zones
+- Your average was **110 BPM** and your peak was **150 BPM**.
+- Zone 2 accounted for **50%** of the *covered* time.
+
+## Next Session
+- **Leave time to rest** after your session.`
+	body := withPulse(pulseJSON)
+	f, err := parse(strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The HTTP response must preserve Markdown exactly, including line breaks.
+	serveWithInput(t, Local("fixture"), post(body), 200, f.input(), text, reply{modelURL, 200, completed(outputText(text))})
+	for name, invalid := range map[string]string{
+		"wrong time":        strings.Replace(text, "**02:00**", "**02:01**", 1),
+		"wrong peak":        strings.Replace(text, "**150 BPM**", "**151 BPM**", 1),
+		"partial time":      strings.Replace(text, "**02:00**", "1**02:00**", 1),
+		"partial average":   strings.Replace(text, "**110 BPM**", "**110**0 BPM", 1),
+		"HTML in heading":   text + "\n## <svg onload=alert(1)>",
+		"HTML in emphasis":  text + "\n- **<img src=x onerror=alert(1)>**",
+		"encoded HTML":      text + "\n- &lt;script&gt;alert(1)&lt;/script&gt;",
+		"image":             text + "\n- ![image](//example.invalid)",
+		"script link":       text + "\n- [more](JaVaScRiPt:alert(1))",
+		"reference link":    text + "\n- [more][id]\n[id]: /example",
+		"split provider":    text + "\n- Open**AI**",
+		"split model":       text + "\n- *Gem*ma",
+		"split temperature": text + "\n- Your **core** body *temperature* rose.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			serveWithInput(t, Local("fixture"), post(body), 422, f.input(), "", reply{modelURL, 200, completed(outputText(invalid))})
+		})
+	}
+}
+
 func TestGenerationFailures(t *testing.T) {
 	const refusal = `{"type":"refusal","refusal":"private"}`
 	const blank = `{"type":"output_text","text":" "}`

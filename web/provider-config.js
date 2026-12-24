@@ -15,7 +15,7 @@ export function validPublishableKey(value) {
 
 // Only check variable names. Diagnostics must never include a supplied value.
 export function riskyViteName(name) {
-  if (/^VITE_.*OPENAI.*(KEY|TOKEN|SECRET)/i.test(name)) return true
+  if (/^VITE_.*OPEN[_-]?AI.*(KEY|TOKEN|SECRET)/i.test(name)) return true
   if (!/^VITE_(SUPABASE|GOOGLE|APPLE)_/i.test(name)) return false
   return /_(SECRET|SERVICE_ROLE|PRIVATE_KEY|SIGNING_KEY|P8|ACCESS_TOKEN|REFRESH_TOKEN|PASSWORD|DB_URL|DATABASE_URL|CREDENTIALS)(_|$)/i.test(name)
 }

@@ -4,8 +4,8 @@ set -eu
 cd "$(dirname "$0")/.."
 suite=${1:-all}
 case "$suite" in
-    all|auth|health|thermal|transfer|handoff|feed|sync|stack|ai) ;;
-    *) echo 'Usage: sh scripts/test-swift.sh [all|auth|health|thermal|transfer|handoff|feed|sync|stack|ai]' >&2; exit 2 ;;
+    all|auth|health|thermal|transfer|handoff|feed|activities|sync|stack|ai) ;;
+    *) echo 'Usage: sh scripts/test-swift.sh [all|auth|health|thermal|transfer|handoff|feed|activities|sync|stack|ai]' >&2; exit 2 ;;
 esac
 if [ "$#" -gt 1 ]; then echo "Unexpected arguments" >&2; exit 2; fi
 
@@ -47,6 +47,10 @@ if [ "$suite" = all ] || [ "$suite" = feed ]; then
     compile Apple/Session.swift Apple/ThermalMetrics.swift Apple/TimerHandoff.swift tests/feed.swift
     "$work/check"
 fi
+if [ "$suite" = all ] || [ "$suite" = activities ]; then
+    compile Apple/Session.swift Apple/ThermalMetrics.swift Apple/Health.swift Apple/Activities.swift tests/activity-history.swift
+    "$work/check"
+fi
 if [ "$suite" = all ] || [ "$suite" = sync ] || [ "$suite" = stack ]; then
     # The optional integration run also requires local PostgREST, PostgreSQL and Chrome.
     test_source=tests/supabase-sync.swift
@@ -66,6 +70,7 @@ if [ "$suite" = all ] || [ "$suite" = auth ]; then
     "$work/check"
 fi
 if [ "$suite" = all ] || [ "$suite" = ai ]; then
-    compile Apple/Session.swift Apple/ThermalMetrics.swift Apple/Recap.swift Apple/CloudSummary.swift Apple/Health.swift tests/ai.swift tests/summary-request.swift
+    compile Apple/Session.swift Apple/ThermalMetrics.swift Apple/Recap.swift Apple/SummaryMarkdown.swift \
+        Apple/CloudSummary.swift Apple/Health.swift tests/ai.swift tests/summary-request.swift
     "$work/check"
 fi

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {openAIRecap} from '../web/analytics.js'
+import {requestSummary} from '../web/analytics.js'
 
 const item={date:2345678901,mode:3,ms:60123,notes:'private',temperatures:[41],heartRate:108}
 const stats={mean:59950}
@@ -29,7 +29,7 @@ function fixture(t,origin='https://app.example.test'){
 test('hosted summaries use current Bearer, three timing fields, long timeout and no redirects',async t=>{
   const {fetch,session,params}=fixture(t)
   const timeout=t.mock.method(AbortSignal,'timeout')
-  assert.equal(await openAIRecap(item,stats,params),summary)
+  assert.equal(await requestSummary(item,stats,params),summary)
   const [url,request]=fetch.mock.calls[0].arguments
   assert.equal(url,'/api/summary')
   assert.equal(request.method,'POST')
@@ -43,7 +43,7 @@ test('hosted summaries use current Bearer, three timing fields, long timeout and
 
 test('never forward a Supabase session to loopback',async t=>{
   const {fetch,params}=fixture(t,'http://127.0.0.1:4317')
-  await openAIRecap(item,stats,params)
+  await requestSummary(item,stats,params)
   const [url,request]=fetch.mock.calls[0].arguments
   assert.equal(url,'http://127.0.0.1:8787/api/summary')
   assert.ok(!request.headers.Authorization)
@@ -51,14 +51,14 @@ test('never forward a Supabase session to loopback',async t=>{
 
 test('invalid timings, changed user and insecure origins send nothing',async t=>{
   const {fetch,params,session}=fixture(t)
-  await assert.rejects(openAIRecap({...item,ms:Infinity},stats,params))
-  await assert.rejects(openAIRecap(item,stats,{...params,userId:null}))
-  await assert.rejects(openAIRecap(item,stats,{...params,userId:crypto.randomUUID()}))
+  await assert.rejects(requestSummary({...item,ms:Infinity},stats,params))
+  await assert.rejects(requestSummary(item,stats,{...params,userId:null}))
+  await assert.rejects(requestSummary(item,stats,{...params,userId:crypto.randomUUID()}))
   session.user.is_anonymous=true
-  await assert.rejects(openAIRecap(item,stats,params))
+  await assert.rejects(requestSummary(item,stats,params))
   session.user.is_anonymous=false
   globalThis.location=new URL('http://app.example.test')
-  await assert.rejects(openAIRecap(item,stats,params))
+  await assert.rejects(requestSummary(item,stats,params))
   assert.equal(fetch.mock.callCount(),0)
 })
 
@@ -67,14 +67,14 @@ test('reject unverified, malformed and oversized replies, propagate status only 
   for(const body of ['{',JSON.stringify({summary:summary.replace('01:00','03:00')}),
       JSON.stringify({summary:'short'}),JSON.stringify({summary,padding:'x'.repeat(65536)})]){
     fetch.mock.mockImplementationOnce(async()=>new Response(body))
-    await assert.rejects(openAIRecap(item,stats,params),/Invalid recap/)
+    await assert.rejects(requestSummary(item,stats,params),/Invalid recap/)
   }
   for(const status of [301,401,422,429,503]){
     fetch.mock.mockImplementationOnce(async()=>new Response('private',{status}))
-    await assert.rejects(openAIRecap(item,stats,params),err=>err.status===status&&!err.message.includes('private'))
+    await assert.rejects(requestSummary(item,stats,params),err=>err.status===status&&!err.message.includes('private'))
   }
   assert.equal(storage.size,0)
-  assert.equal(await openAIRecap(item,stats,params),summary)
+  assert.equal(await requestSummary(item,stats,params),summary)
 })
 
 test('deduplicate in-flight requests and persist verified text scoped to account, workout and timing',async t=>{
@@ -82,13 +82,13 @@ test('deduplicate in-flight requests and persist verified text scoped to account
   let started
   const dispatched=new Promise(resolve=>{started=resolve})
   fetch.mock.mockImplementationOnce(()=>new Promise(resolve=>started(()=>resolve(Response.json({summary})))))
-  const first=openAIRecap(item,stats,params)
+  const first=requestSummary(item,stats,params)
   const finish=await dispatched
   const lookup=new Promise(resolve=>t.mock.method(localStorage,'getItem',key=>{
     resolve()
     return storage.get(key)??null
   }))
-  const second=openAIRecap({...item,notes:'changed'},stats,params)
+  const second=requestSummary({...item,notes:'changed'},stats,params)
   await lookup
   assert.equal(fetch.mock.callCount(),1)
   finish()
@@ -98,13 +98,13 @@ test('deduplicate in-flight requests and persist verified text scoped to account
   assert.match(key,/^saunawise\.summary\.v1\.[a-f\d]{64}$/)
   assert.equal(storage.get(key),summary)
   const reloaded=await import('../web/analytics.js?reload')
-  assert.equal(await reloaded.openAIRecap(item,stats,params),summary)
+  assert.equal(await reloaded.requestSummary(item,stats,params),summary)
   assert.equal(fetch.mock.callCount(),1)
   storage.set(key,'<script>corrupt</script>')
-  await openAIRecap(item,stats,params)
-  await openAIRecap({...item,date:item.date+1},stats,params)
-  await openAIRecap(item,{mean:80000},params)
+  await requestSummary(item,stats,params)
+  await requestSummary({...item,date:item.date+1},stats,params)
+  await requestSummary(item,{mean:80000},params)
   session.user.id=crypto.randomUUID()
-  await openAIRecap(item,stats,{...params,userId:session.user.id})
+  await requestSummary(item,stats,{...params,userId:session.user.id})
   assert.equal(fetch.mock.callCount(),5)
 })

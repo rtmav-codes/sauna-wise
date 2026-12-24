@@ -14,7 +14,7 @@ try{
     [401,/Sign in again/],
     [422,/couldn’t verify/],
     [429,/Wait a minute/],
-    [503,/aren’t configured/]
+    [503,/AI summary isn’t configured/]
   ]
   const click=name=>page.getByRole('button',{name,exact:true}).click()
   await openTestSite(page)
@@ -42,7 +42,7 @@ Compare your next entry against today’s seven minutes.`}})
   await page.fill('[name=t0]','42')
   await page.fill('[name=notes]','Synthetic private note')
   assert.match(await page.innerText('#form'),/AI summary/)
-  assert.doesNotMatch(await page.innerText('#form'),/OpenAI/)
+  assert.doesNotMatch(await page.innerText('#form'),/OpenAI|Gemma/i)
   assert.equal(requests.length,0)
   await click('Save session')
   if(!live){
@@ -54,12 +54,13 @@ Compare your next entry against today’s seven minutes.`}})
   }
   await page.getByText(/✦ AI summary$/).waitFor()
   assert.match(await page.innerText('#insight'),/07:00/)
+  assert.doesNotMatch(await page.innerText('#recap'),/OpenAI|Gemma/i)
   assert.equal(requests.length,live?1:failures.length+1)
   for(const r of requests){
     assert.ok(!r.headers().authorization)
     assert.deepEqual(r.postDataJSON(),{mode:'sauna',durationSeconds:420,previousAverageSeconds:null})
   }
-  console.log(live?'PASS Chrome → Go → OpenAI, synthetic recap only':'PASS automatic summary, minimized payload, status handling, retry and source label')
+  console.log(live?'PASS Chrome → Go → AI summary, synthetic recap only':'PASS automatic summary, minimized payload, status handling, retry and source label')
 }finally{
   await browser.close()
 }

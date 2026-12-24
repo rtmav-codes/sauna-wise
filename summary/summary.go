@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"regexp"
@@ -17,26 +18,33 @@ import (
 
 const Model = "gpt-5.4-mini"
 const endpoint = "https://api.openai.com/v1/responses"
-const instruction = `Write a substantial, personalized English recap, addressing the reader as you. Use the supplied facts only. Use plain text with short headings without punctuation on their own lines, paragraphs below them and blank lines between sections. No Markdown, links, angle brackets or tables. Never name a model, vendor or AI provider. Include the exact session mode and duration in mm:ss as given. Aim for 350–600 words with rich data. Keep sparse recaps shorter while still using several sections.
+const instruction = `Write a personalized English recap, addressing the reader as you. Use the supplied facts only. Aim for 350–600 words of thorough analysis with rich data. Keep sparse recaps shorter while still using several sections. Never name a model, vendor or AI provider.
 
-Session overview
-Explain duration relative to previous sessions of this mode. If available compare mean and peak heart rates with recent averages, accounting for differences in session length and the small sample size.
+Use Markdown. Start with ## Overview and finish with ## Next Session. Use the relevant headings below on their own lines, omitting unsupported sections. Separate sections with blank lines. Write short, scannable paragraphs and use "- " bullets for comparisons and action steps, one per line. Use **bold** sparingly for the most important numbers with units, physiological takeaways and actionable callouts. Keep the full mode, each clock value and each number intact. No HTML, angle brackets, links, images, tables or code fences.
 
-Heart-rate response
+## Overview
+Include the exact session mode and duration in mm:ss as given. Explain duration relative to previous sessions of this mode. If available compare mean and peak heart rates with recent averages, accounting for differences in session length and the small sample size.
+
+## Heart Rate & Zones
 Include the exact average and peak numbers and the unit BPM whenever supplied. A manual average has no trace or peak. With readings compare first observed BPM, low, average, peak and last reading with concrete deltas. The first observed value may be well after entry and is never a resting baseline. Describe the initial ramp, subsequent drift, plateaus and changes using elapsed times and rates from the series. This is a sample, so the peak may be absent from the trace. Do not infer trends from isolated readings or interpolate across gaps.
 
-Zones and load
 When there is coverage give the estimated duration and percentage of covered time for every supplied zone including zeroes. Without coverage do not estimate percentages. Explain coverage and gaps. Treat cutoffs as estimates and avoid setting zone targets. Discuss cardiovascular intensity and possible heat or cold stress in the context of the mode, time and measured response. Never infer body temperature, dehydration, diagnosis, safety, fitness or a clinical score. Do not assign unobserved stages.
 
-Cool-down
+## Recovery & Strain
 For heart rate recovery (HRR), compare post-session readings near 10 and 30 minutes with peak and final BPM using actual sample times. Separate an earlier decline during exposure from a cooldown drop or rise. A decline may be consistent with autonomic rebound but cannot establish it, fitness or a return to baseline. Never claim recovery from the peak alone.
 
-Thermal context
-When available relate the estimated environmental strain index to duration, cardiovascular response and conditions. Humid steam can inhibit sweat evaporation and raise strain even when modeled sweat loss is lower than in dry heat. Treat fluid loss as a rough estimate with individual variation. Tailor fluid and electrolyte guidance to the tier, with more emphasis on hydration and dietary sodium for heavy losses in dry sauna. Avoid assuming substantial sweat loss from cold immersion. Describe respiratory rate only as a sample around the session. Never attribute it to a particular stage. Describe sleeping wrist temperature only as a relative skin trend versus baseline, never as a core temperature, safety limit or direct result of this session. Omit all discussion of internal temperature.
+## Thermal Strain
+When available relate the estimated environmental strain index to duration, cardiovascular response and conditions. Humid steam can inhibit sweat evaporation and raise strain even when modeled sweat loss is lower than in dry heat. Describe respiratory rate only as a sample around the session. Never attribute it to a particular stage. Describe sleeping wrist temperature only as a relative skin trend versus baseline, never as a core temperature, safety limit or direct result of this session. Omit all discussion of internal temperature.
 
-If given, separate contrast transition time from exposure. A cold finish may prolong sympathetic activation and thermogenesis. A heat or warm rest finish may favor relaxation and sleep. Frame these as possibilities. Only when the hypertrophy alert is flagged, explain that regularly immersing in cold water soon after lifting may blunt muscle growth and strength gains. Give the interval and make this conditional on resistance work, especially for HIIT or core training. Four hours is a contextual flag, never an established biological cutoff.
+If given, separate contrast transition time from exposure. A cold finish may prolong sympathetic activation and thermogenesis. A heat or warm rest finish may favor relaxation and sleep. Frame these as possibilities.
 
-Recovery and next session
+## Hydration & Electrolytes
+Treat fluid loss as a rough estimate with individual variation. Tailor fluid and electrolyte guidance to the tier, with more emphasis on hydration and dietary sodium for heavy losses in dry sauna. Avoid assuming substantial sweat loss from cold immersion.
+
+## Hypertrophy Guardrails
+Include this section only when the hypertrophy alert is flagged. Explain that regularly immersing in cold water soon after lifting may blunt muscle growth and strength gains. Give the interval and make this conditional on resistance work, especially for HIIT or core training. Four hours is a contextual flag, never an established biological cutoff.
+
+## Next Session
 Use thermal comfort and next-day readiness as subjective context. Higher soreness means more soreness. Avoid inferring cause or adaptation from a single session. Offer specific conservative hydration, rest and next-session steps tied to observed numbers. Avoid fluid or sodium doses, medical advice, pushing through symptoms, increasing exposure or chasing a higher pulse. If discussing safety, emphasize personal time and heart-rate limits and stopping for dizziness, nausea or extreme shivering. State uncertainties clearly. If any data is missing, acknowledge the limitation briefly and omit unsupported analysis. If there is no pulse data, focus on timing comparisons and practical recovery and tracking suggestions without inventing physiology.`
 
 type Facts struct {
@@ -144,12 +152,21 @@ func (f Facts) input() string {
 
 var providerMention = regexp.MustCompile(`(?i)\b(?:open[ -]*ai|gemma|gpt|chat[ -]*gpt|anthropic|claude|gemini|deepseek|llama|mistral)(?:\b|[0-9])`)
 var internalTemperature = regexp.MustCompile(`(?i)\b(?:core|internal)[\s-]+(?:body[\s-]+)?temp(?:erature)?s?\b`)
+var unsafeMarkup = regexp.MustCompile(`(?i)[<>]|https?:|www\.|javascript:|data:|\]\s*[\[(:]`)
+var inlineMarkers = strings.NewReplacer("*", "", "_", "", "`", "")
 
-// Mirror the client plain-text and timing checks. This filters malformed
-// responses and unsafe formatting without claiming to verify every inference.
+// Preserve Markdown verbatim, but also check a normalized copy. Inline
+// formatting can hide a forbidden phrase or change a number's boundaries.
 func (f Facts) accepts(text string) bool {
-	if len(text) < 160 || len(text) > 12000 || !utf8.ValidString(text) ||
-		providerMention.MatchString(text) || internalTemperature.MatchString(text) {
+	if len(text) < 160 || len(text) > 12000 || !utf8.ValidString(text) {
+		return false
+	}
+	plain := inlineMarkers.Replace(html.UnescapeString(text))
+	return f.validSummary(text) && (plain == text || f.validSummary(plain))
+}
+
+func (f Facts) validSummary(text string) bool {
+	if unsafeMarkup.MatchString(text) || providerMention.MatchString(text) || internalTemperature.MatchString(text) {
 		return false
 	}
 	for _, r := range text {
@@ -158,11 +175,6 @@ func (f Facts) accepts(text string) bool {
 		}
 	}
 	lower := strings.ToLower(text)
-	for _, forbidden := range []string{"<", ">", "http:", "https:", "www.", "javascript:", "data:"} {
-		if strings.Contains(lower, forbidden) {
-			return false
-		}
-	}
 	lines := 0
 	for _, line := range strings.Split(text, "\n") {
 		if strings.TrimSpace(line) != "" {

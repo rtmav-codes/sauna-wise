@@ -86,7 +86,8 @@ test('rejects legacy, secret and malformed keys on both clients', () => {
 
 test('flags likely provider secrets in Vite by name without printing names or values', () => {
   for (const name of ['VITE_SUPABASE_SERVICE_ROLE_KEY', 'VITE_GOOGLE_CLIENT_SECRET',
-    'VITE_APPLE_PRIVATE_KEY', 'VITE_SUPABASE_DB_URL', 'VITE_APPLE_P8','VITE_OPENAI_API_KEY']) {
+    'VITE_APPLE_PRIVATE_KEY', 'VITE_SUPABASE_DB_URL', 'VITE_APPLE_P8', 'VITE_OPENAI_API_KEY',
+    'VITE_OPEN_AI_TOKEN']) {
     const output = run({...web, [name]: 'canary'}, 1)
     assert.ok(output.includes('private provider settings'))
     assert.ok(!output.includes(name))
