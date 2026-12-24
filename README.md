@@ -1,6 +1,6 @@
 # SaunaWise
 
-Personal iPhone, Apple Watch and web prototype for sauna, steam room, ice bath and Contrast sessions. Guest mode works without credentials. Billing is disabled.
+Personal iPhone, Apple Watch and web prototype for sauna, steam room, ice bath and Contrast sessions. The iPhone app requires sign-in. Watch and web support local guest sessions. Billing is disabled.
 
 [SaunaWise](https://sauna-wise.vercel.app/) shows the landing page on your first visit. Choose **Open app** to sign in or continue as a guest. Returning guests, signed-in browsers and Home Screen launches go straight to the app. You can always [view the landing page](https://sauna-wise.vercel.app/landing/) or [open the app directly](https://sauna-wise.vercel.app/?app=1).
 
@@ -13,10 +13,10 @@ For account testing, start with the [Google and Apple setup guide](docs/SIGN_IN.
 Start with the [physical Watch installation checklist](docs/WATCH_DEVICE_TEST.md). The [SE and Ultra walkthrough](docs/WATCH_TEST.md) covers a dry Contrast session, history transfer and troubleshooting. Test at room temperature. [Apple advises against wearing the SE in a sauna or any Apple Watch in a steam room](https://support.apple.com/en-us/109522).
 
 1. Run `pnpm check:watch` for an offline preflight. Open `SaunaWise.xcodeproj` in Xcode. The iOS build needs Google's pinned LiteRT-LM framework. If SwiftPM stalls, run `sh scripts/prepare-gemma-runtime.sh` before building. Use the same signing team for both app targets. Regenerate the project with `xcodegen generate` after changing `project.yml`.
-2. Run **SaunaWiseTimer** on the paired iPhone, choose **Continue as guest**, then run **SaunaWiseWatchTimer** on the Watch. These schemes omit HealthKit. Save preferences on each device.
+2. Run **SaunaWiseTimer** on the paired iPhone, sign in, then run **SaunaWiseWatchTimer** on the Watch. These schemes omit HealthKit. Save preferences on each device.
 3. Finish one two-stage Contrast timer on the Watch. After background delivery, check **Insights → History** on iPhone. Reopen both apps and look for one matching entry on each. Then check [delivery recovery](docs/WATCH_TEST.md#check-recovery-on-the-same-pair).
 
-For live guest control, choose **Start on Apple Watch** from the iPhone while the Watch session menu is open. If the Watch is lost, use **Start → Disconnect Watch timer** on iPhone. The Watch can still finish and sync later. See [guest recovery](docs/WATCH_TEST.md#recover-a-guest-timer-after-losing-the-watch) and [unsigned app resources](docs/WATCH_TEST.md#check-the-unsigned-app-resources).
+Open a transferred row to see its recap and [AI summary options](docs/SUMMARIES.md). If the phone was signed out, the next account to sign in claims unassigned entries. Use **Resend to iPhone** on the Watch to recover missing history after a phone replacement.
 
 ## Run the web app
 
@@ -28,7 +28,7 @@ Home shows weekly progress. Start opens the session menu. Insights contains hist
 
 | Where | What persists |
 | --- | --- |
-| Watch | A reachable Watch can host a guest timer requested from iPhone. Completed guest entries queue for the paired iPhone guest journal. Acknowledgements and session IDs protect against replay. |
+| Watch | Completed sessions stay on the Watch and queue for the signed-in account on the paired iPhone. Acknowledgements and session IDs protect against replay. |
 | iPhone | Journals and onboarding preferences stay local to each profile. Keychain restores Google and Apple sessions across launches. The feed is a local preview. |
 | Web guest | Journal, sample feed, profile, photos and interactions in this browser only. Guest records never upload automatically. |
 | Signed-in web | Configured Supabase journal, profile and account feed. Explicitly shared posts appear for their audience on refresh. Active timers stay in the browser. |
@@ -40,7 +40,7 @@ Use synthetic workouts and trusted devices. Public posts are visible to signed-i
 
 ## Health and session summaries
 
-Use **SaunaWise** and **SaunaWiseWatch** with HealthKit provisioning for read-only Health access. Tap **Read Apple Health** in iPhone Insights or the Watch menu. Test access granted and denied separately. The timer looks for recent readings within the current active interval. The recap can show average and peak across unpaused intervals. Heart readings stay out of the journal. The app provides no safety monitoring.
+Use **SaunaWise** and **SaunaWiseWatch** with HealthKit provisioning. In iPhone Insights, tap **Read Apple Health** for the recap’s average and peak across unpaused intervals. When a Watch timer starts, allow Heart Rate reads and Workouts access. The Watch uses a live workout for wrist-down collection and discards the workout when the timer ends. It checks the latest reading every second. HealthKit determines when new measurements arrive. Heart readings stay out of the journal and Watch transfers. The app provides no safety monitoring.
 
 Open **Heart rate zones** under **Start** or **Insights** on iPhone or below the session choices on Watch. Try draft cutoffs in the synthetic preview before saving. The web timer includes a manual reading panel. Each device and profile has separate settings. Zone breakdowns count individual readings. No time in zone is inferred. See [how to test zones](WEARABLES.md).
 
@@ -63,10 +63,10 @@ Run commands from the repository root. All use local or synthetic data.
 | `pnpm test:go` | Server validation, session checks, rate limits, response filtering, credential isolation and a separate-module build like the Vercel function. |
 | `pnpm check:providers` and `pnpm test:preflight` | Offline provider settings check and local verification of the [read-only database preflight](supabase/checks/social_preflight.sql). |
 | `pnpm test:db` and `pnpm test:stack` | Disposable PostgreSQL policy checks. The second command adds two browsers, the Supabase client and PostgREST with simulated Auth. |
-| `pnpm test:swift` | Swift tests on Mac for zones, guest transfer, timer handoff and recovery, authentication and summaries. Append `ai --live` to probe the installed Apple model. |
+| `pnpm test:swift` | Swift tests on Mac for pulse tracking, zones, signed-in imports, guest transfer, timer handoff and recovery, authentication and summaries. Append `ai --live` to probe the installed Apple model. |
 | `pnpm test:watch` | Unsigned generic iPhone and Watch timer builds, embedded app, icons, privacy manifests, identifiers, versions and linkage. Requires full Xcode with both SDKs. |
 | `pnpm test:watch-ui` | Dry Contrast sessions on fresh Watch SE and Ultra simulators. Requires XcodeGen and the [Watch simulator models](docs/WATCH_TEST.md). |
-| `pnpm test:iphone` | Guest timer recovery, zone editor, manual log and summary controls in a disposable iPhone simulator. Requires Xcode and an installed iOS runtime. The [optional live test](docs/SUMMARIES.md#verification) also calls the local Go backend. |
+| `pnpm test:iphone` | Signed-in Watch imports, guest timer recovery, zone editor, manual log and summary controls in a disposable iPhone simulator. Requires Xcode and an installed iOS runtime. The [optional live test](docs/SUMMARIES.md#verification) also calls the local Go backend. |
 
 ### Mobile screenshots
 

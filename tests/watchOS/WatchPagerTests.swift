@@ -7,6 +7,19 @@ final class WatchPagerTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-unit", "C", "-favorite", "Contrast", "-rounds", "1",
                                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        #if !TIMER_ONLY
+        // A fresh simulator may present Health's sheet automatically. Leave
+        // access off to exercise the empty chart and the timer fallback.
+        addUIInterruptionMonitor(withDescription: "Health access") { sheet in
+            for title in ["Close", "Cancel", "Don’t Allow", "Don't Allow"] {
+                if sheet.buttons[title].exists {
+                    sheet.buttons[title].tap()
+                    return true
+                }
+            }
+            return false
+        }
+        #endif
         app.launch()
 
         func item(_ label: String) -> XCUIElement {
@@ -56,7 +69,9 @@ final class WatchPagerTests: XCTestCase {
         XCTAssertFalse(item("Read heart rate").exists)
         visible("Session controls").tap()
         #else
-        visible("Read heart rate")
+        if item("Session controls").exists { visible("Session controls") }
+        else if item("Try again").exists { visible("Try again") }
+        else { visible("Read heart rate") }
         app.swipeUp()
         #endif
 

@@ -39,8 +39,10 @@
 		A4097E82BF229FAC679359F6 /* Recap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B4613EBE296A6549372E044 /* Recap.swift */; };
 		AFF124C6A4E2FC0AAC2AEF84 /* WatchPulse.swift in Sources */ = {isa = PBXBuildFile; fileRef = B751062CA5B820E737E8E58C /* WatchPulse.swift */; };
 		BDDF4199642A2FBBCD76EB0E /* WatchHeartRateChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5B7F08140957D05DF13C41E /* WatchHeartRateChart.swift */; };
+		C805EB42FEE69C3417D06E61 /* WatchWorkout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D7B82BE7B0CF602EF0F8C1B /* WatchWorkout.swift */; };
 		D018C3A3D6EA11FFC5C8D81D /* ZoneViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE7D7969CE2B64AE6D0A514 /* ZoneViews.swift */; };
 		DB4D1225C0E0EB09BFDC56B4 /* TimerHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D724DBA236C0C7BE25FFE0A /* TimerHandoff.swift */; };
+		E6E9436BBF46385FAF13DC85 /* WatchWorkout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D7B82BE7B0CF602EF0F8C1B /* WatchWorkout.swift */; };
 		EF4CF29626B237AB62154F11 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B180F3FA53EE668342A66291 /* Assets.xcassets */; };
 		EFC428E8199B06A2C6673181 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6526F394585DC1110462643F /* Session.swift */; };
 		FDD091E753DC95F20AE26586 /* SummaryPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DF0F49E524525C9024E5BF0 /* SummaryPanel.swift */; };
@@ -88,6 +90,7 @@
 		3E2885CBA9737BBDCFE7CD96 /* SaunaWiseWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SaunaWiseWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4BE7D7969CE2B64AE6D0A514 /* ZoneViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoneViews.swift; sourceTree = "<group>"; };
 		4D7649D5336EA6693F811419 /* WatchSessionDial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSessionDial.swift; sourceTree = "<group>"; };
+		5D7B82BE7B0CF602EF0F8C1B /* WatchWorkout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchWorkout.swift; sourceTree = "<group>"; };
 		6487257E10913BD536803A2C /* SaunaWise.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaunaWise.swift; sourceTree = "<group>"; };
 		6526F394585DC1110462643F /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
 		8B4613EBE296A6549372E044 /* Recap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recap.swift; sourceTree = "<group>"; };
@@ -159,6 +162,7 @@
 				B751062CA5B820E737E8E58C /* WatchPulse.swift */,
 				4D7649D5336EA6693F811419 /* WatchSessionDial.swift */,
 				119C532BBEDE64B1AD60FE07 /* WatchTracking.swift */,
+				5D7B82BE7B0CF602EF0F8C1B /* WatchWorkout.swift */,
 				0BD5F35B52B59B39B3EA06E4 /* Welcome.swift */,
 				4BE7D7969CE2B64AE6D0A514 /* ZoneViews.swift */,
 			);
@@ -338,6 +342,7 @@
 				8B0AA0C30099DD2D6095FA78 /* WatchPulse.swift in Sources */,
 				2F73179C2C2A412165933EF0 /* WatchSessionDial.swift in Sources */,
 				89C061DA2A2EB605CB8F0BCB /* WatchTracking.swift in Sources */,
+				C805EB42FEE69C3417D06E61 /* WatchWorkout.swift in Sources */,
 				43182979509250C61119BCF3 /* Welcome.swift in Sources */,
 				D018C3A3D6EA11FFC5C8D81D /* ZoneViews.swift in Sources */,
 			);
@@ -368,6 +373,7 @@
 				AFF124C6A4E2FC0AAC2AEF84 /* WatchPulse.swift in Sources */,
 				769EF55C42748ECE5CD43A1F /* WatchSessionDial.swift in Sources */,
 				839BFD21481508B81E34AEFF /* WatchTracking.swift in Sources */,
+				E6E9436BBF46385FAF13DC85 /* WatchWorkout.swift in Sources */,
 				336135C52168151C0351D5EC /* Welcome.swift in Sources */,
 				9AA23CC24A68F296964D174E /* ZoneViews.swift in Sources */,
 			);
@@ -393,6 +399,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				INFOPLIST_FILE = "SaunaWiseWatch-Info.plist";
 				INFOPLIST_KEY_WKApplication = YES;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = codes.rtmav.SaunaWise;
 				PRODUCT_BUNDLE_IDENTIFIER = codes.rtmav.SaunaWise.watchkitapp;
@@ -568,6 +575,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				INFOPLIST_FILE = "";
 				INFOPLIST_KEY_WKApplication = YES;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = codes.rtmav.SaunaWise;
 				PRODUCT_BUNDLE_IDENTIFIER = codes.rtmav.SaunaWise.watchkitapp;
@@ -582,6 +590,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				INFOPLIST_FILE = "SaunaWiseWatch-Info.plist";
 				INFOPLIST_KEY_WKApplication = YES;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = codes.rtmav.SaunaWise;
 				PRODUCT_BUNDLE_IDENTIFIER = codes.rtmav.SaunaWise.watchkitapp;

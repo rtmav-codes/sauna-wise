@@ -228,7 +228,19 @@ final class WatchTimerLink: ObservableObject {
     private func accept(_ reply: TimerReply) {
         var updated = store.journal
         guard let link = updated.handoff else { return } // Background completion arrived first.
-        guard updated.reconcile(reply), store.save(updated) else {
+        guard updated.reconcile(reply) else {
+            message = "Check the original Watch to confirm the timer."
+            return
+        }
+        // A timer reply can beat the Watch's queued completion, including
+        // when a guest timer finishes after sign-in. Use the same importer.
+        let saved: Bool
+        if case .completed(let record) = reply.status, let completion = GuestCompletion(record) {
+            saved = JournalStore.receiveWatch(completion)
+        } else {
+            saved = store.save(updated)
+        }
+        guard saved else {
             message = "Check the original Watch to confirm the timer."
             return
         }

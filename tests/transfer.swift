@@ -190,6 +190,8 @@ enum TransferTests {
         var outbox = GuestOutbox(delivered: [])
         let outstanding = [completion.userInfo!]
         precondition(outbox.pending(in: watch, outstanding: outstanding).map(\.record) == [manual])
+        precondition(outbox.unacknowledged(in: watch).map(\.record) == [record, manual],
+                     "A queued background copy must not block live delivery on reconnect")
         precondition(outbox.pending(in: watch, outstanding: []).map(\.record) == [record, manual])
         precondition(!outbox.acknowledge(GuestReceipt(id: UUID()), in: watch))
         watch.current = record
@@ -198,6 +200,8 @@ enum TransferTests {
         watch.current = nil
 
         precondition(outbox.scheduleRetry(for: completion.receipt, failed: true) == 30)
+        precondition(outbox.unacknowledged(in: watch).first?.receipt == completion.receipt,
+                     "A reachable phone can reply during background backoff")
         precondition(outbox.scheduleRetry(for: completion.receipt, failed: true) == nil,
                      "Duplicate callbacks cannot schedule overlapping retries")
         precondition(outbox.pending(in: watch, outstanding: []).map(\.record) == [manual])
@@ -209,6 +213,8 @@ enum TransferTests {
             precondition(outbox.scheduleRetry(for: completion.receipt, failed: true) == delay)
         }
         precondition(outbox.acknowledge(completion.receipt, in: watch))
+        precondition(outbox.unacknowledged(in: watch).map(\.record) == [manual],
+                     "An acknowledgement retires both delivery paths")
         precondition(!outbox.retryDue(for: completion.receipt), "A late receipt cancels the pending retry")
         precondition(outbox.pending(in: watch, outstanding: []).map(\.record) == [manual])
     }

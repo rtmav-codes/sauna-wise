@@ -48,7 +48,17 @@ targets:
     platform: watchOS
     deploymentTarget: "10.0"
     sources: [Apple]
+    info:
+      path: SaunaWiseWatch-Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        WKBackgroundModes: [workout-processing]
+        NSHealthUpdateUsageDescription: Allow workout sessions to keep measuring heart rate when your wrist is down. SaunaWise discards the workout when the timer ends.
     settings:
+      configs:
+        TimerOnly:
+          INFOPLIST_FILE: ""
       base:
         PRODUCT_BUNDLE_IDENTIFIER: codes.rtmav.SaunaWise.watchkitapp
         INFOPLIST_KEY_WKCompanionAppBundleIdentifier: codes.rtmav.SaunaWise

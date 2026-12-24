@@ -66,6 +66,10 @@ test('iOS builds use local public settings and replace them with build overrides
   run({...iphone, PLATFORM_NAME: 'iphoneos'})
   assert.ok(read('SUPABASE_PUBLISHABLE_KEY') === key)
   assert.equal(read('CFBundleName'), 'SaunaWise')
+  run({SAUNAWISE_SKIP_PROVIDER_CONFIG: 'YES'})
+  assert.ok(!readFileSync(plist).includes('SUPABASE_'), 'A test build must clear previous settings')
+  run({SAUNAWISE_SKIP_PROVIDER_CONFIG: 'YES'})
+  assert.ok(!readFileSync(plist).includes('SUPABASE_'), 'Test builds must ignore local settings')
 })
 
 test('missing or invalid settings and watch builds leave the plist untouched', macOnly, t => {

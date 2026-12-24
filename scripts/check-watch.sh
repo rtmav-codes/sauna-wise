@@ -27,7 +27,7 @@ build_timer() {
     HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/tmp/"
     xcodebuild -project SaunaWise.xcodeproj -scheme "$scheme"
     -destination "generic/platform=$platform" -derivedDataPath "$scratch/$platform"
-    -disableAutomaticPackageResolution -skipPackageUpdates COMPILER_INDEX_STORE_ENABLE=NO
+    -disableAutomaticPackageResolution -skipPackageUpdates COMPILER_INDEX_STORE_ENABLE=NO SAUNAWISE_SKIP_PROVIDER_CONFIG=YES
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=)
 
   echo "Checking $scheme for generic $platform"

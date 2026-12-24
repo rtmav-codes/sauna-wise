@@ -1,6 +1,40 @@
 import XCTest
 
 final class RecapAndZoneTests: XCTestCase {
+    @MainActor func testWatchCompletionBeforeSignInOpensRecap() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let user = UUID().uuidString
+        app.launchArguments = ["-onboarded" + user, "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment = [
+            "SUPABASE_URL": "https://auth-ui.example.test",
+            "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_" + UUID().uuidString,
+            "SAUNAWISE_TEST_USER": user,
+            "SAUNAWISE_TEST_WATCH_ID": UUID().uuidString
+        ]
+        // A retry at the next launch must reopen a single saved row.
+        for _ in 0..<2 {
+            app.launch()
+            XCTAssertTrue(app.tabBars.buttons["Home"].waitForExistence(timeout: 15))
+            let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "02:10"))
+            if !rows.firstMatch.isHittable { app.swipeUp() }
+            XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+            XCTAssertEqual(rows.count, 1)
+            rows.firstMatch.tap()
+            XCTAssertTrue(app.staticTexts["Session 1 in this mode"].waitForExistence(timeout: 5))
+            let option = app.buttons["Summarize with OpenAI"]
+            if !option.isHittable { app.swipeUp() }
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            option.tap()
+            XCTAssertTrue(app.buttons["Send timing and summarize"].waitForExistence(timeout: 5))
+            app.terminate()
+        }
+        #else
+        throw XCTSkip("Use a fresh simulator for the synthetic Watch delivery.")
+        #endif
+    }
+
     @MainActor func testKeychainRelaunchAndSignOut() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false

@@ -151,6 +151,9 @@ struct Journal: Codable, Equatable {
     var history: [Session] = []
     var handoff: WatchHandoff?
     private(set) var disconnected: [UUID: WatchHandoff.Origin]?
+    // Only the phone's guest journal keeps this index. A delayed retry must
+    // never expose an already claimed session to a different signed-in user.
+    fileprivate var watchOwners: [UUID: UUID]?
 
     // Confirm the exact link shown in the alert. A reply or a background
     // completion may already have changed the journal while it was open.
@@ -178,8 +181,15 @@ struct Journal: Codable, Equatable {
     // A running or paused local timer still owns its ID. Only its host can
     // resolve a pending remote finish.
     mutating func merge(_ completion: GuestCompletion, account: String) -> MergeResult {
+        guard account.isEmpty else { return .rejected }
+        return mergeWatch(completion)
+    }
+
+    // Only the phone chooses a destination. The Watch's v1 packet cannot
+    // select an account or bypass the local timer and handoff checks.
+    fileprivate mutating func mergeWatch(_ completion: GuestCompletion) -> MergeResult {
         let record = completion.record
-        guard account.isEmpty, current?.id != record.id else { return .rejected }
+        guard current?.id != record.id else { return .rejected }
         if let handoff, handoff.sessionID == record.id {
             guard handoff.accepts(record) else { return .rejected }
             self.handoff = nil
@@ -216,7 +226,11 @@ struct Journal: Codable, Equatable {
 // Older installs use the UserDefaults journal until the first successful write.
 struct GuestJournalFile {
     let directory: URL
-    private var file: URL { directory.appendingPathComponent("GuestJournal-v1.json") }
+    var owner: UUID?
+    private var file: URL {
+        let name = owner.map { "Journal-v1-\($0.uuidString).json" } ?? "GuestJournal-v1.json"
+        return directory.appendingPathComponent(name)
+    }
 
     func read(legacy: Data?) throws -> Journal {
         let data: Data
@@ -240,9 +254,133 @@ struct GuestJournalFile {
     }
 }
 
+#if canImport(Combine)
+import Combine
+
+// The dashboard, live messages and background deliveries all use the same
+// main-actor store. Keep only the currently signed-in profile in memory.
+@MainActor
+final class JournalStore: ObservableObject {
+    static let guest = JournalStore(account: "")
+    private static var profile: JournalStore?
+    #if os(watchOS) && !TIMER_ONLY
+    static var trackWorkout: ((Session?) -> Void)?
+    #endif
+
+    static func store(for account: String) -> JournalStore {
+        guard !account.isEmpty else { return guest }
+        if let profile, profile.account == account { return profile }
+        return JournalStore(account: account)
+    }
+
+    static func activate(account: String) {
+        profile = account.isEmpty ? nil : store(for: account)
+        retryImports()
+    }
+
+    static func retryImports() {
+        _ = guest.importWatch(nil, into: profile)
+    }
+
+    static func receiveWatch(_ completion: GuestCompletion) -> Bool {
+        guest.importWatch(completion, into: profile)
+    }
+
+    private let account: String
+    private let defaults: UserDefaults
+    private let file: GuestJournalFile
+    @Published private(set) var journal = Journal()
+    @Published private(set) var loadFailed = true
+
+    init(account: String, directory: URL = .applicationSupportDirectory, defaults: UserDefaults = .standard) {
+        self.account = account
+        self.defaults = defaults
+        file = GuestJournalFile(directory: directory, owner: UUID(uuidString: account))
+        retryLoad()
+    }
+
+    func retryLoad() {
+        guard loadFailed, account.isEmpty || file.owner != nil else { return }
+        do {
+            journal = try file.read(legacy: defaults.data(forKey: "journal.v1" + account))
+            loadFailed = false
+            #if os(watchOS) && !TIMER_ONLY
+            Self.trackWorkout?(journal.current)
+            #endif
+        } catch {
+            // Don't replace an unreadable journal on a locked-screen launch.
+            loadFailed = true
+        }
+    }
+
+    func save(_ updated: Journal) -> Bool {
+        guard !loadFailed else { return false }
+        do {
+            try file.write(updated)
+            journal = updated
+            #if os(watchOS) && !TIMER_ONLY
+            Self.trackWorkout?(journal.current)
+            #endif
+            return true
+        } catch { return false }
+    }
+
+    func disconnect(_ link: WatchHandoff) -> Bool {
+        journal.disconnecting(link, account: account, persist: save) != nil
+    }
+
+    // A cold background delivery can precede Keychain restoration. Commit
+    // such rows to guest storage and claim them on sign-in. A nil completion
+    // runs the same migration for already acknowledged legacy transfers.
+    func importWatch(_ completion: GuestCompletion?, into profile: JournalStore?) -> Bool {
+        retryLoad()
+        profile?.retryLoad()
+        guard account.isEmpty, !loadFailed else { return false }
+        var inbox = journal
+        if let completion {
+            let id = completion.record.id
+            if let owner = inbox.watchOwners?[id] {
+                let pending = inbox.history.contains { $0.id == id }
+                guard owner == profile?.file.owner else { return !pending }
+                if !pending, profile?.journal.acceptsReceipt(for: id) == true { return true }
+            }
+            guard inbox.merge(completion, account: "") != .rejected else { return false }
+        }
+        guard let profile else { return inbox == journal || save(inbox) }
+        guard let owner = profile.file.owner else { return false }
+
+        // v1 didn't mark imports. Exclude known local phone timers. Manual
+        // and older Watch sessions can have no timeline at all.
+        let phone = defaults.string(forKey: "timer.host.v1").flatMap(UUID.init(uuidString:))
+        var destination = profile.journal
+        var owners = inbox.watchOwners ?? [:]
+        var moved = Set<UUID>()
+        for record in inbox.history {
+            if let host = record.timeline?.host, host == phone { continue }
+            if let assigned = owners[record.id], assigned != owner { continue }
+            guard let transfer = GuestCompletion(record),
+                  destination.mergeWatch(transfer) != .rejected else { continue }
+            owners[record.id] = owner
+            moved.insert(record.id)
+        }
+        if let completion, !moved.contains(completion.record.id) { return false }
+        guard !moved.isEmpty else { return true }
+
+        // Reserve ownership before writing the profile. If the app stops
+        // between writes, only that account can resume the claim. Remove
+        // staged rows only after the destination is durably on disk.
+        inbox.watchOwners = owners
+        guard inbox == journal || save(inbox), !profile.loadFailed,
+              destination == profile.journal || profile.save(destination) else { return false }
+        inbox.history.removeAll { moved.contains($0.id) }
+        return save(inbox)
+    }
+}
+#endif
+
 // An explicit replay to a newly paired phone gets a fresh token. A delayed
 // receipt from the old phone cannot retire a session from the new replay.
-struct GuestReceipt: Equatable {
+struct GuestReceipt: Hashable {
     private static let key = "guest.received.v1"
     static let replayKey = "guest.replay.v1"
     let id: UUID
@@ -342,18 +480,29 @@ struct GuestOutbox: Codable {
         self.replay = replay
     }
 
+    // A pending background transfer or backoff must not suppress an immediate
+    // delivery when the paired phone becomes reachable.
+    func unacknowledged(in journal: Journal) -> [GuestCompletion] {
+        var seen = Set<UUID>()
+        return journal.history.compactMap { record in
+            guard record.id != journal.current?.id, !delivered.contains(record.id.uuidString),
+                  let completion = GuestCompletion(record, replay: replay),
+                  seen.insert(record.id).inserted else { return nil }
+            return completion
+        }
+    }
+
     func pending(in journal: Journal, outstanding: [[String: Any]]) -> [GuestCompletion] {
-        var queued = Set(outstanding.compactMap { packet -> UUID? in
+        pending(unacknowledged(in: journal), outstanding: outstanding)
+    }
+
+    func pending(_ completions: [GuestCompletion], outstanding: [[String: Any]]) -> [GuestCompletion] {
+        let queued = Set(outstanding.compactMap { packet -> UUID? in
             guard let completion = GuestCompletion(userInfo: packet),
                   completion.receipt.replay == replay else { return nil }
             return completion.record.id
         })
-        return journal.history.compactMap { record in
-            guard record.id != journal.current?.id, !delivered.contains(record.id.uuidString),
-                  !waiting.contains(record.id), let completion = GuestCompletion(record, replay: replay),
-                  queued.insert(record.id).inserted else { return nil }
-            return completion
-        }
+        return completions.filter { !waiting.contains($0.record.id) && !queued.contains($0.record.id) }
     }
 
     // A successful transport still needs a phone receipt. Give it longer to

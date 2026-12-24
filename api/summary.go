@@ -8,7 +8,7 @@ import (
 	"saunawise/summary"
 )
 
-var summaries = summary.Hosted(os.Getenv("OPENAI_API_KEY"), os.Getenv("SUPABASE_URL"), os.Getenv("SUPABASE_PUBLISHABLE_KEY"))
+var summaries = summary.HostedFromEnv(os.LookupEnv)
 
 func Handler(w http.ResponseWriter, r *http.Request) {
 	summaries.ServeHTTP(w, r)

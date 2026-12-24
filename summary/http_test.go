@@ -97,6 +97,35 @@ func hostedPost() *http.Request {
 	return r
 }
 
+func TestHostedFromEnv(t *testing.T) {
+	env := map[string]string{
+		"VITE_SUPABASE_URL":             project,
+		"VITE_SUPABASE_PUBLISHABLE_KEY": publicFixture,
+	}
+	fromEnv := func() http.Handler {
+		return HostedFromEnv(func(name string) (string, bool) {
+			value, ok := env[name]
+			return value, ok
+		})
+	}
+	serve(t, fromEnv(), hostedPost(), 503)
+	env["OPENAI_API_KEY"] = "fixture"
+	// Native requests use the same session token and have no Origin header.
+	phone := hostedPost()
+	phone.Header.Del("Origin")
+	serve(t, fromEnv(), phone, 200, reply{authURL, 200, verified}, generated)
+	env["VITE_SUPABASE_PUBLISHABLE_KEY"] = "sb_publishable_invalid!"
+	serve(t, fromEnv(), hostedPost(), 503)
+	env["VITE_SUPABASE_PUBLISHABLE_KEY"] = publicFixture
+	env["SUPABASE_URL"] = project
+	serve(t, fromEnv(), hostedPost(), 503)
+	env["SUPABASE_PUBLISHABLE_KEY"] = publicFixture
+	env["VITE_SUPABASE_URL"] = "https://different.invalid"
+	serve(t, fromEnv(), hostedPost(), 200, reply{authURL, 200, verified}, generated)
+	delete(env, "SUPABASE_URL")
+	serve(t, fromEnv(), hostedPost(), 503)
+}
+
 func TestHostedAuth(t *testing.T) {
 	for _, h := range []http.Handler{
 		Hosted("fixture", "http://auth.invalid", publicFixture),

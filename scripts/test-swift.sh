@@ -30,6 +30,8 @@ fi
 if [ "$suite" = all ] || [ "$suite" = transfer ]; then
     compile Apple/Session.swift tests/transfer.swift
     "$work/check"
+    compile Apple/Session.swift tests/watch-import.swift
+    "$work/check"
 fi
 if [ "$suite" = all ] || [ "$suite" = handoff ]; then
     compile Apple/Session.swift Apple/TimerHandoff.swift tests/timer-handoff.swift

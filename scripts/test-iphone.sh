@@ -11,13 +11,23 @@ case "${1:-}" in
     ;;
   *) echo "Usage: pnpm test:iphone [--live]" >&2; exit 2 ;;
 esac
-device=$(xcrun simctl create "SaunaWise tests $$" "${SAUNAWISE_SIMULATOR_TYPE:-com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro}")
+mkdir -p DerivedData
+scratch=$(mktemp -d "$PWD/DerivedData/iphone-ui.XXXXXXXX")
+device=""
 cleanup_test_iphone() {
-  xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
-  xcrun simctl delete "$device"
+  rm -rf -- "$scratch"
+  if [[ -n "$device" ]]; then
+    xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
+    xcrun simctl delete "$device"
+  fi
 }
 trap cleanup_test_iphone EXIT
 trap 'exit 1' HUP INT TERM
-xcodebuild -project SaunaWise.xcodeproj -scheme SaunaWiseTimer -destination "platform=iOS Simulator,id=$device" \
-  -derivedDataPath "$PWD/DerivedData/iphone-ui" -parallel-testing-enabled NO -quiet \
-  "OTHER_SWIFT_FLAGS=$flags" test
+device=$(xcrun simctl create "SaunaWise tests $$" "${SAUNAWISE_SIMULATOR_TYPE:-com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro}")
+if ! xcodebuild -project SaunaWise.xcodeproj -scheme SaunaWiseTimer -destination "platform=iOS Simulator,id=$device" \
+  -derivedDataPath "$scratch" -resultBundlePath "$scratch/phone.xcresult" -parallel-testing-enabled NO -quiet \
+  SAUNAWISE_SKIP_PROVIDER_CONFIG=YES COMPILER_INDEX_STORE_ENABLE=NO \
+  "OTHER_SWIFT_FLAGS=$flags" test; then
+  xcrun xcresulttool get test-results summary --path "$scratch/phone.xcresult"
+  exit 1
+fi

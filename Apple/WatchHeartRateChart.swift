@@ -33,7 +33,8 @@ struct WatchHeartRateChart: View {
                     zoneBadge(bpm, width: width)
                 }
                 .frame(height: width * 0.26)
-                PulsePlot(points: hidden ? [] : pulse.points, elapsed: run.elapsed(now),
+                PulsePlot(points: hidden ? [] : pulse.points, heldUntil: bpm == nil ? nil : pulse.heldUntil,
+                          elapsed: run.elapsed(now),
                           ink: run.dialInk, cutoffs: cutoffs)
                 footer
                     .buttonStyle(WatchPillStyle(fill: .watchRaised, ink: run.dialInk.glow))
@@ -107,6 +108,7 @@ struct WatchHeartRateChart: View {
 
 private struct PulsePlot: View {
     let points: [WatchPulse.Point]
+    let heldUntil: TimeInterval?
     let elapsed: TimeInterval
     let ink: DialInk
     let cutoffs: ZoneCutoffs?
@@ -209,6 +211,15 @@ private struct PulsePlot: View {
         context.stroke(trace, with: .color(ink.stroke), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
         context.fill(dots, with: .color(ink.glow))
         if let last = trace.currentPoint {
+            // A dashed tail advances on the one-second clock. Only actual
+            // measurements get a dot or affect the reading count and extrema.
+            if let heldUntil, elapsed > 0 {
+                var held = Path()
+                held.move(to: last)
+                held.addLine(to: CGPoint(x: 4 + (size.width - 8) * min(1, heldUntil / elapsed), y: last.y))
+                context.stroke(held, with: .color(ink.glow.opacity(0.65)),
+                               style: StrokeStyle(lineWidth: 1.5, dash: [2, 2]))
+            }
             let ring = Path(ellipseIn: CGRect(x: last.x - 3, y: last.y - 3, width: 6, height: 6))
             context.fill(ring, with: .color(ink.white))
             context.stroke(ring, with: .color(ink.stroke), lineWidth: 1.5)

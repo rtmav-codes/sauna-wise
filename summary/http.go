@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -39,12 +40,28 @@ func Local(key string) http.Handler {
 	return s
 }
 
+// Use the web app's public project settings as a pair. A partial or invalid
+// server override must fail closed instead of mixing two projects.
+func HostedFromEnv(lookup func(string) (string, bool)) http.Handler {
+	key, _ := lookup("OPENAI_API_KEY")
+	project, hasProject := lookup("SUPABASE_URL")
+	publishable, hasPublishable := lookup("SUPABASE_PUBLISHABLE_KEY")
+	if !hasProject && !hasPublishable {
+		project, _ = lookup("VITE_SUPABASE_URL")
+		publishable, _ = lookup("VITE_SUPABASE_PUBLISHABLE_KEY")
+	}
+	return Hosted(key, project, publishable)
+}
+
+var publicKey = regexp.MustCompile(`^sb_publishable_[A-Za-z0-9_-]+$`)
+
 // Hosted always requires a verified non-anonymous Supabase session.
 func Hosted(key, project, publishable string) http.Handler {
 	s := newService(key)
+	publishable = strings.TrimSpace(publishable)
 	if u, err := url.Parse(strings.TrimSpace(project)); err == nil && u.Scheme == "https" && u.Hostname() != "" &&
-		u.User == nil && (u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.Fragment == "" &&
-		strings.HasPrefix(publishable, "sb_publishable_") {
+		u.User == nil && (u.Path == "" || u.Path == "/") && !u.ForceQuery && u.RawQuery == "" && u.Fragment == "" &&
+		publicKey.MatchString(publishable) {
 		s.project, s.publishable = "https://"+u.Host, publishable
 	}
 	return s

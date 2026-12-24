@@ -94,7 +94,7 @@ After sign-in, [Keychain storage](../Apple/AuthSession.swift) is local to the de
 
 ## Test without accounts
 
-On the web, **Continue as guest** works with both web settings unset. In that case Google and Apple are disabled on the sign-in screen. The [Vite configuration](../web/vite.config.js) rejects partial settings, invalid publishable keys and private provider variable names before building. Guest journals stay local. Watch sessions go to the paired iPhone guest journal. Signing in never imports guest sessions.
+On the web, **Continue as guest** works with both web settings unset. In that case Google and Apple are disabled on the sign-in screen. The [Vite configuration](../web/vite.config.js) rejects partial settings, invalid publishable keys and private provider variable names before building. Web guest journals stay local. On iPhone, the currently signed-in user receives completed Watch sessions. Before sign-in the phone saves them locally for the next account to claim. On restore or sign-in it also migrates unclaimed entries from the old guest journal, excluding timers marked with the iPhone’s own host ID. Older manual entries have no device marker and can migrate too. Retrying delivery never copies a claimed entry into a different account on that phone.
 
 Run these checks from the repo root. All use local or simulated inputs. None proves live provider consent.
 

@@ -126,7 +126,17 @@ actor KeychainAuthSessionStore: AuthSessionStore {
 
 @MainActor final class AuthSessionManager: ObservableObject {
     let provider: ProviderSignIn?
-    @Published private(set) var session: AuthSession?
+    @Published private(set) var session: AuthSession? {
+        didSet {
+            #if os(iOS)
+            // Switch the delivery destination synchronously with sign-in,
+            // restoration, sign-out and revocation, even with no dashboard.
+            if oldValue?.userID != session?.userID {
+                JournalStore.activate(account: session?.userID.uuidString ?? "")
+            }
+            #endif
+        }
+    }
     @Published private(set) var message: String?
     @Published private(set) var needsClear = false
     private let store: AuthSessionStore?

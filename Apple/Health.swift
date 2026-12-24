@@ -499,6 +499,12 @@ struct PulseAccess<Content: View>: View {
             let prompt = compact && settings.healthRequestFailed ? "Try again" : "Read heart rate"
             Button(settings.requestingHealth ? "Requesting…" : prompt) {
                 settings.requestHealth {
+                    #if os(watchOS)
+                    if WatchWorkout.shared.isTracking {
+                        try await WatchWorkout.shared.requestAccess()
+                        return
+                    }
+                    #endif
                     try await HKHealthStore().requestAuthorization(toShare: [], read: [HKQuantityType(.heartRate)])
                 }
             }
@@ -548,10 +554,18 @@ private func heartReadings(in intervals: [DateInterval], store: HKHealthStore) a
 struct HeartReading: View {
     let run: Session
     let reading: PulseReading?
+    #if os(watchOS)
+    @ObservedObject private var workout = WatchWorkout.shared
+    #endif
 
     var body: some View {
         if let start = run.start {
             PulseAccess { ActivePulse(start: start, reading: reading) }
+            #if os(watchOS)
+            if let status = workout.status {
+                Text(status).font(.caption).fixedSize(horizontal: false, vertical: true)
+            }
+            #endif
         } else {
             Label("Heart rate paused", systemImage: "heart.fill").font(.footnote)
         }

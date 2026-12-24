@@ -196,6 +196,68 @@ enum HealthZoneTests {
         watch.update(added: [], deleted: [], run: timer, now: time(90))
         check(watch.points.last?.elapsed == 71 && watch.latest == nil, "Keep paused history on the frozen time axis")
 
+        var live = WatchPulse()
+        var run = Session(mode: .sauna, start: time(0))
+        var monitor = WatchPulseMonitor(start: time(0))
+        for second in 0...120 {
+            let now = time(Double(second))
+            if second.isMultiple(of: 5) {
+                let measured = reading(80 + Double(second), at: Double(second))!
+                live.collectWorkout(measured.bpm, interval: DateInterval(start: now, duration: 0), run: run, now: now)
+                check(live.bpm(since: run.start, now: now) == measured.bpm, "Builder measurements arrive before storage")
+                live.update(added: [measured], deleted: [], run: run, now: now)
+                monitor.received(measured.start)
+            }
+            live.refresh(run: run, now: now)
+            check(live.timeline.count == second + 1 && live.timeline.last?.second == second,
+                  "One snapshot per active second despite overlapping callbacks")
+            check(live.latest?.bpm == 80 + Double(second - second % 5) &&
+                  live.timeline.last?.measurementID == live.latest?.id &&
+                  live.timeline.last?.bpm == live.latest?.bpm &&
+                  live.timeline.last?.measuredAt == time(Double(second - second % 5)), "Preserve measurement time on held ticks")
+            check(!monitor.shouldRestartQuery(at: now), "Healthy delivery leaves the query intact")
+        }
+        check(live.points.count == 25 && live.points.dropFirst().allSatisfy(\.connectsToPrevious),
+              "Builder and anchored callbacks reconcile without doubling measurements")
+        let lastID = live.latest?.id
+        live.refresh(run: run, now: time(121))
+        check(live.heldUntil == 121 && live.timeline.last?.measurementID == lastID,
+              "A dashed tail advances without adding measurements")
+        monitor.received(time(120))
+        check(!monitor.shouldRestartQuery(at: time(134.99)) && monitor.shouldRestartQuery(at: time(135)),
+              "A duplicate callback cannot postpone stall recovery")
+        live.refresh(run: run, now: time(135))
+        check(live.latest == nil && live.heldUntil == nil && live.timeline.last?.measurementID == nil,
+              "A stalled sensor leaves a gap, even if the refresh clock is healthy")
+        check(!monitor.shouldRestartQuery(at: time(136)) && monitor.shouldRestartQuery(at: time(150)),
+              "Restart again if the new subscription also stalls, without a retry storm")
+        let recovered = reading(89, at: 153)!
+        monitor.received(recovered.start)
+        live.update(added: [recovered], deleted: [], run: run, now: time(153))
+        check(live.latest?.id == recovered.id && live.points.last?.connectsToPrevious == false &&
+              !monitor.shouldRestartQuery(at: time(165)), "A fresh post-recovery sample starts a new trace")
+        run.pause(at: time(154))
+        live.update(added: [], deleted: [], run: run, now: time(160))
+        check(live.latest == nil && live.timeline.last?.second == 153, "The sampling clock pauses with the timer")
+        run.start = time(172)
+        live.update(added: [], deleted: [], run: run, now: time(172))
+        check(live.timeline.last?.second == 154 && live.latest == nil, "Resume requires a fresh measurement")
+        var silent = WatchPulseMonitor(start: time(0))
+        check(silent.shouldRestartQuery(at: time(15)), "Recover if no initial sample arrives")
+        var restoredLive = WatchPulse()
+        restoredLive.refresh(run: run, now: time(2_592_000))
+        check(restoredLive.timeline.count == 1, "Restoring a long-abandoned timer never allocates historical ticks")
+        var delayed = WatchPulse()
+        delayed.collectWorkout(86, interval: interval(173, 174), run: run, now: time(174))
+        let stored = reading(86, at: 173, end: 174)!
+        delayed.update(added: [stored], deleted: [], run: run, now: time(175))
+        check(delayed.timeline.first?.measuredAt == time(174) && delayed.timeline.first?.bpm == 86 &&
+              delayed.timeline.last?.measurementID == stored.id && delayed.points.count == 1,
+              "A deferred HealthKit UUID replacement preserves the original builder snapshot")
+        delayed.update(added: [], deleted: [stored.id], run: run, now: time(176))
+        check(delayed.points.isEmpty && delayed.timeline.allSatisfy { $0.bpm == nil },
+              "A deletion removes both provisional and confirmed snapshots")
+
         let records = [
             fresh, first, first, reading(9.51, at: 0)!, reading(90, at: 1, id: first.id)!,
             reading(10, at: 5)!, reading(20.5, at: 29)!,

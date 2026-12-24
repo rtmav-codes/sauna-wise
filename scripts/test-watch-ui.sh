@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run the real Watch screens on fresh guest journals, without requesting Health access.
+# Run both Watch schemes with fresh journals and no real Health data.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p DerivedData
@@ -11,7 +11,11 @@ cleanup_watch_test() {
     xcrun simctl delete "$device"
   fi
 }
-trap cleanup_watch_test EXIT
+cleanup_watch_suite() {
+  cleanup_watch_test
+  rm -rf -- "$scratch"
+}
+trap cleanup_watch_suite EXIT
 trap 'exit 1' HUP INT TERM
 
 # Extend the project only in the temporary copy. The spec includes ../../project.yml.
@@ -22,14 +26,16 @@ run_watch_test() {
   local scheme=$1 model=$2
   device=$(xcrun simctl create "SaunaWise $model $$" "com.apple.CoreSimulator.SimDeviceType.$model")
   echo "Checking $scheme on $model"
-  xcodebuild -project "$scratch/SaunaWise.xcodeproj" -scheme "$scheme" \
+  if ! xcodebuild -project "$scratch/SaunaWise.xcodeproj" -scheme "$scheme" \
     -destination "platform=watchOS Simulator,id=$device" -derivedDataPath "$scratch/build" \
-    -parallel-testing-enabled NO -quiet test
+    -resultBundlePath "$scratch/$scheme.xcresult" -parallel-testing-enabled NO COMPILER_INDEX_STORE_ENABLE=NO -quiet test; then
+    xcrun xcresulttool get test-results summary --path "$scratch/$scheme.xcresult"
+    exit 1
+  fi
   cleanup_watch_test
   device=""
 }
 
 run_watch_test SaunaWiseWatchTimer Apple-Watch-SE-3-40mm
 run_watch_test SaunaWiseWatch Apple-Watch-Ultra-4-49mm
-rm -rf -- "$scratch"
 echo "Passed Watch SE timer and Ultra regular session UI tests."

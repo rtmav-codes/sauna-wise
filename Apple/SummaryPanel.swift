@@ -47,6 +47,9 @@ struct SummaryPanel: View {
                 Label(message, systemImage: "info.circle")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            if !busy && text == nil {
+                Button("Retry on-device summary") { action = .local }
+            }
             DisclosureGroup("On-device Gemma", isExpanded: $gemmaOpen) {
                 if installed {
                     Label("Gemma 3 270M · Installed on this iPhone", systemImage: "checkmark.circle")
@@ -80,6 +83,9 @@ struct SummaryPanel: View {
                     }
                 }
                 .font(.subheadline.weight(.medium))
+            } else {
+                Text("Cloud summaries aren’t configured for this login. Try on-device AI or contact support.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         } header: {
             Text(source).swEyebrow()
@@ -94,7 +100,7 @@ struct SummaryPanel: View {
         do {
             switch current {
             case .cloud:
-                guard let service = CloudSummary.configured else { return }
+                guard let service = CloudSummary.configured else { throw CloudSummary.Failure.unconfigured }
                 let result = try await service.request(analysis, token: token)
                 try Task.checkCancellation()
                 text = result
@@ -106,31 +112,34 @@ struct SummaryPanel: View {
             }
             installed = await Gemma.shared.installed
             try Task.checkCancellation()
-            text = nil
-            source = "Session analysis · Calculated"
-            if installed {
-                let result = await analysis.summary { input in try await Gemma.shared.respond(input) }
-                try Task.checkCancellation()
-                if let result {
-                    source = "AI summary · Gemma on device"
-                    text = result
-                } else {
-                    message = "Gemma couldn’t produce a verified recap. Showing the calculated comparison."
-                }
-            } else if let result = await analysis.summary(), !Task.isCancelled {
+            let result = await analysis.localSummary(gemmaInstalled: installed, gemma: {
+                try await Gemma.shared.respond($0)
+            })
+            try Task.checkCancellation()
+            switch result {
+            case .gemma(let summary):
+                source = "AI summary · Gemma on device"
+                text = summary
+            case .apple(let summary):
                 source = "AI summary · Apple on device"
-                text = result
+                text = summary
+                if installed { message = "Gemma couldn’t produce a verified recap. Apple generated it on this iPhone." }
+            case nil:
+                source = "Session analysis · Calculated"
+                text = nil
+                message = installed
+                    ? "On-device AI couldn’t produce a verified recap. Try again or reinstall Gemma."
+                    : "On-device AI is unavailable. Import Gemma to generate a recap offline."
+                if CloudSummary.configured != nil { message += " You can also choose Summarize with OpenAI." }
             }
         } catch is CancellationError {
             return
-        } catch CloudSummary.Failure.signIn {
-            message = "Sign in again to request a cloud summary."
-        } catch CloudSummary.Failure.limited {
-            message = "Wait a minute before requesting another summary."
+        } catch let failure as CloudSummary.Failure {
+            message = failure.message
         } catch Gemma.Failure.wrongFile {
             message = "The selected file doesn’t match the supported Gemma model. Check the filename and download."
         } catch {
-            message = current == .cloud ? "Cloud summary unavailable. Your saved session is unchanged." :
+            message = current == .cloud ? CloudSummary.Failure.unavailable.message :
                 "Couldn’t update the model. Check the file and available storage."
         }
     }

@@ -80,6 +80,16 @@ struct Welcome: View {
                 if auth.provider?.endpoint.host == "auth-ui.example.test",
                    let value = ProcessInfo.processInfo.environment["SAUNAWISE_TEST_USER"],
                    let id = UUID(uuidString: value) {
+                    // Simulators cannot deliver transferUserInfo. Exercise the
+                    // cold-launch race with a v1 packet before restoring auth.
+                    if let raw = ProcessInfo.processInfo.environment["SAUNAWISE_TEST_WATCH_ID"],
+                       let sessionID = UUID(uuidString: raw) {
+                        let record = Session(id: sessionID, mode: .ice, saved: 130)
+                        if let packet = GuestCompletion(record)?.userInfo,
+                           let received = GuestCompletion(userInfo: packet) {
+                            _ = JournalStore.receiveWatch(received)
+                        }
+                    }
                     let testSession = AuthSession(userID: id, accessToken: UUID().uuidString,
                                                   refreshToken: UUID().uuidString, expiresAt: Date().addingTimeInterval(3600),
                                                   email: nil, displayName: nil, provider: .google)

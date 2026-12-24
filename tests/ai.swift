@@ -20,10 +20,33 @@ import FoundationModels
         return RecapAnalysis(record: record, history: history, format: clock)
     }
 
+    // Feed a real Watch packet through the signed-in phone journal and use
+    // the reopened record for both model tests and the native HTTP request.
+    @MainActor static func watchRecap() throws -> RecapAnalysis {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let account = UUID().uuidString
+        let defaults = UserDefaults(suiteName: account)!
+        let inbox = JournalStore(account: "", directory: temp, defaults: defaults)
+        let profile = JournalStore(account: account, directory: temp, defaults: defaults)
+        let date = Date(timeIntervalSince1970: 10000)
+        let prior = Session(date: date - 600, mode: .ice, saved: 129.99)
+        precondition(profile.save(Journal(history: [prior])))
+        let watch = Session(date: date, mode: .ice, saved: 130.01,
+                            intervals: [DateInterval(start: date, duration: 130)], temperature: "private")
+        let packet = GuestCompletion(watch)!.userInfo!
+        let received = GuestCompletion(userInfo: packet)!
+        precondition(inbox.importWatch(received, into: profile))
+        let saved = JournalStore(account: account, directory: temp, defaults: defaults).journal.history
+        precondition(saved == [watch, prior])
+        return RecapAnalysis(record: saved[0], history: saved, format: clock)
+    }
+
     static func main() async throws {
         let first = example(.sauna, 65, [])
         let shorter = example(.contrast, 540, [600, 720])
-        let longer = example(.ice, 130.01, [129.99])
+        let longer = try watchRecap()
+        precondition(longer == example(.ice, 130.01, [129.99]))
         let matched = example(.steam, 600.01, [600.99])
         try await checkSummaryRequests(longer)
         try await checkModelImport()
@@ -38,6 +61,17 @@ import FoundationModels
             return "  " + good + "\n"
         }
         precondition(valid == good)
+        let gemma = await longer.localSummary(gemmaInstalled: true, gemma: { _ in good },
+                                              apple: { _ in fatalError("Redundant Apple inference") })
+        precondition(gemma == .gemma(good))
+        let fallback = await longer.localSummary(gemmaInstalled: true, gemma: { _ in "Wrong timing" },
+                                                 apple: { _ in good })
+        precondition(fallback == .apple(good))
+        let unavailable = await longer.localSummary(gemmaInstalled: false,
+                                                     gemma: { _ in fatalError("Missing model") },
+                                                     apple: { _ in throw CocoaError(.fileReadUnknown) })
+        precondition(unavailable == nil)
+        print("Watch transfer → signed-in journal → recap and on-device provider fallback passed.")
         let invalid: [String?] = [nil, "  ", good + " Repeat tomorrow.",
             "Your previous average of 02:10 was 00:01 longer than your ice bath session of 02:09.",
             good.replacingOccurrences(of: "ice bath", with: "sauna"),

@@ -27,14 +27,14 @@ Start with the timer row. Select the iPhone scheme and your iPhone, then **Produ
 | Timer and layout, Apple Health disabled | `SaunaWiseTimer` | `SaunaWiseWatchTimer` |
 | Live chart, requires HealthKit profiles on [iOS](https://developer.apple.com/help/account/reference/supported-capabilities-ios/) and [watchOS](https://developer.apple.com/help/account/reference/supported-capabilities-watchos/) | `SaunaWise` | `SaunaWiseWatch` |
 
-Tap **Continue as guest** on iPhone if prompted. Choose °F or °C and **Save preferences** on both devices.
+Sign in on iPhone with the account that should receive Watch sessions. Choose °F or °C and **Save preferences** on both devices.
 
 ## Check the Watch
 
 1. Choose **Sauna → Start timer**. Read the warning and tap **I understand, start timer**. Check orange-red markings, the beating heart above BPM and seven-segment digits only on the center timer. Reduce Motion stops the decorative beat.
 2. Tap the dial, enter a test temperature and tap the elapsed time to return. Check the value and unit at bottom right, or **—°** when empty.
 3. Turn the Digital Crown down one page or swipe up for **Heart Rate**. In the timer build expect **No readings yet**, a dash and no Health prompt.
-4. In the live build, tap **Read heart rate** if offered and allow access. Keep the app active. Check that fresh samples add points automatically and BPM matches the dial. SaunaWise starts no workout. If no sample arrives, mark live readings **untested**.
+4. In the live build, allow Heart Rate and Workouts access when the timer starts. Check that measured points appear automatically and the chart BPM matches the dial. Lower your wrist, switch apps for two minutes, then return and check for intervening measurements. HealthKit controls sensor cadence. Mark live readings **untested** if no sample arrives.
 5. Choose **Finish and save** in controls. Repeat with **Ice bath** for light blue on the dial and chart. The animated heart on the dial stays orange. **Steam room** should match Sauna. In a one-round **Contrast** session, **Next stage** should switch orange-red to light blue while total time continues.
 
 For the paired history check and troubleshooting, see [the full dry test](WATCH_TEST.md). Record results without personal identifiers or health data.

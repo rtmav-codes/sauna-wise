@@ -7,6 +7,16 @@ case "${PLATFORM_NAME:-}" in
 esac
 plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
 [ -f "$plist" ] || exit 0
+# Xcode omits empty build settings from the script environment. Test builds
+# must opt out explicitly so they never fall back to the developer's web app.
+if [ "${SAUNAWISE_SKIP_PROVIDER_CONFIG:-}" = YES ]; then
+    for key in SUPABASE_URL SUPABASE_PUBLISHABLE_KEY; do
+        if /usr/bin/plutil -type "$key" "$plist" >/dev/null 2>&1; then
+            /usr/bin/plutil -remove "$key" "$plist"
+        fi
+    done
+    exit 0
+fi
 local_env=/dev/null
 if [ "${SUPABASE_URL+set}" != set ] || [ "${SUPABASE_PUBLISHABLE_KEY+set}" != set ]; then
     if [ -r "$SRCROOT/web/.env.local" ]; then local_env="$SRCROOT/web/.env.local"; fi

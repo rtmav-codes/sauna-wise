@@ -2,7 +2,7 @@
 
 For a first install, follow the [physical Watch checklist](WATCH_DEVICE_TEST.md). Use this walkthrough to check session timing, paired history and Apple Health in detail.
 
-Save one **Contrast** session per available Watch in **TimerOnly**. A run passes when the dial and controls work and **exactly one** matching guest entry remains on each device after reopening both apps. The total and both stage times must match across devices. Check Apple Health separately in a regular build.
+Save one **Contrast** session per available Watch in **TimerOnly**. A run passes when the dial and controls work and **exactly one** matching entry remains on each device after reopening both apps. The total and both stage times must match across devices. Check Apple Health separately in a regular build.
 
 **Stay dry at room temperature on both models.** Sauna and Ice bath are screen labels. Keep the iPhone and Watch away from heat, steam and water. [Apple advises against](https://support.apple.com/en-us/109522) any Watch in a steam room, an SE in a sauna and an Ultra in a sauna above 55°C (130°F). Never test these limits. This timer provides no safety monitoring.
 
@@ -13,10 +13,10 @@ Run from the repository root on a Mac. If disk space is tight, use only the firs
 | Check | What it verifies |
 | --- | --- |
 | `./scripts/watch-preflight.sh` | Read-only, offline. Checks both Run schemes for `TimerOnly`, the `TIMER_ONLY` flag, empty or absent `CODE_SIGN_ENTITLEMENTS`, deployment targets and companion IDs. Reports free space. Uses macOS tools without launching Xcode, listing devices or querying accounts or Keychain. |
-| `sh scripts/test-swift.sh transfer` | Offline Swift test with synthetic sessions. Covers a paused timer restored mid-round, cumulative stage splits after resume, message validation, replay and guest journal isolation. |
+| `sh scripts/test-swift.sh transfer` | Offline Swift test with synthetic sessions. Covers a paused timer restored mid-round, cumulative stage splits after resume, message validation, replay, signed-in imports, legacy guest claims and cross-account isolation. |
 | `bash scripts/test-transfer-simulators.sh` | Runs the transfer tests in fresh iPhone 16 Pro and Watch SE 3 (40 mm) simulator processes. Exercises real file writes and synthetic messages, including lost receipts, retries and replacement-phone recovery. |
 | `sh scripts/test-swift.sh handoff` | Simulates lost messages, restarts, a lost or replaced Watch, offline finish and late delivery during a new session. |
-| `sh scripts/test-swift.sh health` | Offline Swift test of sample eligibility, expiry at 60 seconds, pause and resume boundaries, and zones. Uses synthetic data only. |
+| `sh scripts/test-swift.sh health` | Offline Swift test of sample eligibility, one-second snapshots, 15-second Watch stalls, recovery, pause and resume boundaries, and zones. Uses synthetic data only. |
 | `./scripts/check-watch.sh` | Separate unsigned builds with full Xcode and both SDKs. Checks versions, IDs, compiled icons, privacy manifests and WatchConnectivity in the phone, embedded Watch and standalone Watch apps. TimerOnly should omit HealthKit. |
 | `pnpm test:watch-ui` | Runs a synthetic Contrast session in fresh SE 3 (40 mm, TimerOnly) and Ultra 4 (49 mm, regular) simulators. Checks setup, swipe and Crown paging, missing readings, pause, resume, stage switch, recap and relaunch. Requires XcodeGen, full Xcode and a watchOS runtime with both models. |
 
@@ -25,7 +25,7 @@ The preflight cannot resolve Xcode build settings or verify SDK installation, si
 ## What you need for a physical run
 
 - **Mac** with free build space, full Xcode and iOS and watchOS support. The previous unsigned check used Xcode 27.2 and both 27.2 SDKs. Check [Apple’s macOS, SDK and device support table](https://developer.apple.com/xcode/system-requirements).
-- **Apple Account** and internet access for Xcode provisioning. A free [Personal Team](https://developer.apple.com/help/account/basics/about-your-developer-account) allows 10 App IDs, 3 devices and 3 apps per device. Rebuild and reinstall when profiles expire after 7 days. No SaunaWise account, backend configuration or Health access is needed.
+- **Apple Account** and internet access for Xcode provisioning. A free [Personal Team](https://developer.apple.com/help/account/basics/about-your-developer-account) allows 10 App IDs, 3 devices and 3 apps per device. Rebuild and reinstall when profiles expire after 7 days. Sign in on iPhone to verify transferred sessions. TimerOnly needs no Health access.
 - **iPhone and personally paired SE or Ultra**, an iPhone data cable, Wi-Fi and Bluetooth. You must be able to unlock and restart both devices, trust the Mac and enable Developer Mode. Enter account details and passcodes only on your own devices.
 
 | Run scheme | Target | Deployment target | Physical Run destination |
@@ -48,7 +48,7 @@ Check [Apple’s pairing chart](https://support.apple.com/en-us/118490) alongsid
 1. Add your Apple Account in **Xcode → Settings → Apple Accounts**. Use **Run** for each timer scheme. Check **Edit Scheme → Run → Info → Build Configuration → TimerOnly**.
 2. In a local test copy, select the project, then each **target** in the table. Under **Signing & Capabilities**, use [automatic signing](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices) with the same team on both. Use **Set Up Signing** or **Register** if prompted. Keep team and signing changes local.
 3. If the phone bundle ID is unavailable, choose a unique ID. For example, a phone ID of `com.example.MySauna` goes with `com.example.MySauna.watchkitapp` on the Watch. Set the Watch’s [`INFOPLIST_KEY_WKCompanionAppBundleIdentifier`](https://developer.apple.com/documentation/bundleresources/information-property-list/wkcompanionappbundleidentifier) to the phone ID. Replace the example prefix with your own.
-4. Select **SaunaWiseTimer** and the physical iPhone. Choose **Product → Run** (⌘R). Tap **Continue as guest** if prompted. A local preview message is expected without provider configuration.
+4. Select **SaunaWiseTimer** and the physical iPhone. Choose **Product → Run** (⌘R). Use [a configured sign-in provider](SIGN_IN.md) and sign in to the account that should receive the sessions.
 5. Select **SaunaWiseWatchTimer** and the active Watch. Run again. The Watch enters guest mode automatically. Reopen SaunaWise on iPhone if Xcode stopped it. On first launch on **each** device, choose °F or °C, set the preferred session and weekly goal, then tap **Save preferences**.
 6. Look for **Timer test build · Apple Health disabled** in **Insights** on iPhone and below **History** on Watch. If you see a Health permission request or **Read Apple Health**, stop and check both schemes. TimerOnly collects no pulse readings.
 
@@ -66,17 +66,19 @@ Check [Apple’s pairing chart](https://support.apple.com/en-us/118490) alongsid
 
 Compare corresponding clocks across devices. Each clock drops fractional seconds independently, so the two displayed stages can add up to one second less than the total. Older pending entries can arrive too.
 
-Only completed Watch guest records queue for the iPhone guest journal. The phone acknowledges new and duplicate records by session ID. The UI shows no receipt status, so a single matching row verifies the visible result only. Phone history, signed-in journals and the web app stay separate.
+The Watch queues completed sessions for background delivery, sends immediately when reachable and shares its newest pending row in application context. The phone acknowledges saved records by session ID. The signed-in account receives them immediately. With no account active, the next account to sign in claims unassigned records. Open a row to check [iPhone summary options](SUMMARIES.md). The web journal stays separate.
 
 ## Recover guest history on a replacement iPhone
 
-1. Confirm the trusted iPhone is paired and both devices have the updated SaunaWise app. Open the iPhone guest journal and check **Insights → History**. The Watch retries unacknowledged sessions on its own. Previously acknowledged records stay on the Watch until you choose to resend them.
+1. Confirm the trusted iPhone is paired and both devices have the updated SaunaWise app. Sign in to the intended account on iPhone and check **Insights → History**. The Watch retries unacknowledged sessions on its own. Previously acknowledged records stay on the Watch until you choose to resend them.
 2. If records are missing after replacing the iPhone or restoring its journal, choose **Resend to iPhone** above **History** on the Watch. **Cancel** leaves the queue alone. **Resend** requeues all completed guest sessions still stored on this Watch, including logged temperatures. Each resend uses a new identifier so older receipts cannot cancel it. This cannot restore sessions lost from both devices.
-3. Check the same session once in the iPhone guest journal, then repeat the resend and relaunch both apps. Expect one entry per session ID, even if two sessions started in the same minute. A signed-in profile should show no imported entries.
+3. Find the session in the signed-in iPhone journal, then repeat the resend and relaunch both apps. Expect one entry per session ID, even if two sessions started in the same minute. Switch accounts on this phone and verify the claimed session stays in its original profile.
 
 For a separate background check, launch both apps outside the debugger, put the phone app in the background and finish a dry session on the Watch. Let the Watch sleep, then reopen both apps. Retry delays start at 30 seconds after transfer failure and two minutes after a transfer with no receipt, doubling up to one hour while the app is running. Suspension can delay retries. Relaunch scans saved history again and skips transfers still queued by the system.
 
 ## Recover a guest timer after losing the Watch
+
+This check requires the guest dashboard in a test build. The regular iPhone app requires sign-in.
 
 1. On the paired Watch, open the session menu. From the iPhone guest **Start** tab choose **Contrast → Start on Apple Watch** and confirm. The Watch runs the timer. The phone shows its last confirmed stage. Check that **Pause**, **Resume** and **Next stage** change the same session.
 2. Simulate losing the Watch by disconnecting it. Reopen the phone app. For a short interruption, reconnect and choose **Check Watch status**. If the Watch finished offline, wait for the matching entry to appear in History. A different Watch cannot confirm the original session.
@@ -112,25 +114,25 @@ In a separate dry **Sauna** timer, verify a single stage and no **Next stage**. 
 
 ## Check Apple Health separately on hardware
 
-Use the regular **SaunaWise** and **SaunaWiseWatch** schemes with HealthKit provisioning. Stay dry at room temperature. [SaunaWise reads Apple Health snapshots](../WEARABLES.md) while the timer is visible and the app is active. It starts no workout, so a short run may yield no samples. Offline tests and simulator layouts cannot establish sensor behavior or paired delivery.
+Use the regular **SaunaWise** and **SaunaWiseWatch** schemes with HealthKit provisioning. Stay dry at room temperature. [The Watch workout](../WEARABLES.md) keeps collection running in the background. Offline tests and simulator layouts cannot establish sensor behavior or paired delivery.
 
-1. Start a dry timer after a fresh launch. Before requesting access, check the dial and controls with no numeric pulse. Try **Read heart rate** with access declined and allowed in separate runs. A completed request alone does not establish read access. With no eligible reading, expect a blank or unavailable state. Never accept zero, a preview value, an old menu reading or a claim that permission was denied based on missing data.
+1. Start a dry timer after a fresh launch. Try the Heart Rate read and Workouts permissions with access declined and allowed in separate runs. The timer must work either way. A completed request alone cannot establish read access. With no eligible reading, expect a blank or unavailable state and check the guidance under controls.
 2. In the run with access allowed, open the chart. If Health delivers readings, verify that the first point appears on its own and later points appear without changing pages. Compare the current value with the dial and check the source and timestamp in controls. A stage change keeps the same time axis. Repeat navigation with Reduce Motion enabled.
 3. Pause while a reading is visible. The current value should disappear immediately. The chart should retain earlier points and hold its elapsed time. Resume and check that the live value requires a new reading and that the line breaks at the pause.
-4. Separately, leave the timer running. During a gap in readings, check that an expired value disappears and stays gone on return from the background. The details show the sample’s **end** time. The offline health test checks the exact rule using its **start** time. A sample must start at or after the latest start or resume, be less than 60 seconds old and have ended by now.
-5. Record which cases you observed without recording bpm or other health data. Mark any unobserved fresh reading or expiry case **untested**. Health readings stay out of the guest transfer, so compare only the clocks across devices.
+4. Keep the Watch on your wrist. Lower your wrist and switch apps for two minutes. Check for intervening points when you return. The dashed tail shows the latest held value, and the timestamp in controls should only change for a new measurement. During a sensor gap the dial should clear after 15 seconds and the next reading should start a new line. Finish, then separately discard a timer. Verify the active workout indicator clears after both actions and no exercise entry is saved.
+5. Record which cases you observed without recording bpm or other health data. Mark any unobserved fresh reading or expiry case **untested**. Health readings stay out of the Watch transfer, so compare only the clocks across devices.
 
 ## Check recovery on the same pair
 
-1. On a test pair, disconnect the Watch from the phone, save a distinct manual Watch entry and reopen the Watch app. Verify one local row. Reconnect with both apps installed. Check for one matching phone guest row, including the duration and any temperature.
-2. Repeat with the phone app in the background. As soon as the phone entry appears, reopen both apps twice. Allow time for retries, then verify one row on each device. A signed-in phone journal must never receive the guest row. Check it separately if a test profile is available.
+1. On a test pair, disconnect the Watch from the phone, save a distinct manual Watch entry and reopen the Watch app. Verify one local row. Reconnect with both apps installed. Check for one matching row in the signed-in iPhone journal, including the duration and any temperature.
+2. Repeat with the phone app in the background. As soon as the phone entry appears, reopen both apps twice. Allow time for retries, then verify one row on each device. Repeat once with the phone signed out. Sign back in and verify that the unclaimed session appears once.
 3. Run `sh scripts/test-swift.sh transfer` for deterministic lost receipts, failed writes and duplicate deliveries. The physical steps alone cannot prove that a receipt was lost.
 
 The phone keeps the first saved copy per session ID and can acknowledge a replay. Keep the pairing unchanged for this check. For an erased or replacement phone, use the [explicit resend procedure](#recover-guest-history-on-a-replacement-iphone).
 
 ## Check timer handoff
 
-Use both TimerOnly apps at room temperature. Keep the same Watch selected throughout each test. Record the outcome separately from the local timer run.
+Use the iPhone guest test dashboard and a TimerOnly Watch at room temperature. Keep the same Watch selected throughout each test. Record the outcome separately from the local timer run.
 
 1. Open the Watch session menu with no timer running. In the iPhone guest **Start** tab choose **Contrast**, one round, then **Start on Apple Watch**. Confirm the warning. The Watch starts one timer and the phone shows its last confirmed stage. **Start timer** still starts a local timer when chosen instead.
 2. Pause from the phone. Check the Watch clock stops. Resume on the Watch, tap **Check Watch status** on the phone and confirm **Running**. After several seconds tap **Next stage** on the phone. Expect one transition to Ice bath.
@@ -148,7 +150,7 @@ Copy this sheet locally. Identify hardware by model and generation only. Omit de
 | Watch generation and watchOS | | |
 | iPhone model and iOS | | |
 | Xcode version and app build | | |
-| Both guests, Health disabled on both | | |
+| iPhone signed in, Health disabled on both | | |
 | Optional synthetic preview result or skipped | | |
 | Start and save times | | |
 | Dial at top, readable total and stage, no numeric pulse in TimerOnly | | |
@@ -171,4 +173,4 @@ Use **untested** for an unavailable pair, **pending** for a saved entry still aw
 - **Signing or HealthKit error** — Check both teams, IDs, profile expiry and the Run configuration. The regular `SaunaWise` and `SaunaWiseWatch` schemes use HealthKit entitlements. A Health usage description alone grants no access.
 - **Version or Build warning** — Check both targets’ [build settings](https://developer.apple.com/documentation/xcode/build-settings-reference). Use the same `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` across the pair so Xcode generates `CFBundleShortVersionString` and `CFBundleVersion` in both plists.
 - **Watch app missing** — Run the phone scheme first. Check the iPhone [Watch app’s Available Apps list](https://support.apple.com/en-us/guide/watch/apd99e3c6a68/watchos) and tap **Install** if offered. Recheck the companion ID, then run the Watch scheme.
-- **No phone entry** — Confirm the correct Watch is active, the row exists there and the iPhone is in guest mode. Bring the devices together and reopen both apps to retry outstanding transfers. Keep both apps installed and avoid saving a second copy. Record the wait and recheck the same entry later.
+- **No phone entry** — Confirm the correct Watch is active, the row exists there and the intended account is signed in on iPhone. Bring the devices together and reopen both apps to retry outstanding transfers. Keep both apps installed and avoid saving a second copy. Record the wait and recheck the same entry later.

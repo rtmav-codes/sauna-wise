@@ -53,6 +53,19 @@ struct RecapAnalysis: Hashable {
         return nil
     }
 
+    enum LocalSummary: Equatable {
+        case gemma(String), apple(String)
+    }
+
+    // Running this automatically when a recap opens must never send data.
+    func localSummary(gemmaInstalled: Bool,
+                      gemma: (String) async throws -> String?,
+                      apple: (String) async throws -> String? = Self.onDevice) async -> LocalSummary? {
+        if gemmaInstalled, let text = await summary(using: gemma) { return .gemma(text) }
+        if let text = await summary(using: apple) { return .apple(text) }
+        return nil
+    }
+
     func summary(using respond: (String) async throws -> String? = Self.onDevice) async -> String? {
         let input = "Your \(mode) session lasted \(duration). It \(comparison)"
         guard !Task.isCancelled, let raw = try? await respond(input), !Task.isCancelled else { return nil }
@@ -110,6 +123,9 @@ struct Recap: View {
         } header: {
             Text("Session complete").swEyebrow()
         }
+        // List lazily loads rows. Start local generation before long Watch
+        // stage and pulse sections can push the summary offscreen.
+        SummaryPanel(analysis: analysis).id(analysis)
         if !record.splits.isEmpty {
             Section("Stages") {
                 ForEach(record.splits.indices, id: \.self) { index in
@@ -130,7 +146,6 @@ struct Recap: View {
             Section { SessionPulse(intervals: intervals) }
                 .listRowBackground(Color.swSurface)
         }
-        SummaryPanel(analysis: analysis).id(analysis)
         Section {
             Button("Return to main menu", action: done)
                 .buttonStyle(SWPrimaryButtonStyle())
