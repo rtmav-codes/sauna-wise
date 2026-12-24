@@ -4,7 +4,7 @@ import {modes,clock} from './model.js'
 const audiences = {private:'Private', followers:'Followers', public:'Public'}
 const escape = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 const validPhoto = src => /^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(src)
-const privacyNote = 'Only sessions you explicitly share become posts. Your journal stays private.'
+const privacyNote = 'Saved workouts appear in your feed. Only you can see them until you choose to share.'
 
 function portrait(data) {
   const initials = (data.name || data.username || 'SW').trim().split(/\s+/).slice(0,2).map(word=>Array.from(word)[0]).join('')
@@ -173,7 +173,7 @@ export function renderProfile(root,data,save,{settings,leave,feed}) {
   const refresh = ()=>renderProfile(root,data,save,{settings,leave,feed})
   const log = data.log || []
   const minutes = Math.round(log.reduce((total,item)=>total+item.ms,0)/60000)
-  const stats = [[log.length,'Sessions'],[minutes,'Minutes'],[data.posts?.length || 0,'Posts'],[data.following?.length || 0,'Following']]
+  const stats = [[log.length,'Sessions'],[minutes,'Minutes'],[data.posts?.length || 0,'Shared'],[data.following?.length || 0,'Following']]
   root.innerHTML = `<div class="sw-profile">
     <div class="sw-bar"><h1>My profile</h1><button class="sw-settings">Settings</button></div>
     <div class="sw-card">

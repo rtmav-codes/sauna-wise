@@ -8,6 +8,7 @@ import WatchKit
 import Charts
 import PhotosUI
 import UIKit
+import UserNotifications
 
 // MARK: - iPhone styling
 
@@ -97,6 +98,9 @@ struct SWStat: View {
     init() {
         #if os(watchOS) && !TIMER_ONLY
         JournalStore.trackWorkout = { WatchWorkout.shared.track($0) }
+        #endif
+        #if os(iOS)
+        UNUserNotificationCenter.current().delegate = ExposureCue.shared
         #endif
         // WatchConnectivity can wake either app before a dashboard exists.
         GuestTransfer.shared.start()
@@ -403,7 +407,8 @@ struct Dashboard: View {
         self.logout = logout
         _rounds = AppStorage(wrappedValue: 2, "rounds" + account)
         #if os(iOS)
-        _community = State(initialValue: Community.read(account))
+        _outside = AppStorage(wrappedValue: false, "outside." + account)
+        _soundCue = AppStorage(wrappedValue: false, "soundCue." + account)
         #endif
         _store = StateObject(wrappedValue: JournalStore.store(for: account))
         _pulse = StateObject(wrappedValue: PulseSettings(account: account))
@@ -431,24 +436,59 @@ struct Dashboard: View {
 
     private func local(_ action: TimerCommand.Action, run: Session? = nil) {
         let now = Date()
-        let command = run?.command(action, at: now) ?? TimerCommand(sequence: 1, issuedAt: now, action: action)
+        let command = run?.command(action, at: now)
+            ?? TimerCommand(sequence: 1, issuedAt: now, action: action, venue: startVenue)
         var updated = journal
         guard updated.apply(command, to: run?.id ?? UUID(), host: GuestTransfer.timerHostID, at: now,
-                            defaultRounds: rounds, temperature: temperatureLabel), store.save(updated) else { return }
+                            defaultRounds: rounds) else { return }
+        #if os(iOS)
+        if case .start = action, timeCap > 0 { updated.current?.timeCapMinutes = timeCap }
+        #endif
+        guard store.save(updated) else {
+            #if os(iOS)
+            saveFailed = true
+            #endif
+            return
+        }
         #if os(watchOS)
         if case .start = action { localTimerID = updated.current?.id.uuidString }
         #endif
         setup = false
-        if action == .finish, let record = updated.history.first { showRecap(record) }
+        if action.finishesSession, let record = updated.history.first { showRecap(record) }
+    }
+
+    private var startVenue: VenuePreset? {
+        #if os(iOS)
+        venue.preset(mode: mode, temperature: temperatureLabel)
+        #else
+        nil
+        #endif
     }
 
     private func saveManual() {
         guard manual, journal.handoff == nil, journal.current == nil else { return }
         var record = Session(mode: mode, saved: Double(minutes * 60))
         if mode != .contrast { record.setTemperature(temperature, unit: unit) }
+        #if os(iOS)
+        guard validManualHR else { return }
+        record.manualAverageBPM = Int(manualHR)
+        record.venueName = venue.name
+        record.humidityPct = venue.humidity
+        if mode == .contrast {
+            record.setTemperature(temperature, unit: unit)
+            guard contrastDraft.apply(to: &record) else { saveFailed = true; return }
+        }
+        // A manual entry is anchored to the end time shown in the form.
+        record.date = manualEnd.addingTimeInterval(-record.saved - Double(record.totalTransitionSeconds))
+        record.intervals = record.manualIntervals
+        #endif
         var updated = journal
-        updated.history.insert(record, at: 0)
-        if store.save(updated) { showRecap(record) }
+        updated.history.append(record)
+        updated.history.sort { $0.date > $1.date }
+        if store.save(updated) { showRecap(record); return }
+        #if os(iOS)
+        saveFailed = true
+        #endif
     }
 
     private func showRecap(_ record: Session) {
@@ -462,11 +502,20 @@ struct Dashboard: View {
     }
 
     #if os(iOS)
+    @State private var venue = VenueSelection()
+    @State private var manualEnd = Date()
+    @State private var manualHR = ""
+    @State private var contrastDraft = ContrastDraft()
+    @State private var saveFailed = false
+    @AppStorage private var outside: Bool
+    @AppStorage private var soundCue: Bool
+    @State private var timeCap = 0
+    @State private var cueFailed = false
+    private var validManualHR: Bool { manualHR.isEmpty || (20...250).contains(Int(manualHR) ?? 0) }
     @ObservedObject private var watch = WatchTimerLink.shared
     @State private var timerToDisconnect: WatchHandoff?
     enum Tab { case home, feed, start, insights }
     @State private var tab = Tab.home
-    @State private var community: Community
     @State private var detail: Session?
     @State private var composePost: Session?
     private var needsOnboarding: Bool {
@@ -482,6 +531,13 @@ struct Dashboard: View {
     var body: some View {
         dashboard
             #if os(iOS)
+            .environmentObject(store)
+            .task(id: journal.current?.start) {
+                let scheduled = await ExposureCue.shared.schedule(for: journal.current,
+                                                                  enabled: outside && soundCue, account: account)
+                if !Task.isCancelled { cueFailed = !scheduled }
+            }
+            .alert("Couldn’t save changes. Try again.", isPresented: $saveFailed) { Button("OK") {} }
             .modifier(RecapPreloader(store: store, account: account,
                                      visible: detail ?? (tab == .start ? recap : nil),
                                      enabled: onboarded || recap != nil || detail != nil))
@@ -587,13 +643,12 @@ struct Dashboard: View {
         .tint(.swHeat)
         .toolbarColorScheme(.dark, for: .tabBar)
         .onAppear { if journal.current != nil || journal.handoff != nil { tab = .start } }
-        .onChange(of: community) { _, value in value.save(account) }
         .sheet(isPresented: $profileOpen) { profile }
         .sheet(isPresented: $notificationsOpen) { notifications }
         .sheet(item: $detail) { item in
             NavigationStack {
                 List {
-                    Recap(record: item, history: journal.history) { detail = nil }
+                    Recap(record: journal.history.first { $0.id == item.id } ?? item, history: journal.history) { detail = nil }
                     sharing(item)
                 }.swList().navigationTitle("Recap")
             }
@@ -605,7 +660,7 @@ struct Dashboard: View {
         NavigationStack {
             List {
                 if let recap {
-                    Recap(record: recap, history: journal.history) { self.recap = nil }
+                    Recap(record: journal.history.first { $0.id == recap.id } ?? recap, history: journal.history) { self.recap = nil }
                     #if os(iOS)
                     sharing(recap)
                     #endif
@@ -639,9 +694,13 @@ struct Dashboard: View {
                     }
                     #endif
                     if let run = journal.current {
-                        SessionPulseReader(run: run) { reading in
-                            controls(run, reading: reading)
+                        #if os(iOS)
+                        if outside {
+                            controls(run, reading: nil)
+                        } else {
+                            SessionPulseReader(run: run) { reading in controls(run, reading: reading) }
                         }
+                        #endif
                     } else if account.isEmpty, let handoff = journal.handoff {
                         #if os(iOS)
                         watchControls(handoff)
@@ -658,6 +717,10 @@ struct Dashboard: View {
                             ForEach(orderedModes, id: \.self) { option in
                                 Button {
                                     mode = option
+                                    venue = VenueSelection()
+                                    timeCap = 0
+                                    contrastDraft = ContrastDraft()
+                                    manualHR = ""
                                     temperature = ""
                                     manual = false
                                     setup = true
@@ -732,6 +795,7 @@ struct Dashboard: View {
             }
             #if os(iOS)
             .swList()
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(trackerTitle)
             .toolbar { dashboardToolbar }
             #else
@@ -772,14 +836,15 @@ struct Dashboard: View {
                     warning = false
                     let action = TimerCommand.Action.start(mode, rounds: mode == .contrast ? rounds : nil)
                     #if os(iOS)
-                    if startOnWatch && account.isEmpty { watch.submit(action); return }
+                    if startOnWatch && account.isEmpty { watch.submit(action, venue: startVenue); return }
                     #endif
                     local(action)
                 }
             } message: {
                 Text("Only bring a wearable if its manufacturer permits these conditions. " + mode.guidance +
                      (startOnWatch ? " The Watch runs this timer. Leave SaunaWise open on its session menu." :
-                                    " This timer runs on this device only."))
+                                    " This timer runs on this device only.") +
+                     " Set a time cap and respect your heart rate limits. Stop for dizziness, nausea or extreme shivering.")
             }
         }
     }
@@ -901,7 +966,7 @@ struct Dashboard: View {
             }
             watchStart(mode)
             if mode == .contrast {
-                Text("Switch from sauna to ice bath with Next stage.")
+                Text("Switch immediately with Next stage or time a walk or shower with Start transition.")
                     .font(.caption).foregroundStyle(.secondary)
                     .listRowBackground(Color.clear)
             }
@@ -950,28 +1015,59 @@ struct Dashboard: View {
                     Spacer()
                 }
                 Divider()
+                VenuePicker(account: account, mode: mode, temperature: temperatureLabel, selection: $venue) { preset in
+                    if mode != preset.mode { timeCap = 0 }
+                    mode = preset.mode
+                    temperature = venue.select(preset, unit: unit)
+                }
+                if mode == .contrast {
+                    Text("Temperature and humidity apply to the heat stages.").font(.caption).foregroundStyle(.secondary)
+                }
+                temperatureField(mode)
                 if manual {
-                    Stepper("\(minutes) min", value: $minutes, in: 1...240)
-                        .font(.title2.bold().monospacedDigit())
-                    temperatureField(mode)
+                    DatePicker("Ended", selection: $manualEnd, in: ...Date())
+                    if mode == .contrast {
+                        ContrastEditor(draft: $contrastDraft)
+                    } else {
+                        Stepper("\(minutes) min", value: $minutes, in: 1...240)
+                            .font(.title2.bold().monospacedDigit())
+                    }
+                    TextField("Average heart rate (optional)", text: $manualHR)
+                        .textFieldStyle(.roundedBorder).keyboardType(.numberPad)
+                    if !validManualHR { Text("Enter 20–250 bpm.").foregroundStyle(.orange) }
+                    Text("Available Apple Health readings for this time take priority over manual heart rate.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Button("Save session", systemImage: "checkmark") { saveManual() }
                         .buttonStyle(SWPrimaryButtonStyle(tint: mode.color))
-                    Button("Back to timer") { manual = false; temperature = "" }
+                        .disabled(!validManualHR || (mode == .contrast && !contrastDraft.valid))
+                    Button("Back to timer") { manual = false }
                         .buttonStyle(.borderless).controlSize(.large)
                 } else {
                     if mode == .contrast {
                         Stepper("\(rounds) rounds", value: $rounds, in: 1...5)
                             .font(.title3.bold().monospacedDigit())
-                        Text("Switch from sauna to ice bath with Next stage.")
+                        Text("Switch immediately with Next stage or time a walk or shower with Start transition.")
                             .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Toggle("Phone outside · No Watch", isOn: $outside)
+                    if outside {
+                        Text("Leave both devices outside. The phone keeps time while locked. You can add heart rate later in Recap.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Stepper(timeCap > 0 ? "iPhone cap · \(timeCap) min" : "iPhone time cap · Off",
+                            value: $timeCap, in: 0...240)
+                    if outside && timeCap > 0 {
+                        Toggle("Sound at time cap", isOn: $soundCue)
+                        Text("Uses iPhone notifications. Silent mode or Focus can mute the alert.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     Button("Start timer", systemImage: "play.fill") { startOnWatch = false; warning = true }
                         .buttonStyle(SWPrimaryButtonStyle(tint: mode.color))
-                    if account.isEmpty && watch.reachable {
+                    if !outside && account.isEmpty && watch.reachable {
                         Button("Start on Apple Watch", systemImage: "applewatch") { startOnWatch = true; warning = true }
                             .buttonStyle(.bordered)
                     }
-                    Button("Log manually", systemImage: "pencil") { manual = true }
+                    Button("Log manually", systemImage: "pencil") { manualEnd = Date(); manual = true }
                         .buttonStyle(.borderless).controlSize(.large)
                 }
                 Text(SummaryPanel.disclosure)
@@ -988,11 +1084,14 @@ struct Dashboard: View {
             let total = run.elapsed(context.date)
             let tint = run.stage.color
             VStack(spacing: 6) {
-                Text(run.start == nil ? "Paused" : "Running").swEyebrow()
+                Text(run.transitionStartedAt != nil ? "Transition" : run.start == nil ? "Paused" : "Running").swEyebrow()
                 Text(clock(total))
                     .font(.system(size: 56, weight: .bold, design: .rounded).monospacedDigit())
                     .lineLimit(1).minimumScaleFactor(0.4)
-                if run.mode == .contrast {
+                if let transition = run.transitionStartedAt {
+                    Text("Break " + clock(context.date.timeIntervalSince(transition)))
+                        .font(.subheadline.bold().monospacedDigit()).foregroundStyle(tint)
+                } else if run.mode == .contrast {
                     Text("Stage " + clock(total - (run.splits.last ?? 0)))
                         .font(.subheadline.bold().monospacedDigit()).foregroundStyle(tint)
                 }
@@ -1009,16 +1108,47 @@ struct Dashboard: View {
         }
     }
 
+    private func entryGuidance(_ run: Session, reading: PulseReading? = nil) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { tick in
+            VStack(spacing: 6) {
+                if run.coldEntry(at: tick.date) {
+                    Label("Breathe steadily. Avoid holding your breath.", systemImage: "wind")
+                        .foregroundStyle(Mode.ice.color).fontWeight(.semibold)
+                }
+                if let timeCap = run.timeCapMinutes {
+                    let reached = run.elapsed(tick.date) >= Double(timeCap * 60)
+                    Text(reached ? "Time cap reached. End exposure." : "Time cap · \(timeCap) min")
+                        .foregroundStyle(reached ? Color.orange : Color.secondary).fontWeight(.bold)
+                }
+                if let reading, reading.isFresh(since: run.start, now: tick.date),
+                   let high = pulse.cutoffs?.zones.boundaries.last, reading.bpm >= high {
+                    Label("Highest heart rate zone. Take a break.", systemImage: "heart.fill")
+                        .foregroundStyle(Color.orange).fontWeight(.bold)
+                }
+                Text("Respect your heart rate limits. Stop for dizziness, nausea or extreme shivering.")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.footnote).multilineTextAlignment(.center)
+        }
+    }
+
     private func timerActions(_ run: Session, submit: @escaping (TimerCommand.Action) -> Void) -> some View {
         VStack(spacing: 10) {
-            Button(run.start == nil ? "Resume" : "Pause", systemImage: run.start == nil ? "play.fill" : "pause.fill") {
+            let label = run.transitionStartedAt != nil ? "Start " + run.stage.rawValue : run.start == nil ? "Resume" : "Pause"
+            Button(label, systemImage: run.start == nil ? "play.fill" : "pause.fill") {
                 submit(run.start == nil ? .resume : .pause)
             }
             .buttonStyle(SWPrimaryButtonStyle(tint: run.stage.color))
-            if run.splits.count + 1 < run.stageCount(defaultRounds: rounds) {
-                Button("Next stage", systemImage: "forward.end.fill") { submit(.nextStage) }
-                    .buttonStyle(.bordered).controlSize(.large)
-                    .disabled(run.start == nil)
+            if run.splits.count + 1 < run.stageCount(defaultRounds: rounds), run.transitionStartedAt == nil {
+                HStack {
+                    Button("Start transition") { submit(.beginTransition) }
+                    Button("Next stage") { submit(.nextStage) }
+                }
+                .buttonStyle(.bordered).controlSize(.large)
+                .disabled(run.start == nil)
+            }
+            if run.mode == .contrast {
+                Button("Finish with warm rest") { submit(.finishWarmRest) }.buttonStyle(.borderless)
             }
             Button("Finish and save", systemImage: "checkmark.circle.fill") { submit(.finish) }
                 .buttonStyle(.borderless)
@@ -1039,6 +1169,7 @@ struct Dashboard: View {
                         .font(.title2.bold()).foregroundStyle(run.stage.color)
                     Text("Last confirmed stage \(run.splits.count + 1) of \(stages)")
                         .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    entryGuidance(run)
                     timerActions(run) { watch.submit($0) }
                 }
                 Button("Check Watch status", systemImage: "arrow.clockwise") { watch.check() }
@@ -1070,7 +1201,6 @@ struct Dashboard: View {
     #endif
 
     private var temperatureInput: (unit: String, text: Binding<String>) {
-        #if os(watchOS)
         // The dial and controls share the active record, including after relaunch.
         if let run = journal.current {
             let inputUnit = run.temperatureEntry.unit ?? unit
@@ -1085,16 +1215,21 @@ struct Dashboard: View {
             )
             return (inputUnit, text)
         }
-        #endif
         return (unit, $temperature)
     }
 
     @ViewBuilder func temperatureField(_ selected: Mode) -> some View {
-        if selected != .contrast {
+        #if os(iOS)
+        let showTemperature = true
+        #else
+        let showTemperature = selected != .contrast
+        #endif
+        if showTemperature {
             let input = temperatureInput
             #if os(iOS)
             TextField("Temperature °" + input.unit + " (optional)", text: input.text)
                 .monospacedDigit()
+                .keyboardType(.decimalPad)
                 .padding(12)
                 .background(Color.swRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             #else
@@ -1146,27 +1281,49 @@ struct Dashboard: View {
                     }
                 }
                 elapsedDial(run)
+                entryGuidance(run, reading: reading)
                 timerActions(run) { local($0, run: run) }
             }
             .swCard()
             .swCardRow()
         }
         Section {
-            HeartReading(run: run, reading: reading).monospacedDigit()
+            if outside {
+                Label("Phone outside · Timer only", systemImage: "iphone")
+                if cueFailed { Text("Timer sound unavailable. Check notification permissions.").foregroundStyle(.orange) }
+            } else {
+                HeartReading(run: run, reading: reading).monospacedDigit()
+            }
+            if let name = run.venueName, !name.isEmpty { Label(name, systemImage: "mappin.and.ellipse") }
+            if run.mode != .ice {
+                let humidity = Binding(get: { journal.current?.effectiveHumidityPct ?? run.effectiveHumidityPct },
+                                       set: { value in
+                    guard journal.current?.id == run.id else { return }
+                    var updated = journal
+                    updated.current?.humidityPct = value
+                    if !store.save(updated) { saveFailed = true }
+                })
+                Stepper("Humidity · \(humidity.wrappedValue)%", value: humidity, in: 0...100)
+            }
+            if run.mode == .contrast { Text("Conditions apply to heat stages.").font(.caption) }
             temperatureField(run.mode)
         }
         .listRowBackground(Color.swSurface)
         #else
         let paused = run.start == nil
         let stages = run.stageCount(defaultRounds: rounds)
-        sessionAction(paused ? "Resume" : "Pause", symbol: paused ? "play.fill" : "pause.fill",
+        let title = run.transitionStartedAt != nil ? "Start " + run.stage.rawValue : paused ? "Resume" : "Pause"
+        sessionAction(title, symbol: paused ? "play.fill" : "pause.fill",
                       fill: paused ? .green : run.stage.watchAccent) {
             local(paused ? .resume : .pause, run: run)
         }
-        if run.splits.count + 1 < stages {
+        if run.splits.count + 1 < stages, run.transitionStartedAt == nil {
             sessionAction("Next stage", symbol: "forward.end.fill", fill: .watchRaised,
                           ink: run.stage == .ice ? .watchHeat : .watchIce) {
                 local(.nextStage, run: run)
+            }.disabled(paused)
+            sessionAction("Start transition", symbol: "figure.walk", fill: .watchRaised, ink: .white) {
+                local(.beginTransition, run: run)
             }.disabled(paused)
         }
         VStack(alignment: .leading, spacing: 6) {
@@ -1183,6 +1340,11 @@ struct Dashboard: View {
         temperatureField(run.mode)
         sessionAction("Finish and save", symbol: "checkmark", fill: .watchRaised, ink: .green) {
             local(.finish, run: run)
+        }
+        if run.mode == .contrast {
+            sessionAction("Finish with warm rest", symbol: "sun.haze", fill: .watchRaised, ink: .watchHeat) {
+                local(.finishWarmRest, run: run)
+            }
         }
         if run.id.uuidString == localTimerID {
             sessionAction("Discard", symbol: "trash", fill: .watchRaised, ink: .red) { confirmingDiscard = true }
@@ -1495,42 +1657,7 @@ private struct RoutineForm: View {
     }
 }
 
-struct Community: Codable, Equatable {
-    struct Post: Codable, Identifiable, Equatable {
-        var id = UUID()
-        var author: String?
-        var mode: Mode
-        var duration: TimeInterval
-        var caption: String
-        var visibility: String?
-        var photo: Data?
-        var likes = 0
-        var liked = false
-        var comments: [String] = []
-    }
-
-    var username = "you"
-    var bio = ""
-    var avatar: Data?
-    var following: Set<String> = []
-    var posts = [
-        Post(author: "maya", mode: .sauna, duration: 900, caption: "A quiet start to Sunday.", likes: 8),
-        Post(author: "eli", mode: .ice, duration: 90, caption: "First dip with the swim club.", likes: 5),
-        Post(author: "maya", mode: .contrast, duration: 1200, caption: "Two rounds after a long hike.", likes: 12)
-    ]
-
-    static func read(_ account: String) -> Self {
-        guard let data = UserDefaults.standard.data(forKey: "community.v1." + account),
-              let value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
-        return value
-    }
-
-    func save(_ account: String) {
-        if let data = try? JSONEncoder().encode(self) {
-            UserDefaults.standard.set(data, forKey: "community.v1." + account)
-        }
-    }
-
+extension Community {
     func picture(size: CGFloat) -> some View {
         Group {
             if let avatar, let image = UIImage(data: avatar) {
@@ -1764,7 +1891,10 @@ extension Dashboard {
                     Text(journal.history.count == 1 ? "All time · 1 session" : "All time · \(journal.history.count) sessions")
                         .swEyebrow()
                 }
-                HealthPanel(unit: unit).id(unit)
+                if journal.current == nil && journal.handoff == nil {
+                    ReadinessCard(account: account)
+                    HealthPanel(unit: unit, history: journal.history).id(unit)
+                }
                 Section { ZoneSettingsLink() }.listRowBackground(Color.swSurface)
                 Section("History") { historyRows(journal.history) }
             }
@@ -1775,23 +1905,29 @@ extension Dashboard {
     }
 
     func sharing(_ item: Session) -> some View {
-        let posted = community.posts.contains { $0.id == item.id }
+        let post = store.community.posts.first { $0.id == item.id }
         let text = "SaunaWise · " + item.mode.rawValue + " · " + clock(item.saved)
         return Section("Share mode and duration") {
             ShareLink(item: text) { Label("Share recap…", systemImage: "square.and.arrow.up") }
-            Button(posted ? "View post" : "Share workout", systemImage: "person.2.fill") {
-                if posted { detail = nil; recap = nil; tab = .feed }
-                else { composePost = item }
-            }
-            .sheet(item: $composePost) { session in
-                WorkoutComposer(item: session) { caption, visibility, photo in
-                    community.posts.insert(.init(id: session.id, mode: session.mode, duration: session.saved,
-                        caption: caption, visibility: visibility, photo: photo), at: 0)
-                    composePost = nil
+            if post != nil {
+                Button("View post", systemImage: "person.2.fill") {
                     detail = nil
                     recap = nil
                     tab = .feed
                 }
+            }
+            if post?.visibility == nil {
+                Button("Share workout", systemImage: "square.and.pencil") { composePost = item }
+            }
+        }
+        .sheet(item: $composePost) { session in
+            WorkoutComposer(item: session) { caption, visibility, photo in
+                guard let saved = journal.history.first(where: { $0.id == session.id }) else { return }
+                store.community.share(saved, caption: caption, visibility: visibility, photo: photo)
+                composePost = nil
+                detail = nil
+                recap = nil
+                tab = .feed
             }
         }
         .listRowBackground(Color.swSurface)
@@ -1800,11 +1936,7 @@ extension Dashboard {
     var feed: some View {
         NavigationStack {
             List {
-                Text("Sample feed · Posts and interactions stay on this device.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                    .swCardRow()
-
-                ForEach($community.posts) { $post in
+                ForEach($store.community.posts) { $post in
                     Section {
                         VStack(alignment: .leading, spacing: 14) {
                             postHeader(post)
@@ -1818,6 +1950,7 @@ extension Dashboard {
                                     Text(post.mode.rawValue).font(.title3.bold())
                                 }
                             }
+                            FeedDetails(post: post)
                             if !post.caption.isEmpty { Text(post.caption) }
                             if let photo = post.photo, let image = UIImage(data: photo) {
                                 Image(uiImage: image).resizable().scaledToFit()
@@ -1833,6 +1966,14 @@ extension Dashboard {
                 }
             }
             .swList()
+            .overlay {
+                if store.community.posts.isEmpty {
+                    ContentUnavailableView("No workouts in your feed yet", systemImage: "figure.cooldown",
+                        description: Text(journal.history.isEmpty
+                            ? "Finish a session on iPhone or Apple Watch to post it here."
+                            : "Finish a session or share a workout again from History in Insights."))
+                }
+            }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Feed")
             .toolbar { dashboardToolbar }
@@ -1841,48 +1982,25 @@ extension Dashboard {
 
     private func postHeader(_ post: Community.Post) -> some View {
         HStack(spacing: 10) {
-            if let author = post.author {
-                Text(author.prefix(1).uppercased()).font(.headline)
-                    .frame(width: 40, height: 40)
-                    .background(.white.opacity(0.09), in: Circle())
-                    .accessibilityHidden(true)
-            } else {
-                community.picture(size: 40).accessibilityHidden(true)
-            }
+            store.community.picture(size: 40).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("@" + (post.author ?? community.username)).font(.headline)
-                if let visibility = post.visibility {
-                    Text(visibility == "public" ? "Public preview" : "Followers preview")
-                        .font(.caption).foregroundStyle(.secondary)
+                Text(store.community.username == "you" ? "You" : "@" + store.community.username).font(.headline)
+                if let date = post.date {
+                    Text(date.formatted(date: .abbreviated, time: .shortened))
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 0)
-            if let author = post.author {
-                let followed = community.following.contains(author)
-                Button(followed ? "Following" : "Follow") {
-                    if followed { community.following.remove(author) }
-                    else { community.following.insert(author) }
+            Menu {
+                Button("Delete post", systemImage: "trash", role: .destructive) {
+                    store.community.delete(post.id)
                 }
-                .font(.subheadline.bold())
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .tint(followed ? Color.secondary : .swHeat)
-            } else {
-                Menu {
-                    Button("Delete post", systemImage: "trash", role: .destructive) {
-                        community.posts.removeAll { $0.id == post.id }
-                    }
-                } label: {
-                    Label("Post options", systemImage: "ellipsis")
-                        .labelStyle(.iconOnly).frame(width: 44, height: 44)
-                }
-                .foregroundStyle(.secondary)
+            } label: {
+                Label("Post options", systemImage: "ellipsis")
+                    .labelStyle(.iconOnly).frame(width: 44, height: 44)
             }
+            .foregroundStyle(.secondary)
         }
-    }
-
-    private var localPostCount: Int {
-        community.posts.filter { $0.author == nil }.count
     }
 
     private var notifications: some View {
@@ -1901,8 +2019,7 @@ extension Dashboard {
                     .swCardRow()
                 }
                 Section {
-                    LabeledContent("Posts shared locally", value: localPostCount, format: .number)
-                    LabeledContent("Following", value: community.following.count, format: .number)
+                    LabeledContent("Posts on this device", value: store.community.posts.count, format: .number)
                 }
                 .monospacedDigit()
                 .listRowBackground(Color.swSurface)
@@ -1921,10 +2038,10 @@ extension Dashboard {
                 Section("Local profile") {
                     VStack(alignment: .leading, spacing: 16) {
                         HStack(spacing: 14) {
-                            community.picture(size: 64).accessibilityHidden(true)
-                            Text("@" + community.username).font(.title2.bold())
+                            store.community.picture(size: 64).accessibilityHidden(true)
+                            Text("@" + store.community.username).font(.title2.bold())
                         }
-                        if !community.bio.isEmpty { Text(community.bio).foregroundStyle(.secondary) }
+                        if !store.community.bio.isEmpty { Text(store.community.bio).foregroundStyle(.secondary) }
                         Divider()
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 12) { profileStats }
@@ -1947,7 +2064,7 @@ extension Dashboard {
             .toolbar { Button("Done") { profileOpen = false } }
             .sheet(isPresented: $editing) {
                 NavigationStack {
-                    ProfileEditor(community: $community)
+                    ProfileEditor(community: $store.community)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
                                 Button("Cancel") { editing = false }
@@ -1961,8 +2078,7 @@ extension Dashboard {
 
     @ViewBuilder private var profileStats: some View {
         SWStat(name: "Sessions", value: journal.history.count)
-        SWStat(name: "Posts", value: localPostCount)
-        SWStat(name: "Following", value: community.following.count)
+        SWStat(name: "Posts", value: store.community.posts.count)
     }
 
     private var profileSettings: some View {
@@ -2002,6 +2118,21 @@ extension Dashboard {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { configuring = false } }
+        }
+    }
+}
+
+private struct FeedDetails: View {
+    let post: Community.Post
+    @EnvironmentObject private var recaps: RecapResults
+
+    var body: some View {
+        let measured = recaps.measuredAverages[post.id]
+        let average = measured.map { "Avg \($0) bpm" } ?? post.manualAverageBPM.map { "Manual avg \($0) bpm" }
+        let reading = post.temperature.map { post.mode == .contrast ? "Heat \($0)" : $0 }
+        let details = [post.venueName, reading, average].compactMap { $0 }.joined(separator: " · ")
+        if !details.isEmpty {
+            Text(details).font(.subheadline).foregroundStyle(.secondary).privacySensitive()
         }
     }
 }

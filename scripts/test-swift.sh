@@ -4,8 +4,8 @@ set -eu
 cd "$(dirname "$0")/.."
 suite=${1:-all}
 case "$suite" in
-    all|auth|health|transfer|handoff|ai) ;;
-    *) echo 'Usage: sh scripts/test-swift.sh [all|auth|health|transfer|handoff|ai]' >&2; exit 2 ;;
+    all|auth|health|thermal|transfer|handoff|feed|ai) ;;
+    *) echo 'Usage: sh scripts/test-swift.sh [all|auth|health|thermal|transfer|handoff|feed|ai]' >&2; exit 2 ;;
 esac
 if [ "$#" -gt 1 ]; then echo "Unexpected arguments" >&2; exit 2; fi
 
@@ -24,17 +24,27 @@ compile() {
         -module-cache-path "$work/modules" "$@" -o "$work/check"
 }
 if [ "$suite" = all ] || [ "$suite" = health ]; then
-    compile Apple/Health.swift Apple/ZoneViews.swift Apple/Session.swift Apple/WatchPulse.swift tests/health-zones.swift
+    compile Apple/Health.swift Apple/ZoneViews.swift Apple/Session.swift Apple/ThermalMetrics.swift Apple/WatchPulse.swift tests/health-zones.swift
+    "$work/check"
+fi
+if [ "$suite" = all ] || [ "$suite" = thermal ]; then
+    compile Apple/Session.swift Apple/ThermalMetrics.swift Apple/TimerHandoff.swift Apple/ThermalViews.swift tests/thermal-metrics.swift
+    "$work/check"
+    compile Apple/Session.swift Apple/ThermalMetrics.swift Apple/Health.swift Apple/ZoneViews.swift Apple/WatchPulse.swift tests/thermal-health.swift
     "$work/check"
 fi
 if [ "$suite" = all ] || [ "$suite" = transfer ]; then
-    compile Apple/Session.swift tests/transfer.swift
+    compile Apple/Session.swift Apple/ThermalMetrics.swift tests/transfer.swift
     "$work/check"
-    compile Apple/Session.swift tests/watch-import.swift
+    compile Apple/Session.swift Apple/ThermalMetrics.swift tests/watch-import.swift
     "$work/check"
 fi
 if [ "$suite" = all ] || [ "$suite" = handoff ]; then
-    compile Apple/Session.swift Apple/TimerHandoff.swift tests/timer-handoff.swift
+    compile Apple/Session.swift Apple/ThermalMetrics.swift Apple/TimerHandoff.swift tests/timer-handoff.swift
+    "$work/check"
+fi
+if [ "$suite" = all ] || [ "$suite" = feed ]; then
+    compile Apple/Session.swift Apple/ThermalMetrics.swift Apple/TimerHandoff.swift tests/feed.swift
     "$work/check"
 fi
 if [ "$suite" = all ] || [ "$suite" = auth ]; then
@@ -44,6 +54,6 @@ if [ "$suite" = all ] || [ "$suite" = auth ]; then
     "$work/check"
 fi
 if [ "$suite" = all ] || [ "$suite" = ai ]; then
-    compile Apple/Session.swift Apple/Recap.swift Apple/CloudSummary.swift Apple/Health.swift tests/ai.swift tests/summary-request.swift
+    compile Apple/Session.swift Apple/ThermalMetrics.swift Apple/Recap.swift Apple/CloudSummary.swift Apple/Health.swift tests/ai.swift tests/summary-request.swift
     "$work/check"
 fi

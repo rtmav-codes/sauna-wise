@@ -14,18 +14,19 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     GENERATE_INFOPLIST_FILE: YES
     INFOPLIST_KEY_CFBundleDisplayName: SaunaWise
-    INFOPLIST_KEY_NSHealthShareUsageDescription: View your latest heart rate, heart rate variability, cardio fitness and sleeping wrist temperature in SaunaWise.
+    INFOPLIST_KEY_NSHealthShareUsageDescription: Show heart rate during sessions and recovery trends outside sessions using heart rate variability, resting pulse, sleep, cardio fitness and changes in sleeping wrist temperature.
     CODE_SIGN_ENTITLEMENTS: SaunaWise.entitlements
 targets:
   SaunaWise:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
+    # Includes shared ThermalMetrics.swift and platform-specific ThermalViews.swift.
     sources: [Apple]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: codes.rtmav.SaunaWise
-        INFOPLIST_KEY_NSHealthShareUsageDescription: Show your heart rate during sessions and in charts. For automatic recaps, SaunaWise sends session timing and selected heart rate and zone data to OpenAI. Insights can also show heart rate variability, cardio fitness and sleeping wrist temperature.
+        INFOPLIST_KEY_NSHealthShareUsageDescription: Show live heart rate and recovery trends using sleep, heart rate variability, resting pulse and cardio fitness. For each AI summary, SaunaWise sends timing, heart rate, zones, breathing rate, recent workout category and timing, and relative changes in sleeping wrist temperature when available.
         INFOPLIST_FILE: SaunaWise-Info.plist
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -42,6 +43,7 @@ targets:
     type: application
     platform: watchOS
     deploymentTarget: "10.0"
+    # Includes shared ThermalMetrics.swift and platform-specific ThermalViews.swift.
     sources: [Apple]
     info:
       path: SaunaWiseWatch-Info.plist

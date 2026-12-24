@@ -19,7 +19,66 @@ private final class SummaryStub: URLProtocol {
     }
 }
 
+private func checkThermalSummary() throws {
+    let start = Date(timeIntervalSinceReferenceDate: 10_000)
+    var record = Session(date: start, mode: .contrast, temperature: "185°F", humidityPct: 15,
+                         venueName: "private venue", manualAverageBPM: 99, thermalComfort: 4, moodTag: "private mood")
+    precondition(record.setContrastRounds([1060, 140], lags: [72], ending: .warmRest))
+    record.intervals = record.manualIntervals
+    let analysis = RecapAnalysis(record: record, history: [], format: RecapTests.clock)
+    func reading(_ at: Date, bpm: Double) -> PulseReading {
+        PulseReading(id: UUID(), sourceID: "private source", sourceName: "private watch", start: at,
+                     end: at, bpm: bpm, count: 1, userEntered: false)!
+    }
+    let end = record.exposureEnd
+    let samples = [reading(start, bpm: 80), reading(start + 60, bpm: 150), reading(end - 1, bpm: 100),
+                   reading(end + 589, bpm: 98), reading(end + 1794, bpm: 81)]
+    let workout = PostWorkoutContext(workoutType: .traditionalStrengthTraining, workoutEnd: start - 5400,
+                                     sessionStart: start, mode: .contrast)
+    let pulse = RecapPulse(record: record, readings: samples, cutoffs: nil, postWorkout: workout,
+                           respiration: [(start, 18.5)], skinTemperatureDeltaC: -0.2)
+    let readiness = NextDayReadiness(date: end + 86_400, sleepQuality: 5, soreness: 2, moodEnergy: 3)
+    let input = SummaryRequest(analysis, record: record, pulse: pulse, readiness: readiness)
+    let data = try input.encoded()
+    let body = try JSONSerialization.jsonObject(with: data) as! NSDictionary
+    let model = record.thermalMetrics(averageBPM: 110)
+    let metrics: [String: Any] = [
+        "humidityPct": 15, "strainIndex": model.strainIndex, "strainLabel": model.strainLabel,
+        "estimatedFluidML": model.fluidML, "electrolyteTier": model.electrolyteTier.rawValue,
+        "workoutCategory": "traditional_strength", "minutesSinceWorkout": 90, "hypertrophyAlert": 1,
+        "transitionLagSeconds": 72, "endingModality": "warm_rest", "respiratoryRate": 18.5,
+        "skinTemperatureDeltaC": -0.2, "thermalComfort": 4, "sleepQuality": 5, "soreness": 2, "moodEnergy": 3
+    ]
+    let recovery = ["peakBPM": 150, "tenMinuteBPM": 98, "tenMinuteSeconds": 589,
+                    "thirtyMinuteBPM": 81, "thirtyMinuteSeconds": 1794, "dropBPM": 69]
+    precondition(body.count == 5 && body["metrics"] as? NSDictionary == metrics as NSDictionary)
+    precondition(body["recovery"] as? NSDictionary == recovery as NSDictionary)
+    precondition(!String(decoding: data, as: UTF8.self).contains("private"))
+    precondition(input != SummaryRequest(analysis, record: record, pulse: pulse))
+    record.venueName = "changed private venue"
+    record.moodTag = nil
+    precondition(input == SummaryRequest(analysis, record: record, pulse: pulse, readiness: readiness))
+    record.thermalComfort = 3
+    precondition(input != SummaryRequest(analysis, record: record, pulse: pulse, readiness: readiness))
+    let fallback = SummaryRequest(analysis, record: record, pulse: .empty)
+    let manual = try JSONSerialization.jsonObject(with: fallback.encoded()) as! NSDictionary
+    let fallbackMetrics = manual["metrics"] as! NSDictionary
+    precondition(manual["heartRate"] == nil && manual["recovery"] == nil)
+    precondition(fallbackMetrics["manualAverageBPM"] as? Int == 99 && fallbackMetrics["moodEnergy"] == nil)
+    let text = """
+    Session overview
+    Your contrast session lasted 20:00. Your manual average was 99 BPM.
+
+    Recovery
+    Without a continuous trace or a post-session reading, there is no way to estimate a cooldown drop.
+    """
+    precondition(fallback.validated(text) == text)
+    precondition(fallback.validated(text.replacingOccurrences(of: "99", with: "98")) == nil)
+    print("Passed thermal summary fields, measured and manual pulse selection, privacy and cache invalidation")
+}
+
 func checkSummaryRequests(_ input: SummaryRequest, detailed: SummaryRequest, response: String) async throws {
+    try checkThermalSummary()
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [SummaryStub.self]
     let session = URLSession(configuration: config)

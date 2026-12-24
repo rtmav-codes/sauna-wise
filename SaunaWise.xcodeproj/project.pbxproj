@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		080C07A153D608B8034EAFD3 /* SaunaWiseWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 3E2885CBA9737BBDCFE7CD96 /* SaunaWiseWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		103E3357FDC9CD0867960A52 /* Recap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B4613EBE296A6549372E044 /* Recap.swift */; };
+		11A9494A9CAD11D451C9B4FA /* ThermalMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91EF545345D0FC459D4A60D8 /* ThermalMetrics.swift */; };
 		1F11666038BB9B0C458BFC0B /* SummaryPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DF0F49E524525C9024E5BF0 /* SummaryPanel.swift */; };
 		2951D62B29017CC51E89F380 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B180F3FA53EE668342A66291 /* Assets.xcassets */; };
 		2F73179C2C2A412165933EF0 /* WatchSessionDial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D7649D5336EA6693F811419 /* WatchSessionDial.swift */; };
@@ -35,13 +36,17 @@
 		A2343CEEBB241D6F290FB48B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AE33A5289CE8754F16749C78 /* PrivacyInfo.xcprivacy */; };
 		A4097E82BF229FAC679359F6 /* Recap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B4613EBE296A6549372E044 /* Recap.swift */; };
 		AFF124C6A4E2FC0AAC2AEF84 /* WatchPulse.swift in Sources */ = {isa = PBXBuildFile; fileRef = B751062CA5B820E737E8E58C /* WatchPulse.swift */; };
+		B11F1CEF2E587D0FDB13568D /* ThermalFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E476CA62E44EF46EF6CD9BF7 /* ThermalFlowTests.swift */; };
+		B8E8A016FF3FCC2C2AD0B716 /* ThermalMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91EF545345D0FC459D4A60D8 /* ThermalMetrics.swift */; };
 		BDDF4199642A2FBBCD76EB0E /* WatchHeartRateChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5B7F08140957D05DF13C41E /* WatchHeartRateChart.swift */; };
 		C805EB42FEE69C3417D06E61 /* WatchWorkout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D7B82BE7B0CF602EF0F8C1B /* WatchWorkout.swift */; };
 		D018C3A3D6EA11FFC5C8D81D /* ZoneViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE7D7969CE2B64AE6D0A514 /* ZoneViews.swift */; };
+		D588A21A7DE088B70F510DCD /* ThermalViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC2DD78899141FA47426E97B /* ThermalViews.swift */; };
 		DB4D1225C0E0EB09BFDC56B4 /* TimerHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D724DBA236C0C7BE25FFE0A /* TimerHandoff.swift */; };
 		E6E9436BBF46385FAF13DC85 /* WatchWorkout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D7B82BE7B0CF602EF0F8C1B /* WatchWorkout.swift */; };
 		EF4CF29626B237AB62154F11 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B180F3FA53EE668342A66291 /* Assets.xcassets */; };
 		EFC428E8199B06A2C6673181 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6526F394585DC1110462643F /* Session.swift */; };
+		F26F14D8C05359B9078EBE44 /* ThermalViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC2DD78899141FA47426E97B /* ThermalViews.swift */; };
 		FDD091E753DC95F20AE26586 /* SummaryPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DF0F49E524525C9024E5BF0 /* SummaryPanel.swift */; };
 /* End PBXBuildFile section */
 
@@ -90,6 +95,7 @@
 		6487257E10913BD536803A2C /* SaunaWise.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaunaWise.swift; sourceTree = "<group>"; };
 		6526F394585DC1110462643F /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
 		8B4613EBE296A6549372E044 /* Recap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recap.swift; sourceTree = "<group>"; };
+		91EF545345D0FC459D4A60D8 /* ThermalMetrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThermalMetrics.swift; sourceTree = "<group>"; };
 		A5B7F08140957D05DF13C41E /* WatchHeartRateChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchHeartRateChart.swift; sourceTree = "<group>"; };
 		A5D1EC4AE6E36C4D7E052E76 /* RecapAndZoneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecapAndZoneTests.swift; sourceTree = "<group>"; };
 		AE33A5289CE8754F16749C78 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -97,7 +103,9 @@
 		B751062CA5B820E737E8E58C /* WatchPulse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchPulse.swift; sourceTree = "<group>"; };
 		BD3383E6888B235F995AE776 /* SaunaWise.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SaunaWise.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D859F9D18EC319E35E8FB322 /* AuthSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthSession.swift; sourceTree = "<group>"; };
+		E476CA62E44EF46EF6CD9BF7 /* ThermalFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThermalFlowTests.swift; sourceTree = "<group>"; };
 		E8B5B472FBD9EEEE9F382354 /* SaunaWiseUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SaunaWiseUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		EC2DD78899141FA47426E97B /* ThermalViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThermalViews.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -114,6 +122,7 @@
 			isa = PBXGroup;
 			children = (
 				A5D1EC4AE6E36C4D7E052E76 /* RecapAndZoneTests.swift */,
+				E476CA62E44EF46EF6CD9BF7 /* ThermalFlowTests.swift */,
 			);
 			name = iOS;
 			path = tests/iOS;
@@ -131,6 +140,8 @@
 				6487257E10913BD536803A2C /* SaunaWise.swift */,
 				6526F394585DC1110462643F /* Session.swift */,
 				1DF0F49E524525C9024E5BF0 /* SummaryPanel.swift */,
+				91EF545345D0FC459D4A60D8 /* ThermalMetrics.swift */,
+				EC2DD78899141FA47426E97B /* ThermalViews.swift */,
 				3D724DBA236C0C7BE25FFE0A /* TimerHandoff.swift */,
 				A5B7F08140957D05DF13C41E /* WatchHeartRateChart.swift */,
 				B751062CA5B820E737E8E58C /* WatchPulse.swift */,
@@ -305,6 +316,8 @@
 				55343966F2A8A8E5C210AF72 /* SaunaWise.swift in Sources */,
 				6CF38F7DAC67AE43D7DF7761 /* Session.swift in Sources */,
 				1F11666038BB9B0C458BFC0B /* SummaryPanel.swift in Sources */,
+				11A9494A9CAD11D451C9B4FA /* ThermalMetrics.swift in Sources */,
+				D588A21A7DE088B70F510DCD /* ThermalViews.swift in Sources */,
 				DB4D1225C0E0EB09BFDC56B4 /* TimerHandoff.swift in Sources */,
 				8746A0B92F7956AE6D443700 /* WatchHeartRateChart.swift in Sources */,
 				8B0AA0C30099DD2D6095FA78 /* WatchPulse.swift in Sources */,
@@ -321,6 +334,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				41355CDBA7A984C27222423B /* RecapAndZoneTests.swift in Sources */,
+				B11F1CEF2E587D0FDB13568D /* ThermalFlowTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -335,6 +349,8 @@
 				3176E1AAF5F6D45332D97236 /* SaunaWise.swift in Sources */,
 				EFC428E8199B06A2C6673181 /* Session.swift in Sources */,
 				FDD091E753DC95F20AE26586 /* SummaryPanel.swift in Sources */,
+				B8E8A016FF3FCC2C2AD0B716 /* ThermalMetrics.swift in Sources */,
+				F26F14D8C05359B9078EBE44 /* ThermalViews.swift in Sources */,
 				56DACADB089EDE3183A0E2E7 /* TimerHandoff.swift in Sources */,
 				BDDF4199642A2FBBCD76EB0E /* WatchHeartRateChart.swift in Sources */,
 				AFF124C6A4E2FC0AAC2AEF84 /* WatchPulse.swift in Sources */,
@@ -450,7 +466,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = SaunaWise;
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "View your latest heart rate, heart rate variability, cardio fitness and sleeping wrist temperature in SaunaWise.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Show heart rate during sessions and recovery trends outside sessions using heart rate variability, resting pulse, sleep, cardio fitness and changes in sleeping wrist temperature.";
 				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
@@ -468,7 +484,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = "SaunaWise-Info.plist";
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "Show your heart rate during sessions and in charts. For automatic recaps, SaunaWise sends session timing and selected heart rate and zone data to OpenAI. Insights can also show heart rate variability, cardio fitness and sleeping wrist temperature.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Show live heart rate and recovery trends using sleep, heart rate variability, resting pulse and cardio fitness. For each AI summary, SaunaWise sends timing, heart rate, zones, breathing rate, recent workout category and timing, and relative changes in sleeping wrist temperature when available.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -488,7 +504,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = "SaunaWise-Info.plist";
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "Show your heart rate during sessions and in charts. For automatic recaps, SaunaWise sends session timing and selected heart rate and zone data to OpenAI. Insights can also show heart rate variability, cardio fitness and sleeping wrist temperature.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Show live heart rate and recovery trends using sleep, heart rate variability, resting pulse and cardio fitness. For each AI summary, SaunaWise sends timing, heart rate, zones, breathing rate, recent workout category and timing, and relative changes in sleeping wrist temperature when available.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -623,7 +639,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = SaunaWise;
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "View your latest heart rate, heart rate variability, cardio fitness and sleeping wrist temperature in SaunaWise.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Show heart rate during sessions and recovery trends outside sessions using heart rate variability, resting pulse, sleep, cardio fitness and changes in sleeping wrist temperature.";
 				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
@@ -641,7 +657,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = "SaunaWise-Info.plist";
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "Show your heart rate during sessions and in charts. For automatic recaps, SaunaWise sends session timing and selected heart rate and zone data to OpenAI. Insights can also show heart rate variability, cardio fitness and sleeping wrist temperature.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Show live heart rate and recovery trends using sleep, heart rate variability, resting pulse and cardio fitness. For each AI summary, SaunaWise sends timing, heart rate, zones, breathing rate, recent workout category and timing, and relative changes in sleeping wrist temperature when available.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -704,7 +720,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = SaunaWise;
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "View your latest heart rate, heart rate variability, cardio fitness and sleeping wrist temperature in SaunaWise.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Show heart rate during sessions and recovery trends outside sessions using heart rate variability, resting pulse, sleep, cardio fitness and changes in sleeping wrist temperature.";
 				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;

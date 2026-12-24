@@ -12,6 +12,9 @@ struct RecapSnapshot {
 @MainActor
 final class RecapResults: ObservableObject {
     @Published var current: RecapSnapshot?
+    // Keep measured averages available to this account's Feed while switching
+    // recaps. Apple Health readings never enter the persisted Community.
+    @Published var measuredAverages: [UUID: Int] = [:]
     @Published var retry = 0
 
     func snapshot(for id: UUID) -> RecapSnapshot? {
@@ -32,9 +35,9 @@ struct RecapPreloader: ViewModifier {
     @StateObject private var results = RecapResults()
 
     private struct Load: Equatable {
-        let visible: UUID?
+        let target: Session?
         let inserted: UUID?
-        let nextStart: Date?
+        let readiness: NextDayReadiness?
         let revision: Int
         let cutoffs: [String]?
         let retry: Int
@@ -43,15 +46,19 @@ struct RecapPreloader: ViewModifier {
 
     func body(content: Content) -> some View {
         let active = enabled && phase == .active && !store.loadFailed
-        let target = visible ?? store.latestInsertion
-        let nextStart = store.journal.current?.date ?? store.journal.handoff?.snapshot?.date
-        let load = active ? Load(visible: visible?.id, inserted: store.latestInsertion?.id,
-                                 nextStart: nextStart, revision: settings.recapRevision, cutoffs: settings.cutoffs?.fields,
+            && store.journal.current == nil && store.journal.handoff == nil
+        // Look up the saved row again after a comfort tap or a manual edit.
+        let id = visible?.id ?? store.latestInsertion?.id
+        let target = store.journal.history.first { $0.id == id }
+        let thermal = ThermalStore(account: account)
+        let load = active ? Load(target: target, inserted: store.latestInsertion?.id,
+                                 readiness: target.flatMap { thermal.readiness(after: $0) },
+                                 revision: settings.recapRevision, cutoffs: settings.cutoffs?.fields,
                                  retry: results.retry, token: token) : nil
         let observe = active && settings.requestedHealth ? target : nil
         content
             .environmentObject(results)
-            .task(id: observe?.id) {
+            .task(id: observe?.intervals) {
                 if let observe { await settings.observeRecapPulse(record: observe) }
             }
             .task(id: load) {
@@ -60,10 +67,12 @@ struct RecapPreloader: ViewModifier {
                 let pending = history.filter { store.pendingRecaps.contains($0.id) && $0.id != target.id }
                 for record in [target] + pending {
                     guard !Task.isCancelled else { return }
-                    let pulse = await settings.recapPulse(record: record, history: history, nextStart: nextStart)
+                    let pulse = await settings.recapPulse(record: record, history: history, nextStart: nil)
                     guard !Task.isCancelled else { return }
+                    results.measuredAverages[record.id] = pulse.heartRate?.averageBPM
                     let analysis = RecapAnalysis(record: record, history: history, format: clock)
-                    let input = SummaryRequest(analysis, heartRate: pulse.heartRate)
+                    let input = SummaryRequest(analysis, record: record, pulse: pulse,
+                                               readiness: thermal.readiness(after: record))
                     var snapshot = RecapSnapshot(id: record.id, pulse: pulse, input: input)
                     // Keep the summary visible during a refresh even if the
                     // full-resolution chart changed between selected points.
@@ -90,7 +99,7 @@ struct RecapPreloader: ViewModifier {
 }
 
 struct SummaryPanel: View {
-    static let disclosure = "For automatic recaps, SaunaWise sends session timing and available heart rate trends and zones to generate an AI summary. Your name, age and weight stay out of the request."
+    static let disclosure = "For each AI summary, SaunaWise sends session timing, heart rate and zones, recovery, breathing, relative skin temperature change, workout timing and type, thermal estimates and check-in scores when available. Names, notes and mood tags stay private."
 
     let analysis: RecapAnalysis
     let snapshot: RecapSnapshot?
@@ -128,7 +137,7 @@ struct SummaryPanel: View {
                 }
             }
         } header: {
-            Text(snapshot?.text == nil ? "Session analysis" : "AI summary").swEyebrow()
+            Text("AI summary").swEyebrow()
         } footer: {
             Text(Self.disclosure).font(.caption).foregroundStyle(.secondary)
         }

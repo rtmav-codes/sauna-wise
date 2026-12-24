@@ -65,6 +65,7 @@ struct Recap: View {
     let done: () -> Void
     #if os(iOS)
     @EnvironmentObject private var recaps: RecapResults
+    @EnvironmentObject private var store: JournalStore
     #endif
 
     var body: some View {
@@ -95,34 +96,33 @@ struct Recap: View {
             Text("Session complete").swEyebrow()
         }
         let snapshot = recaps.snapshot(for: record.id)
+        let tracking = store.journal.current != nil || store.journal.handoff != nil
+        if let workout = snapshot?.pulse.postWorkout {
+            WorkoutTimingCard(context: workout)
+        }
         Section {
             if let snapshot {
                 RecapPulseView(pulse: snapshot.pulse)
                     .privacySensitive()
+            } else if tracking {
+                Text("Health readings and AI summary will refresh after your timer ends.")
+                    .font(.footnote).foregroundStyle(.secondary)
             } else {
                 ProgressView("Loading heart rate…").tint(Color.swHeat)
+            }
+            if snapshot?.pulse.heartRate == nil {
+                ManualHeartRate(record: record).id(record.id)
             }
         } header: {
             Text("Heart rate").swEyebrow()
         }
         .listRowBackground(Color.swSurface)
-        SummaryPanel(analysis: analysis, snapshot: snapshot) { recaps.retry += 1 }
-        if !record.splits.isEmpty {
-            Section("Stages") {
-                ForEach(record.splits.indices, id: \.self) { index in
-                    let start = index == 0 ? 0 : record.splits[index - 1]
-                    let mode: Mode = index.isMultiple(of: 2) ? .sauna : .ice
-                    LabeledContent {
-                        Text(clock(record.splits[index] - start))
-                            .font(.headline.monospacedDigit()).foregroundStyle(.primary)
-                    } label: {
-                        Label("\(index + 1) · \(mode.rawValue)", systemImage: mode.icon)
-                            .foregroundStyle(mode.color)
-                    }
-                }
-            }
-            .listRowBackground(Color.swSurface)
+        ComfortCard(record: record)
+        if !tracking {
+            SummaryPanel(analysis: analysis, snapshot: snapshot) { recaps.retry += 1 }
         }
+        ExposureCards(record: record, pulse: snapshot?.pulse)
+        if record.mode == .contrast { ContrastRecap(record: record) }
         Section {
             Button("Return to main menu", action: done)
                 .buttonStyle(SWPrimaryButtonStyle())
@@ -409,6 +409,256 @@ struct WorkoutComposer: View {
         else { return nil }
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
         return CGImageDestinationFinalize(destination) ? output as Data : nil
+    }
+}
+#endif
+
+#if os(iOS)
+private extension JournalStore {
+    // Merge edits into the current journal, including Watch imports that
+    // arrived while the detail sheet was open.
+    func edit(_ id: UUID, change: (inout Session) -> Void) -> Bool {
+        var updated = journal
+        guard let index = updated.history.firstIndex(where: { $0.id == id }) else { return false }
+        change(&updated.history[index])
+        updated.history.sort { $0.date > $1.date }
+        return save(updated)
+    }
+}
+
+private struct ManualHeartRate: View {
+    let record: Session
+    @EnvironmentObject private var store: JournalStore
+    @State private var value = ""
+    @State private var failed = false
+
+    var body: some View {
+        DisclosureGroup(record.manualAverageBPM.map { "Manual average · \($0) bpm" } ?? "Add manual heart rate") {
+            HStack {
+                TextField("Average bpm", text: $value).keyboardType(.numberPad)
+                Button("Save") {
+                    failed = !store.edit(record.id) { $0.manualAverageBPM = Int(value) }
+                }
+                .disabled(!value.isEmpty && !(20...250).contains(Int(value) ?? 0))
+                .buttonStyle(.borderless)
+            }
+            Text("Used for estimates until Apple Health readings arrive. Enter 20–250 bpm or clear to remove.")
+                .font(.caption).foregroundStyle(.secondary)
+            if failed { Text("Couldn’t save heart rate. Try again.").foregroundStyle(.orange) }
+        }
+        .font(.footnote)
+        .onAppear { value = record.manualAverageBPM.map(String.init) ?? "" }
+        .privacySensitive()
+    }
+}
+
+private struct ComfortCard: View {
+    let record: Session
+    @EnvironmentObject private var store: JournalStore
+    @State private var failed = false
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 4) {
+                    ForEach(ThermalComfort.allCases, id: \.rawValue) { score in
+                        let selected = score.rawValue == record.thermalComfort
+                        Button {
+                            failed = !store.edit(record.id) { $0.thermalComfort = score.rawValue }
+                        } label: {
+                            VStack(spacing: 6) {
+                                Text("\(score.rawValue)").font(.headline)
+                                    .foregroundStyle(selected ? Color.black : Color.primary)
+                                    .frame(width: 42, height: 42)
+                                    .background(selected ? Color.swHeat : Color.swRaised, in: Circle())
+                                Text(score.label).font(.caption2.weight(.medium))
+                                    .lineLimit(1).minimumScaleFactor(0.7)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                Divider()
+                Picker("Mood", selection: Binding(get: { record.moodTag ?? "" }, set: { tag in
+                    failed = !store.edit(record.id) { $0.moodTag = tag.isEmpty ? nil : tag }
+                })) {
+                    Text("Optional").tag("")
+                    ForEach(["Calm", "Energized", "Stressed", "Drained"], id: \.self) { Text($0) }
+                }
+                .pickerStyle(.menu)
+                if failed { Text("Couldn’t save check-in. Try again.").font(.caption).foregroundStyle(.orange) }
+            }
+            .swCard().privacySensitive().swCardRow()
+        } header: { Text("Thermal comfort").swEyebrow() }
+    }
+}
+
+private struct WorkoutTimingCard: View {
+    let context: PostWorkoutContext
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Label(context.triggersHypertrophyAlert ? "Hypertrophy alert" : "Recent workout", systemImage: "dumbbell.fill")
+                    .font(.headline).foregroundStyle(Color.swHeat)
+                Text("\(context.workoutType.label) · \(context.minutesSinceWorkout) min before this session")
+                    .font(.subheadline.bold().monospacedDigit())
+                if context.triggersHypertrophyAlert {
+                    Text("If you lifted, regular cold immersion soon afterward may reduce muscle growth and strength gains. Consider separating cold sessions from strength training.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .swCard().privacySensitive().swCardRow()
+        }
+    }
+}
+
+private struct ExposureCards: View {
+    let record: Session
+    let pulse: RecapPulse?
+    @EnvironmentObject private var settings: PulseSettings
+
+    var body: some View {
+        let estimate = record.thermalMetrics(averageBPM: pulse?.heartRate?.averageBPM)
+        Section {
+            metric("Environmental strain", icon: "thermometer.medium",
+                   value: "\(estimate.strainIndex) · \(estimate.strainLabel.capitalized)", color: record.mode.color) {
+                Text(environment).font(.subheadline.bold())
+                if record.mode == .steam || (record.mode != .ice && record.effectiveHumidityPct >= 60) {
+                    Text("High humidity slows sweat evaporation and can increase strain, even at lower temperatures.")
+                }
+                if record.mode == .contrast && record.splits.isEmpty {
+                    Text("No stages recorded. Estimates assume equal heat and cold exposure.")
+                }
+                Text(pulse?.heartRate == nil && record.manualAverageBPM == nil
+                     ? "Estimated from time and conditions without a heart rate adjustment."
+                     : "Estimated from exposure time, conditions and average heart rate.")
+            }
+            metric("Fluid & electrolytes", icon: "drop.fill",
+                   value: String(format: "%d mL · %.1f fl oz", estimate.fluidML, estimate.fluidOz), color: Mode.ice.color) {
+                if record.mode != .ice {
+                    Text("\(estimate.electrolyteTier.rawValue.capitalized) replacement")
+                        .font(.subheadline.bold())
+                    Text(record.mode == .steam
+                         ? "This estimate assumes less fluid loss in steam than in dry heat."
+                         : "This estimate assumes greater sweat loss in dry heat than in steam.")
+                }
+                Text(estimate.electrolyteTier.guidance)
+                Text("Sweat loss varies. This estimate is for comparison only.")
+            }
+            if let breathing = pulse?.respiratoryRate {
+                metric("Respiratory rate", icon: "lungs.fill",
+                       value: String(format: "%.1f breaths/min", breathing), color: .mint) {
+                    Text(pulse?.respiratoryWindowLabel ?? "Around this session")
+                    if record.mode == .ice || record.mode == .contrast {
+                        Text("Cold entry can briefly speed breathing. An average can miss this change.")
+                    }
+                }
+            }
+            if let change = pulse?.skinTemperatureDeltaC {
+                let fahrenheit = settings.temperatureUnit == "F"
+                let delta = String(format: "%+.1f°%@", change * (fahrenheit ? 1.8 : 1), fahrenheit ? "F" : "C")
+                metric("Sleeping skin temperature", icon: "moon.stars.fill",
+                       value: delta + " vs baseline", color: .mint) {
+                    Text("Relative change at the wrist during sleep before this session compared with prior nights.")
+                }
+            }
+        } header: { Text("Thermal exposure").swEyebrow() }
+    }
+
+    private var environment: String {
+        var parts = [String]()
+        if let name = record.venueName, !name.isEmpty { parts.append(name) }
+        if record.mode == .contrast { parts.append("Heat stages") }
+        let fahrenheit = settings.temperatureUnit == "F"
+        let c = record.mode.defaultTemperatureCelsius
+        let fallback = String(format: "%.0f°%@ assumed", fahrenheit ? c * 1.8 + 32 : c, fahrenheit ? "F" : "C")
+        parts.append(record.temperatureCelsius == nil ? fallback : record.temperature)
+        let qualifier = record.humidityPct == nil ? " assumed" : ""
+        parts.append(record.mode == .ice ? "Water" : "\(record.effectiveHumidityPct)% humidity" + qualifier)
+        return parts.joined(separator: " · ")
+    }
+
+    private func metric<Detail: View>(_ title: String, icon: String, value: String, color: Color,
+                                      @ViewBuilder detail: () -> Detail) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: icon).font(.subheadline.bold()).foregroundStyle(color)
+            Text(value).font(.title2.bold().monospacedDigit())
+            VStack(alignment: .leading, spacing: 6) { detail() }
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .swCard().privacySensitive().swCardRow()
+    }
+}
+
+private struct ContrastRecap: View {
+    let record: Session
+    @EnvironmentObject private var store: JournalStore
+    @State private var editing = false
+    @State private var draft = ContrastDraft()
+    @State private var failed = false
+
+    var body: some View {
+        let durations = record.roundDurations
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                if let ending = record.contrastEnding {
+                    Text("Ended on \(ending.label.lowercased())").font(.title3.bold())
+                    Text(ending.framing).font(.footnote).foregroundStyle(.secondary)
+                }
+                if record.transitionLags != nil {
+                    LabeledContent("Transition lag", value: clock(Double(record.totalTransitionSeconds)))
+                        .font(.headline.monospacedDigit())
+                } else {
+                    Text("No transitions recorded").foregroundStyle(.secondary)
+                }
+                ForEach(durations.indices, id: \.self) { index in
+                    let mode: Mode = index.isMultiple(of: 2) ? .sauna : .ice
+                    LabeledContent {
+                        Text(clock(durations[index])).font(.headline.monospacedDigit())
+                    } label: {
+                        Label("\(index + 1) · \(mode.rawValue)", systemImage: mode.icon).foregroundStyle(mode.color)
+                    }
+                    if let lags = record.transitionLags, lags.indices.contains(index) {
+                        LabeledContent("Transition", value: clock(Double(lags[index])))
+                            .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
+                if record.timeline == nil {
+                    Button("Edit stages") { draft = ContrastDraft(record: record); editing = true }
+                        .buttonStyle(.borderless)
+                }
+            }
+            .swCard().swCardRow()
+        } header: { Text("Contrast stages").swEyebrow() }
+        .sheet(isPresented: $editing) {
+            NavigationStack {
+                Form {
+                    ContrastEditor(draft: $draft)
+                    if failed { Text("Couldn’t save stages. Check the times and try again.") }
+                }
+                .navigationTitle("Edit stages")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = false } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save") {
+                            var updated = record
+                            let end = record.intervals?.last?.end
+                            guard draft.apply(to: &updated) else { failed = true; return }
+                            if let end {
+                                updated.date = end.addingTimeInterval(-updated.saved - Double(updated.totalTransitionSeconds))
+                                updated.intervals = updated.manualIntervals
+                            }
+                            failed = !store.edit(record.id) { $0 = updated }
+                            if !failed { editing = false }
+                        }.disabled(!draft.valid)
+                    }
+                }
+            }
+        }
     }
 }
 #endif

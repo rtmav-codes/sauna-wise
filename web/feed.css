@@ -29,6 +29,8 @@
 .sw-feed .switcher [aria-pressed=true] {background:#35363e;color:white;box-shadow:0 2px 7px #0004}
 .sw-feed .note {color:#aaaab5;font-size:12px;font-weight:400;line-height:1.45}
 .sw-feed > .note {text-align:center;padding:13px 0}
+.sw-feed .empty {text-align:center;color:#aaaab5;line-height:1.5;margin:clamp(32px,9vh,100px) auto}
+.sw-feed .empty strong {display:block;color:#faf9f8;font-size:18px;margin-bottom:5px}
 .sw-feed .stream {display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
 .sw-feed article,.sw-feed dialog {
   background:#17181c;

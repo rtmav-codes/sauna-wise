@@ -25,7 +25,7 @@ final class RecapAndZoneTests: XCTestCase {
             XCTAssertTrue(app.staticTexts["Session 1 in this mode"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.staticTexts["No heart-rate data"].waitForExistence(timeout: 5))
             XCTAssertFalse(app.buttons["Read heart rate"].exists)
-            let status = app.staticTexts["AI summaries aren’t configured for this account."]
+            let status = app.staticTexts["AI summary isn’t configured for this account."]
             if !status.isHittable { app.swipeUp() }
             XCTAssertTrue(status.waitForExistence(timeout: 5))
             app.terminate()
@@ -271,10 +271,10 @@ final class RecapAndZoneTests: XCTestCase {
         XCTAssertFalse(app.buttons["Read heart rate"].exists)
         #if LIVE_SUMMARY
         let source = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "AI summary")).firstMatch
-        XCTAssertTrue(source.waitForExistence(timeout: 80), "Synthetic iPhone → Go → OpenAI recap")
+        XCTAssertTrue(source.waitForExistence(timeout: 80), "Synthetic iPhone → Go → AI summary")
         #else
         XCTAssertTrue(control("This is your first recorded sauna session.").exists)
-        XCTAssertTrue(control("AI summaries aren’t configured for this account.").exists)
+        XCTAssertTrue(control("AI summary isn’t configured for this account.").exists)
         #endif
         control("Return to main menu").tap()
         XCTAssertTrue(app.buttons["Sauna"].waitForExistence(timeout: 5))

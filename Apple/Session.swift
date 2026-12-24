@@ -7,13 +7,39 @@ enum Mode: String, Codable, CaseIterable {
 struct TimerCommand: Codable, Equatable {
     enum Action: Codable, Equatable {
         case start(Mode, rounds: Int?)
-        case pause, resume, nextStage, finish
+        case pause, resume, nextStage, beginTransition, finish, finishWarmRest
+
+        var finishesSession: Bool { self == .finish || self == .finishWarmRest }
     }
 
-    var id = UUID()
+    // The paired device needs the environment, never private preset notes or IDs.
+    struct Venue: Codable, Equatable {
+        let name: String
+        let mode: Mode
+        let temperature: String
+        let humidityPct: Int
+
+        init(_ preset: VenuePreset) {
+            name = preset.name
+            mode = preset.mode
+            temperature = preset.temperature
+            humidityPct = preset.humidityPct
+        }
+    }
+
+    let id: UUID
     let sequence: Int
     let issuedAt: Date
     let action: Action
+    let venue: Venue?
+
+    init(id: UUID = UUID(), sequence: Int, issuedAt: Date, action: Action, venue: VenuePreset? = nil) {
+        self.id = id
+        self.sequence = sequence
+        self.issuedAt = issuedAt
+        self.action = action
+        self.venue = venue.map(Venue.init)
+    }
 }
 
 struct TimerTimeline: Codable, Equatable {
@@ -70,6 +96,16 @@ struct Session: Codable, Identifiable, Equatable {
     // Older journals use the local round preference until their timer finishes.
     var plannedRounds: Int?
     var timeline: TimerTimeline?
+    // Optional so v1 journals and Watch transfers round-trip unchanged.
+    var humidityPct: Int?
+    var venueName: String?
+    var manualAverageBPM: Int?
+    var timeCapMinutes: Int?
+    var thermalComfort: Int?
+    var moodTag: String?
+    var endingModality: EndingModality?
+    var transitionLags: [Int]?
+    var transitionStartedAt: Date?
 
     // The timestamps of two devices can disagree. Only the host assigns
     // application times, and only the sequence decides command order.
@@ -83,19 +119,22 @@ struct Session: Codable, Identifiable, Equatable {
         for (index, event) in events.enumerated() {
             let command = event.command
             guard command.sequence == index + 1, seen.insert(command.id).inserted,
+                  command.venue.map({ index == 0 && $0.mode == mode && (0...100).contains($0.humidityPct) }) ?? true,
                   (.distantPast ... Date.distantFuture).contains(command.issuedAt),
                   event.appliedAt >= previous, event.appliedAt <= .distantFuture else { return false }
             previous = event.appliedAt
             switch command.action {
             case .start: guard index == 0 else { return false }
-            case .pause:
-                guard running else { return false }
+            case .pause, .beginTransition:
+                guard running, command.action == .pause || mode == .contrast else { return false }
                 running = false
             case .resume:
                 guard !running else { return false }
                 running = true
             case .nextStage: guard running && mode == .contrast else { return false }
-            case .finish: return finished && index == events.count - 1 && start == nil
+            case .finish, .finishWarmRest:
+                return finished && index == events.count - 1 && start == nil
+                    && (command.action == .finish || mode == .contrast)
             }
         }
         return !finished && running == (start != nil)
@@ -154,6 +193,15 @@ struct Journal: Codable, Equatable {
     // Only the phone's guest journal keeps this index. A delayed retry must
     // never expose an already claimed session to a different signed-in user.
     fileprivate var watchOwners: [UUID: UUID]?
+
+    #if os(iOS) || os(macOS)
+    // During a claim the guest file briefly holds another account's workouts.
+    // Those reserved rows belong only in the destination's Feed.
+    fileprivate var feedHistory: [Session] {
+        guard let watchOwners else { return history }
+        return history.filter { watchOwners[$0.id] == nil }
+    }
+    #endif
 
     // Confirm the exact link shown in the alert. A reply or a background
     // completion may already have changed the journal while it was open.
@@ -254,6 +302,121 @@ struct GuestJournalFile {
     }
 }
 
+#if os(iOS) || os(macOS)
+struct Community: Codable, Equatable {
+    struct Post: Codable, Identifiable, Equatable {
+        let id: UUID
+        var author: String? // Only legacy seeded posts had an author.
+        var mode: Mode
+        var duration: TimeInterval
+        var caption: String
+        var visibility: String?
+        var photo: Data?
+        var likes = 0
+        var liked = false
+        var comments: [String] = []
+        var date: Date?
+        var temperature: String?
+        var venueName: String?
+        var manualAverageBPM: Int?
+
+        static func workout(_ item: Session, preserving previous: Post?) -> Post {
+            Post(id: item.id, mode: item.mode, duration: item.saved,
+                 caption: previous?.caption ?? "", visibility: previous?.visibility, photo: previous?.photo,
+                 likes: previous?.likes ?? 0, liked: previous?.liked ?? false, comments: previous?.comments ?? [],
+                 date: item.date, temperature: item.recordedTemperature,
+                 venueName: item.venueName, manualAverageBPM: item.manualAverageBPM)
+        }
+    }
+
+    var username = "you"
+    var bio = ""
+    var avatar: Data?
+    var posts: [Post] = []
+    private(set) var hiddenPostIDs = Set<UUID>()
+
+    // Decode each row independently so a non-session ID cannot discard the
+    // user's profile, captions or hidden workouts along with the invalid row.
+    private struct StoredPost: Decodable {
+        let post: Post?
+        init(from decoder: Decoder) { post = try? Post(from: decoder) }
+    }
+
+    private struct Stored: Decodable {
+        let value: Community
+        let migrated: Bool
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: Community.CodingKeys.self)
+            var profile = Community()
+            profile.username = try fields.decodeIfPresent(String.self, forKey: .username) ?? profile.username
+            profile.bio = try fields.decodeIfPresent(String.self, forKey: .bio) ?? profile.bio
+            profile.avatar = try fields.decodeIfPresent(Data.self, forKey: .avatar)
+            profile.hiddenPostIDs = try fields.decodeIfPresent(Set<UUID>.self, forKey: .hiddenPostIDs) ?? []
+            let rows = try fields.decodeIfPresent([StoredPost].self, forKey: .posts) ?? []
+            var seen = profile.hiddenPostIDs
+            profile.posts = rows.compactMap(\.post).filter { $0.author == nil && seen.insert($0.id).inserted }
+            value = profile
+            migrated = rows.count != profile.posts.count || !fields.contains(.hiddenPostIDs)
+        }
+    }
+
+    init() {}
+    init(from decoder: Decoder) throws { self = try Stored(from: decoder).value }
+
+    static func read(_ account: String, history: [Session]? = nil, defaults: UserDefaults = .standard) -> Self {
+        let stored = defaults.data(forKey: "community.v1." + account).flatMap {
+            try? JSONDecoder().decode(Stored.self, from: $0)
+        }
+        var value = stored?.value ?? Self()
+        if let history { value.sync(history) }
+        if stored?.migrated == true || value.posts != (stored?.value.posts ?? []) {
+            value.save(account, defaults: defaults)
+        }
+        return value
+    }
+
+    func save(_ account: String, defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(self) {
+            defaults.set(data, forKey: "community.v1." + account)
+        }
+    }
+
+    // History owns the workout data. Retain only the user's additions for
+    // matching sessions, so a claimed Watch import also leaves the guest feed.
+    mutating func sync(_ history: [Session]) {
+        let existing = Dictionary(posts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = hiddenPostIDs
+        posts = history.compactMap { item in
+            guard item.start == nil, seen.insert(item.id).inserted else { return nil }
+            return .workout(item, preserving: existing[item.id])
+        }
+        sortPosts()
+    }
+
+    mutating func delete(_ id: UUID) {
+        hiddenPostIDs.insert(id)
+        posts.removeAll { $0.id == id }
+    }
+
+    mutating func share(_ item: Session, caption: String, visibility: String, photo: Data?) {
+        guard item.start == nil else { return }
+        hiddenPostIDs.remove(item.id)
+        var post = Post.workout(item, preserving: posts.first { $0.id == item.id })
+        post.caption = caption
+        post.visibility = visibility
+        post.photo = photo
+        posts.removeAll { $0.id == item.id }
+        posts.append(post)
+        sortPosts()
+    }
+
+    private mutating func sortPosts() {
+        posts.sort { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+    }
+}
+#endif
+
 #if canImport(Combine)
 import Combine
 
@@ -289,9 +452,16 @@ final class JournalStore: ObservableObject {
     private let account: String
     private let defaults: UserDefaults
     private let file: GuestJournalFile
+    #if os(iOS) || os(macOS)
+    @Published var community = Community() {
+        didSet {
+            // read() already persists any migration during initial load.
+            if !loadFailed && community != oldValue { community.save(account, defaults: defaults) }
+        }
+    }
+
     // Watch delivery can precede dashboard creation. Queue only new inserts,
     // never the entire restored journal or an acknowledged duplicate.
-    #if os(iOS) || os(macOS)
     private(set) var pendingRecaps = Set<UUID>()
     private(set) var latestInsertion: Session?
 
@@ -313,6 +483,9 @@ final class JournalStore: ObservableObject {
         guard loadFailed, account.isEmpty || file.owner != nil else { return }
         do {
             journal = try file.read(legacy: defaults.data(forKey: "journal.v1" + account))
+            #if os(iOS) || os(macOS)
+            community = Community.read(account, history: journal.feedHistory, defaults: defaults)
+            #endif
             loadFailed = false
             #if os(watchOS) && !TIMER_ONLY
             Self.trackWorkout?(journal.current)
@@ -328,6 +501,11 @@ final class JournalStore: ObservableObject {
         do {
             try file.write(updated)
             #if os(iOS) || os(macOS)
+            // All local finishes, edits and Watch imports pass this commit point,
+            // even when the dashboard hasn't opened yet.
+            if updated.history != journal.history || updated.watchOwners != journal.watchOwners {
+                community.sync(updated.feedHistory)
+            }
             if updated.history.count > journal.history.count {
                 let previous = Set(journal.history.map(\.id))
                 let inserted = updated.history.filter { !previous.contains($0.id) }
@@ -449,7 +627,8 @@ struct GuestCompletion {
         guard record.start == nil, record.saved.isFinite, record.saved >= 0,
               record.timeline == nil || record.hasValidTimeline(finished: true),
               record.date >= .distantPast, record.date.addingTimeInterval(record.saved) <= .distantFuture,
-              record.mode == .contrast || record.splits.isEmpty else { return nil }
+              record.mode == .contrast || record.splits.isEmpty,
+              record.hasValidThermalDetails else { return nil }
         if let rounds = record.plannedRounds {
             guard record.mode == .contrast, (1...5).contains(rounds),
                   record.splits.count <= rounds * 2 else { return nil }

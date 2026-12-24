@@ -6,15 +6,17 @@ Saving finishes before analysis starts. The recap immediately compares the displ
 
 | Client | What happens |
 | --- | --- |
-| iPhone | Saving a session, receiving a Watch completion or opening a history row loads the available pulse data. The active dashboard requests an OpenAI summary after the Health query finishes. A Watch delivery received before sign-in is processed when a profile claims it. |
-| Web | Saving or reopening a session requests a timing-based OpenAI recap. The browser does not save manual pulse readings. |
-| Watch | Shows timing comparisons and available readings. Open the transferred row in iPhone Home or Insights → History for the chart and OpenAI analysis. |
+| iPhone | Saving a session, receiving a Watch completion or opening a history row loads available Health data. The active dashboard requests an AI summary after the query finishes. A Watch delivery received before sign-in is processed when a profile claims it. |
+| Web | Saving or reopening a session requests a timing-based AI summary. The browser does not save manual pulse readings. |
+| Watch | Shows timing comparisons and available readings. Open the transferred row in iPhone Home or Insights → History for the chart and AI summary. |
 
-The regular iPhone app checks whether HealthKit needs authorization and requests Heart Rate access automatically. An empty result can mean missing samples, pending synchronization or restricted access. TimerOnly builds and manually logged sessions have no HealthKit interval to analyze. The service can summarize timing alone.
+The regular iPhone app checks whether HealthKit needs authorization. An empty result can mean missing samples, pending synchronization or restricted access. TimerOnly builds and entries without known measurement intervals skip HealthKit. A manually logged average can supply context when there is no heart-rate trace. The service can also summarize timing alone.
 
 The iPhone uses active timer intervals to match Apple Health samples, including measurements synchronized from Watch. The chart shows individual measurements from one source, subtracts pauses from elapsed time and marks low, average and peak BPM. A solitary reading appears as a point. A pause or a gap over 15 seconds breaks the line. Each shorter continuous span contributes half its duration to each endpoint’s zone. Percentages use estimated covered seconds, with uncovered time left unassigned. See [zone settings and sampling](../WEARABLES.md).
 
-The service asks for separate sections on timing, heart-rate progression, zones and load, cool-down, and recovery and next-session choices. Sparse data limits what can be inferred. A first recorded value may be well after entry. This coaching cannot establish hydration, safety or a medical diagnosis.
+Cooldown readings are kept separate from in-session averages and zones. The service receives the actual time of each selected reading near 10 and 30 minutes. Sparse data limits what can be inferred. A first recorded value may be well after entry. The recap cannot establish hydration, safety or a medical diagnosis.
+
+The thermal strain index and fluid estimates are comparative heuristics. Their direction reflects a [small dry and steam sauna study](https://pubmed.ncbi.nlm.nih.gov/24899780/). The weights and guidance tiers are app estimates. The four-hour workout flag prompts a conditional note about [repeated cold immersion after resistance training](https://pmc.ncbi.nlm.nih.gov/articles/PMC11235606/). The interval is a product rule, and a workout category alone cannot establish whether someone lifted weights.
 
 ## Request and privacy
 
@@ -27,19 +29,27 @@ The [Go service](../summary) accepts POST requests to `/api/summary` with a JSON
 | `zoneCutoffs`, `zoneSeconds` | Optional paired arrays of up to nine increasing boundaries and one whole-second estimate per zone. Cutoffs use the local age and weight estimate or a manual override. |
 | `recoveryBPM`, `recoverySeconds` | Optional same-source reading closest to one minute after finish, within 1–180 seconds. Requires a fresh final reading. |
 | `recentCount`, `recentAverageBPM`, `recentPeakBPM` | Optional count, mean of averages and mean of peaks for up to five earlier same-mode sessions with usable samples. |
+| Optional `recovery` object | Requires `heartRate`. Includes the same `peakBPM`, one or both of `tenMinuteBPM` and `thirtyMinuteBPM` paired with `tenMinuteSeconds` (300–1,199) and `thirtyMinuteSeconds` (1,200–1,800), and signed `dropBPM` from peak to the latest supplied sample. |
+| Optional `metrics` object | Contains one or more groups or fields below. |
+| `humidityPct`, `strainIndex`, `strainLabel` | Modeled humidity (0–100%, with water represented by 100), estimated environmental strain (0–10,000) and level (`light`, `moderate`, `high`). |
+| `estimatedFluidML`, `electrolyteTier` | Estimated fluid loss (0–50,000 mL) and guidance tier (`none`, `light`, `moderate`, `heavy`). Bounds constrain data sizes and do not specify intake. |
+| `workoutCategory`, `minutesSinceWorkout`, `hypertrophyAlert` | Together for workouts ending 0–240 minutes before exposure. Categories are `traditional_strength`, `functional_strength`, `core` and `hiit`. The numeric flag is 1 for ice bath or contrast, 0 otherwise. |
+| `transitionLagSeconds`, `endingModality` | Contrast only. Total transition time (0–86,400 seconds) and finish (`cold`, `heat`, `warm_rest`). |
+| `manualAverageBPM`, `respiratoryRate`, `skinTemperatureDeltaC` | A manual average (20–250 BPM) is used only without `heartRate`. Breathing rate (1–100 breaths/min) and sleeping wrist skin trend (±10°C versus baseline) are optional. |
+| `thermalComfort`, `sleepQuality`, `soreness`, `moodEnergy` | Self-reported 1–5 ratings. Comfort refers to the session. The three next-day ratings travel together. Higher soreness means more soreness. |
 
-No notes, temperatures, photos, names, dates, age, weight, device details or account or session IDs enter the summary body. Hosted clients send a Supabase access token in the Authorization header. The service verifies it against Supabase and rejects anonymous sessions. It sends only its own fixed instructions and formatted facts to OpenAI using the Responses API with `store: false`. Review [OpenAI data controls](https://developers.openai.com/api/docs/guides/your-data) when evaluating retention.
+Notes, venue names, mood tags, absolute temperatures, photos, names, dates, age, weight, raw sleep and HRV readings, device details and account or session IDs stay out of the summary body. Hosted clients send a Supabase access token in the Authorization header. The service verifies it against Supabase and rejects anonymous sessions. It sends only its own fixed instructions and formatted facts to OpenAI using the Responses API with `store: false`. Review [OpenAI data controls](https://developers.openai.com/api/docs/guides/your-data) when evaluating retention.
 
 The response contains `summary` and `model`. The service and clients check for 160–12,000 UTF-8 bytes of plain text, at least three nonempty lines, the correct mode and clock, and the average and peak BPM when supplied. They reject markup delimiters, URL markers and unsafe control characters. These checks cannot verify every statement. Generated text stays separate from the journal and shared posts.
 
-Successful summaries are cached per account and workout using a SHA-256 hash of the numeric inputs and mode with the local session identity. The iPhone stores text in protected Application Support files excluded from backup. Web uses browser storage. Concurrent requests share the same work. Reopening or relaunching with the same inputs uses cached text. New measurements, late Watch sync, changed cutoffs or an updated comparison can produce a new request. Each new generation may incur API charges.
+Successful summaries are cached per account and workout using a SHA-256 hash of the request fields with the local session identity. The iPhone stores text in protected Application Support files excluded from backup. Web uses browser storage. Concurrent requests share the same work. Reopening or relaunching with the same inputs uses cached text. New measurements, comfort or readiness ratings, late Watch sync, changed cutoffs or an updated comparison can produce a new request. Each new generation may incur API charges.
 
 ## Hosted web and physical iPhone
 
 1. Configure [Supabase sign-in](SIGN_IN.md) and the [Go function](../api/summary.go). Store `OPENAI_API_KEY` only in the protected Vercel server environment. Never prefix it with `VITE_` or include it in Xcode, client settings, logs or source control.
 2. The function reads `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` when both server overrides are absent. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` together to override the pair. Incomplete overrides disable the service.
 3. Configure the [public iPhone sign-in values](SIGN_IN.md#supply-the-two-public-values). With the SaunaWise Supabase project, the app and simulator default to `https://sauna-wise.vercel.app/api/summary`. Web uses the same-origin path. For a different project use `SAUNAWISE_SUMMARY_ORIGIN` in an unshared Xcode Run scheme with that project’s trusted HTTPS origin.
-4. Check a synthetic session from an authenticated account. Verify **AI summary · OpenAI**, close the recap and reopen it. A 401 means sign-in is required, 422 indicates rejected output, 429 indicates a quota limit and 503 indicates missing configuration.
+4. Check a synthetic session from an authenticated account. Verify **AI summary**, close the recap and reopen it. A 401 means sign-in is required, 422 indicates rejected output, 429 indicates a quota limit and 503 indicates missing configuration.
 
 The provider budget is 2,200 output tokens. The handler has a 60-second deadline, Vercel allows 70 seconds and clients allow 75 seconds. The process limits generation to six requests per user and 30 total per minute. Public deployment needs shared quotas across instances.
 

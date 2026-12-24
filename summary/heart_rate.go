@@ -110,3 +110,44 @@ func (h *heartRate) describe(duration int) string {
 	}
 	return b.String()
 }
+
+// The older recoveryBPM is an early reading measured from the last sample.
+// The longer cooldown has its own time offsets and uses the session peak.
+type heartRateRecovery struct {
+	peak                                               int
+	tenBPM, tenSeconds, thirtyBPM, thirtySeconds, drop *int
+}
+
+func (r *heartRateRecovery) decode(raw []byte, peak int) bool {
+	if !decodeObject(bytes.NewReader(raw), map[string]any{
+		"peakBPM": &r.peak, "tenMinuteBPM": &r.tenBPM, "tenMinuteSeconds": &r.tenSeconds,
+		"thirtyMinuteBPM": &r.thirtyBPM, "thirtyMinuteSeconds": &r.thirtySeconds, "dropBPM": &r.drop,
+	}) || r.peak != peak || r.drop == nil {
+		return false
+	}
+	validSample := func(bpm, seconds *int, first, last int) bool {
+		return (bpm == nil && seconds == nil) || (bpm != nil && *bpm >= 20 && *bpm <= 250 &&
+			seconds != nil && *seconds >= first && *seconds <= last)
+	}
+	if !validSample(r.tenBPM, r.tenSeconds, 300, 1199) || !validSample(r.thirtyBPM, r.thirtySeconds, 1200, 1800) {
+		return false
+	}
+	latest := r.thirtyBPM
+	if latest == nil {
+		latest = r.tenBPM
+	}
+	return latest != nil && *r.drop == peak-*latest
+}
+
+func (r *heartRateRecovery) describe(end int) string {
+	var b strings.Builder
+	writeSample := func(bpm, seconds *int) {
+		if bpm != nil {
+			fmt.Fprintf(&b, "\nCooldown at %s after exposure measured %d BPM (%+d from peak, %+d from last session reading).",
+				clock(*seconds), *bpm, *bpm-r.peak, *bpm-end)
+		}
+	}
+	writeSample(r.tenBPM, r.tenSeconds)
+	writeSample(r.thirtyBPM, r.thirtySeconds)
+	return b.String()
+}

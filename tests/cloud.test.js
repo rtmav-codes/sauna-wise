@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createCloud} from '../web/cloud.js'
+import {workoutFeed, workoutPostID} from '../web/model.js'
 
 const workout = {date: 10, mode: 1, ms: 1000, splits: [500], temps: [], notes: ''}
 const post = {id: 'p', date: 10, mode: 1, ms: 1000, visibility: 'public', caption: '', photo: null}
@@ -92,6 +93,28 @@ test('a new account keeps device settings and discards guest and other account r
   await cloud.flush()
   assert.deepEqual(client.calls.filter(c => c.op !== 'select').map(c => c.table), ['profiles'])
   assert.equal(client.db.profiles[1].id, 'a')
+})
+
+test('saved workouts sync to the private feed and appear publicly only after sharing', async () => {
+  const client = memoryClient()
+  const cloud = createCloud(client, 'a')
+  const data = await cloud.load()
+  assert.deepEqual(workoutFeed(data), [])
+  data.log.unshift({...workout, notes:'Journal only', temps:['Steam room 42°C']})
+  cloud.save(data)
+  await cloud.flush()
+  assert.equal(client.db.workouts.length, 1)
+  assert.deepEqual(client.db.posts, [])
+  const fresh = await cloud.load()
+  assert.deepEqual(workoutFeed(fresh).map(p => [p.date, p.visibility]), [[workout.date, 'private']])
+  const hidden = await cloud.load({hiddenPostIDs:[workoutPostID(workout.date)]})
+  assert.deepEqual(workoutFeed(hidden), [])
+  assert.deepEqual(hidden.log, fresh.log)
+  fresh.posts.push(post)
+  cloud.save(fresh)
+  await cloud.flush()
+  assert.deepEqual(client.db.posts, [{...post, user_id:'a'}])
+  assert.deepEqual(workoutFeed(await cloud.load()).map(p => p.id), [post.id])
 })
 
 test('load paginates, sorts posts by date, resolves follows and establishes a clean snapshot', async () => {

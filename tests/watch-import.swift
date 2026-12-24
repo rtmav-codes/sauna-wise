@@ -92,12 +92,15 @@ enum WatchImportTests {
         let delayed = GuestCompletion(finished(host: UUID()))!
         precondition(!afterLaunch.importWatch(delayed, into: failing))
         precondition(failing.journal.history.isEmpty)
+        precondition(failing.community.posts.isEmpty, "A failed write must not post the workout")
         let pending = store()
+        precondition(pending.community.posts.map(\.id) == [phone.id], "Reserved rows stay out of the guest Feed")
         precondition(!pending.importWatch(delayed, into: second))
         precondition(pending.importWatch(nil, into: second) && second.journal.history == [cold])
         try FileManager.default.removeItem(at: blocked)
         precondition(pending.importWatch(nil, into: failing))
         precondition(store(failingID.uuidString).journal.history == [delayed.record])
+        precondition(failing.community.posts.map(\.id) == [delayed.record.id])
         precondition(pending.importWatch(delayed, into: failing))
         precondition(pending.journal.history == [phone])
 

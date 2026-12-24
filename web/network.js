@@ -1,5 +1,6 @@
 import './network.css'
-import {clock, modes} from './model.js'
+import {clock, modes, setWorkoutHidden, workoutFeed} from './model.js'
+import {emptyWorkoutFeed, workoutArt, workoutMeta} from './feed.js'
 
 function el(tag, cls = '', ...children) {
   const node = document.createElement(tag)
@@ -56,7 +57,7 @@ function displayName(person) {
   return person?.name?.trim() || (person?.username ? '@'+person.username : 'Anonymous')
 }
 
-export function renderNetwork(root,data,save,client,userId) {
+export function renderNetwork(root,data,save,client,userId,{flushCloud,shareWorkout} = {}) {
   if (!client || !userId) {
     root.replaceChildren('Sign in to see shared workouts.')
     return
@@ -111,6 +112,10 @@ export function renderNetwork(root,data,save,client,userId) {
   }
 
   async function load(append=false) {
+    // Show the journal immediately, but wait for pending publishes before
+    // requesting shared posts so a new share replaces its private card.
+    if (flushCloud && !await flushCloud()) return 'Retry sync before opening the feed.'
+    if (view.parentNode!==root) return
     const [links,blocks] = await Promise.all(['follows','blocks'].map(table=>
       rows(client.from(table).select('target_id').eq('user_id',userId).order('target_id'))))
     const hidden = new Set(blocks.map(row=>row.target_id))
@@ -192,7 +197,7 @@ export function renderNetwork(root,data,save,client,userId) {
 
   function identity(id,meta='') {
     const person = people.get(id)
-    const name = id===userId && !person ? 'You' : displayName(person)
+    const name = id===userId && !person?.name?.trim() && !person?.username ? 'You' : displayName(person)
     const face = avatar({name,avatar:person?.avatar})
     const detail = [person?.username && '@'+person.username,meta].filter(Boolean).join(' · ')
     // The profile's read-only workout list can load while Follow or Block runs.
@@ -223,29 +228,34 @@ export function renderNetwork(root,data,save,client,userId) {
   }
 
   function options(post) {
-    if (post.user_id===userId) {
+    const localOnly = post.visibility==='private'
+    if (localOnly || post.user_id===userId) {
       open('Delete post?',el('p','','Your workout stays in your journal.'),button('Delete post',()=>run(async()=>{
         const index = data.posts?.findIndex(p=>p.id===post.id) ?? -1
-        if (index<0) {
+        if (!localOnly && index<0) {
           open('Reload needed',el('p','','Reload the page to sync this post before deleting it.'))
           return
         }
-        const [removed] = data.posts.splice(index,1)
+        const undoHide = setWorkoutHidden(data,post.date,true)
+        const removed = localOnly ? null : data.posts.splice(index,1)[0]
         const next = data.posts[index]?.id
         // A pending save can outlive the dialog. Preserve edits made in the meantime.
         function restore() {
-          if (data.posts.some(p=>p.id===post.id)) return
+          undoHide()
+          if (!removed || data.posts.some(p=>p.id===post.id)) return
           const position = data.posts.findIndex(p=>p.id===next)
           data.posts.splice(position<0 ? data.posts.length : position,0,removed)
         }
         try {
-          if (await save(restore)===false) throw new Error('Save failed')
+          if (await save(restore,localOnly)===false) throw new Error('Save failed')
         } catch (error) {
           restore()
           throw error
         }
-        posts = posts.filter(p=>p.id!==post.id)
-        offset--
+        if (!localOnly) {
+          posts = posts.filter(p=>p.id!==post.id)
+          offset--
+        }
         dialog.close()
         draw()
         return 'Post removed.'
@@ -263,18 +273,20 @@ export function renderNetwork(root,data,save,client,userId) {
   }
 
   function card(post) {
-    const id = post.user_id
+    const privateWorkout = post.visibility==='private'
+    const id = privateWorkout ? userId : post.user_id
     const mine = id===userId
-    const meta = new Date(Number(post.date)).toLocaleDateString(undefined,{month:'short',day:'numeric'})+
-      (post.visibility==='followers'?' · Followers only':' · Public')
-    const top = el('div','line',identity(id,meta))
+    const top = el('div','line',identity(id,workoutMeta(post)))
     if (!mine) top.append(follow(id))
     const menu = button('•••',()=>options(post),'plain')
     menu.setAttribute('aria-label',mine?'Delete post':'Post options')
     top.append(menu)
+    const item = el('article','mode-'+post.mode,top,workoutArt(post))
+    if (privateWorkout) {
+      if (shareWorkout) item.append(el('div','actions',button('Share workout',()=>shareWorkout(post),'plain')))
+      return item
+    }
     const workout = modes[post.mode]+' · '+clock(post.ms)
-    const art = el('div','workout',el('div','',modes[post.mode]),el('div','duration',clock(post.ms)))
-    const item = el('article','mode-'+post.mode,top,art)
     if (post.photo?.startsWith('data:image/')) item.append(photo(post.photo,'Workout photo','picture'))
     if (post.caption) item.append(el('p','caption',post.caption))
 
@@ -355,14 +367,14 @@ export function renderNetwork(root,data,save,client,userId) {
     return item
   }
 
-  function draw() {
+  function draw(loading=false) {
     tabs.replaceChildren(...['Discover','Following'].map((label,index)=>{
       const tab = button(label,()=>run(async()=>{
         if (following===Boolean(index)) return
         following = Boolean(index)
         posts = []
         more = false
-        draw()
+        draw(true)
         tabs.children[index].focus()
         await load()
       }))
@@ -372,11 +384,14 @@ export function renderNetwork(root,data,save,client,userId) {
     const visible = posts.filter(p=>!blocked.has(p.user_id) &&
       (!following || follows.has(p.user_id)) &&
       (p.visibility==='public' || follows.has(p.user_id) || p.user_id===userId))
-    list.replaceChildren(...visible.map(card))
-    if (!visible.length && !more) list.append(el('p','note',
-      following && !follows.size?'Follow someone in Discover to see workouts here.':'No shared workouts yet.'))
+    const feed = following ? visible : workoutFeed(data,visible,userId)
+    list.replaceChildren(...feed.map(card))
+    if (!feed.length && !more && !loading) list.append(following
+      ? el('p','note',follows.size?'No shared workouts yet.':'Follow someone in Discover to see workouts here.')
+      : emptyWorkoutFeed())
     if (more) list.append(button('Load more',()=>run(()=>load(true))))
   }
 
+  draw(true)
   return run(load)
 }

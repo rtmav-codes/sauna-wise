@@ -95,7 +95,7 @@ try {
     assert.match(await p.innerText('#log'),/42°C/)
     assert.equal(await p.locator('#log .row').count(),2)
     await click('View post')
-    await click('Delete post')
+    await p.getByRole('article').filter({hasText:'Morning steam'}).getByRole('button',{name:'Delete post'}).click()
     await p.locator('#social dialog').getByRole('button',{name:'Delete post'}).click()
     assert.doesNotMatch(await p.innerText('#social'),/Morning steam/)
     await click('Home')

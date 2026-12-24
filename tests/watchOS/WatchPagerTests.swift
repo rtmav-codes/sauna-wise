@@ -29,8 +29,9 @@ final class WatchPagerTests: XCTestCase {
         @discardableResult
         func visible(_ label: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
             let element = item(label)
-            XCTAssertTrue(element.waitForExistence(timeout: 10) && element.isHittable,
-                          "Missing or inaccessible \(label)", file: file, line: line)
+            // A neighboring page can already exist while the pager is settling.
+            XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 10),
+                          "Missing or inaccessible \(label) at line \(line)", file: file, line: line)
             return element
         }
 
@@ -59,6 +60,15 @@ final class WatchPagerTests: XCTestCase {
 
         visible("Session elapsed")
         app.swipeUp()
+        #if !TIMER_ONLY
+        // On a fresh Watch the system permission sheet can arrive mid-swipe.
+        // Queries alone never trigger XCTest's UI interruption monitor. A tap
+        // on the noninteractive plot lets it dismiss the sheet without grants.
+        let plot = item("Session heart rate chart")
+        if plot.waitForExistence(timeout: 5) && !plot.isHittable {
+            plot.tap()
+        }
+        #endif
         XCTAssertEqual(visible("Session heart rate chart").value as? String, "No readings yet")
         XCTAssertEqual(visible("Current heart rate").value as? String, "Unavailable")
         app.swipeDown()
@@ -87,6 +97,7 @@ final class WatchPagerTests: XCTestCase {
         app.swipeDown()
         visible("Session heart rate chart")
         app.swipeDown()
+        XCTAssertTrue(item("Breathe steadily").waitForExistence(timeout: 5))
         visible("Session elapsed").tap()
         visible("Pause")
         scrollAndTap("Finish and save")

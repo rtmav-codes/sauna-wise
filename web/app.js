@@ -3,7 +3,7 @@ import {renderFeed} from './feed.js'
 import {renderProfile,notifications} from './profile.js'
 import {compose} from './compose.js'
 import {insights} from './insights.js'
-import {modes,phases,elapsed,clock,week} from './model.js'
+import {modes,phases,elapsed,clock,week,restoreLocalFeed} from './model.js'
 import {enter,leave,client} from './auth.js'
 import {createCloud} from './cloud.js'
 import {renderNetwork} from './network.js'
@@ -52,7 +52,7 @@ async function flushCloud(){
 function retrySync(){
   if(!cloud)return
   // A failed publish can leave the feed waiting for its first successful sync.
-  if(tab==='feed'&&!$('social').querySelector('.network'))return showNetwork()
+  if(tab==='feed'&&!$('retrySync').hidden)return showNetwork()
   return flushCloud()
 }
 $('retrySync').onclick=()=>{cloud.save(data);return retrySync()}
@@ -60,18 +60,12 @@ window.addEventListener('online',retrySync)
 async function signOut(){
   if(await flushCloud()||confirm('Leave without syncing your latest changes?'))await leave()
 }
-async function showNetwork(){
-  const node=document.createElement('div')
-  node.textContent='Loading feed…'
-  $('social').replaceChildren(node)
-  if(!await flushCloud()){
-    node.textContent='Retry sync before opening the feed.'
-    return
-  }
-  if(tab==='feed'&&node.isConnected)renderNetwork(node,data,saveFeedChange,client,userId)
+function showNetwork(){
+  return renderNetwork($('social'),data,saveFeedChange,client,userId,{flushCloud,shareWorkout})
 }
-async function saveFeedChange(restore){
+async function saveFeedChange(restore,localOnly=false){
   if(!saveLocal())return false
+  if(localOnly)return true
   cloud.save(data)
   if(await flushCloud())return true
   // Replace the pending deletion before reconnect can replay it. Keep other edits.
@@ -122,6 +116,7 @@ async function openJournal(id){
   }else{
     storageKey='saunawise.v1'
     data=JSON.parse(localStorage.getItem(storageKey))??{mode:0,rounds:2,log:[],run:null}
+    restoreLocalFeed(data)
   }
   data.posts??=[]
   data.following??=[]
@@ -191,7 +186,7 @@ $('calendar').textContent=new Date().toLocaleDateString(undefined,{weekday:'long
 function settings(){
   const onboarding=!data.goal
   $('form').innerHTML=`<h2 tabindex="-1" autofocus>${onboarding?'Make SaunaWise yours':'Session preferences'}</h2>
-  <p>${cloud?'Your journal syncs to your account. Only workouts you explicitly share appear in the feed.':'Sessions stay in this browser. Your profile is private.'}</p>
+  <p>${cloud?'Your journal syncs to your account. Saved workouts appear in your feed and stay private until you share them.':'Sessions stay in this browser. Your profile is private.'}</p>
   <label>Display name<input name="nickname" maxlength="30" placeholder="Optional"></label>
   <label>Temperature<select name="unit" required><option value="">Choose a unit</option><option value="F">Fahrenheit °F</option><option value="C">Celsius °C</option></select></label>
   <label>Which session should appear first?<select name="favorite">${modes.map((name,i)=>`<option value="${i}">${name}</option>`).join('')}</select></label>

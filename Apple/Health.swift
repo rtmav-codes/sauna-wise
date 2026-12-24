@@ -369,6 +369,224 @@ struct PulseReport {
 }
 
 #if os(iOS) || os(macOS)
+struct PostWorkoutContext {
+    enum WorkoutType: String, CaseIterable {
+        case traditionalStrengthTraining = "traditional_strength"
+        case functionalStrengthTraining = "functional_strength"
+        case coreTraining = "core"
+        case highIntensityIntervalTraining = "hiit"
+
+        var label: String {
+            switch self {
+            case .traditionalStrengthTraining: return "Strength training"
+            case .functionalStrengthTraining: return "Functional strength training"
+            case .coreTraining: return "Core training"
+            case .highIntensityIntervalTraining: return "HIIT"
+            }
+        }
+    }
+
+    let workoutType: WorkoutType
+    let minutesSinceWorkout: Int
+    let triggersHypertrophyAlert: Bool
+
+    init?(workoutType: WorkoutType, workoutEnd: Date, sessionStart: Date, mode: Mode) {
+        let gap = sessionStart.timeIntervalSince(workoutEnd)
+        guard (0...14_400).contains(gap) else { return nil }
+        self.workoutType = workoutType
+        minutesSinceWorkout = Int(gap / 60)
+        triggersHypertrophyAlert = mode == .ice || mode == .contrast
+    }
+}
+
+struct HeartRateRecovery {
+    let peakBPM: Int
+    let tenMinuteBPM, tenMinuteSeconds: Int?
+    let thirtyMinuteBPM, thirtyMinuteSeconds: Int?
+    let restingBPM: Int?
+
+    // A rise is a negative drop. Never convert it to a positive recovery.
+    var dropBPM: Int? { (thirtyMinuteBPM ?? tenMinuteBPM).map { peakBPM - $0 } }
+    var dropPercent: Double? { dropBPM.map { 100 * Double($0) / Double(peakBPM) } }
+    var towardBaseline: Bool? {
+        guard let restingBPM, let last = thirtyMinuteBPM ?? tenMinuteBPM else { return nil }
+        return abs(last - restingBPM) < abs(peakBPM - restingBPM)
+    }
+
+    init?(peak: Double, cooldown: [RecapPulse.Point], restingBPM: Double?) {
+        // Compare disjoint windows around each target. A sparse reading can
+        // never represent both checkpoints or masquerade as an exact reading.
+        guard (20...250).contains(peak) else { return nil }
+        let valid = cooldown.filter { (20...250).contains($0.bpm) }
+        let ten = valid.filter { (300..<1200).contains($0.elapsed) }
+            .min { abs($0.elapsed - 600) < abs($1.elapsed - 600) }
+        let thirty = valid.filter { (1200...1800).contains($0.elapsed) }.max { $0.elapsed < $1.elapsed }
+        guard ten != nil || thirty != nil else { return nil }
+        peakBPM = Int(peak.rounded())
+        tenMinuteBPM = ten.map { Int($0.bpm.rounded()) }
+        tenMinuteSeconds = ten.map { Int($0.elapsed) }
+        thirtyMinuteBPM = thirty.map { Int($0.bpm.rounded()) }
+        thirtyMinuteSeconds = thirty.map { Int($0.elapsed) }
+        self.restingBPM = restingBPM.flatMap { (20...250).contains($0) ? Int($0.rounded()) : nil }
+    }
+}
+
+typealias HealthValue = (time: Date, value: Double)
+
+private func mean(_ values: [Double]) -> Double? {
+    values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
+}
+
+// Average by day first, so nights with more frequent measurements don't
+// dominate a comparison. A missing night is never treated as zero.
+private func dailyValues(_ samples: [HealthValue], calendar: Calendar) -> [Date: Double] {
+    Dictionary(grouping: samples.filter { $0.value.isFinite }) { calendar.startOfDay(for: $0.time) }
+        .compactMapValues { mean($0.map(\.value)) }
+}
+
+func sleepingSkinDeltaC(_ samples: [HealthValue], before date: Date, calendar: Calendar = .current) -> Double? {
+    let available = samples.filter { $0.time <= date && $0.value.isFinite }
+    guard let latest = available.max(by: { $0.time < $1.time }),
+          date.timeIntervalSince(latest.time) <= 36 * 3600 else { return nil }
+    let day = calendar.startOfDay(for: latest.time)
+    guard let start = calendar.date(byAdding: .day, value: -14, to: day) else { return nil }
+    let nights = dailyValues(available.filter { $0.time >= start }, calendar: calendar)
+    let previous = nights.filter { $0.key < day }
+    guard previous.count >= 5, let value = nights[day], let baseline = mean(Array(previous.values)),
+          abs(value - baseline) <= 10 else { return nil }
+    return value - baseline
+}
+
+struct ThermalAdaptation {
+    enum Association { case recovery, fatigue, mixed }
+
+    struct Trend {
+        let recent, prior: Double
+        var delta: Double { recent - prior }
+
+        init(recent: Double, prior: Double) {
+            self.recent = recent
+            self.prior = prior
+        }
+
+        init?(days: [Date: Double], start: Date, split: Date, today: Date) {
+            let last = days.filter { $0.key >= split && $0.key <= today }
+            let earlier = days.filter { $0.key >= start && $0.key < split }
+            guard last.count >= 3, earlier.count >= 3,
+                  let recent = mean(Array(last.values)), let prior = mean(Array(earlier.values)) else { return nil }
+            self.init(recent: recent, prior: prior)
+        }
+    }
+
+    let overnightHRV, restingHR, sleepHours, sleepContinuity: Trend?
+    let weeklyMinutes: Trend
+    let association: Association?
+
+    // The sign of covariance gives the direction of a weekly relationship.
+    // Require paired measurements in at least three weeks. With four weeks
+    // at most, showing a numerical coefficient would imply false precision.
+    private static func association(dose: [Double], hrv: [[Double]], resting: [[Double]]) -> Association? {
+        let weeks = dose.indices.filter { hrv[$0].count >= 3 && resting[$0].count >= 3 }
+        let minutes = weeks.map { dose[$0] }
+        guard weeks.count >= 3, Set(minutes).count > 1, let average = mean(minutes) else { return nil }
+        func covariance(_ values: [[Double]]) -> Double {
+            let weekly = weeks.compactMap { mean(values[$0]) }
+            guard let center = mean(weekly) else { return 0 }
+            return zip(minutes, weekly).reduce(0) { $0 + ($1.0 - average) * ($1.1 - center) }
+        }
+        let variability = covariance(hrv), pulse = covariance(resting)
+        if variability > 0 && pulse < 0 { return .recovery }
+        if variability < 0 && pulse > 0 { return .fatigue }
+        return .mixed
+    }
+
+    // Sleep stages, summaries and different devices can overlap. Count
+    // each instant once and assign both sides of midnight to one night.
+    private static func merged(_ intervals: [DateInterval]) -> [DateInterval] {
+        var result: [DateInterval] = []
+        for interval in intervals.sorted(by: { $0.start < $1.start }) where interval.duration > 0 {
+            if let last = result.last, last.end >= interval.start {
+                result[result.count - 1] = DateInterval(start: last.start, end: max(last.end, interval.end))
+            } else {
+                result.append(interval)
+            }
+        }
+        return result
+    }
+
+    init(history: [Session], hrv: [HealthValue], resting: [HealthValue], asleep: [DateInterval],
+         awake: [DateInterval], now: Date = Date(), calendar: Calendar = .current) {
+        let today = calendar.startOfDay(for: now)
+        let start = calendar.date(byAdding: .day, value: -27, to: today)!
+        let split = calendar.date(byAdding: .day, value: -6, to: today)!
+        func trend(_ values: [Date: Double]) -> Trend? {
+            Trend(days: values, start: start, split: split, today: today)
+        }
+        func night(_ time: Date) -> Date {
+            let day = calendar.startOfDay(for: time)
+            return calendar.component(.hour, from: time) < 12 ? day : calendar.date(byAdding: .day, value: 1, to: day)!
+        }
+        let sleep = Self.merged(asleep.filter { $0.end <= now })
+        let nights = Dictionary(grouping: sleep) { night($0.start) }
+        let hours = nights.mapValues { $0.reduce(0) { $0 + $1.duration } / 3600 }
+        sleepHours = trend(hours)
+        let waking = Dictionary(grouping: Self.merged(awake.filter { $0.end <= now })) { night($0.start) }
+        var continuity: [Date: Double] = [:]
+        for (day, intervals) in nights {
+            guard let gaps = waking[day], let duration = hours[day] else { continue }
+            let combined = Self.merged(intervals + gaps).reduce(0) { $0 + $1.duration } / 3600
+            if combined > duration { continuity[day] = 100 * duration / combined }
+        }
+        sleepContinuity = trend(continuity)
+        // An overnight HRV comparison requires an actual asleep interval.
+        // Daytime readings and in-bed or awake samples cannot stand in for it.
+        var nightValues: [Date: [Double]] = [:]
+        var remaining = sleep[...]
+        for sample in hrv.sorted(by: { $0.time < $1.time }) where sample.value.isFinite && sample.value > 0 {
+            while let first = remaining.first, first.end <= sample.time { remaining.removeFirst() }
+            let hour = calendar.component(.hour, from: sample.time)
+            guard let interval = remaining.first, interval.start <= sample.time, hour >= 18 || hour < 12 else { continue }
+            nightValues[night(interval.start), default: []].append(sample.value)
+        }
+        let variability = nightValues.compactMapValues(mean)
+        let pulse = dailyValues(resting.filter {
+            $0.time <= now && (20...250).contains($0.value)
+        }, calendar: calendar)
+        overnightHRV = trend(variability)
+        restingHR = trend(pulse)
+        func week(_ date: Date) -> Int {
+            (calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: today).day ?? 0) / 7
+        }
+        func byWeek(_ values: [Date: Double]) -> [[Double]] {
+            var weeks = Array(repeating: [Double](), count: 4)
+            for (date, value) in values where date >= start && date <= today {
+                weeks[week(date)].append(value)
+            }
+            return weeks
+        }
+        var minutes = Array(repeating: 0.0, count: 4)
+        for session in history where session.date >= start && session.date <= now
+            && session.start == nil && (0...86_400).contains(session.saved) {
+            minutes[week(session.date)] += session.saved / 60
+        }
+        weeklyMinutes = Trend(recent: minutes[0], prior: minutes.dropFirst().reduce(0, +) / 3)
+        association = Self.association(dose: minutes, hrv: byWeek(variability), resting: byWeek(pulse))
+    }
+
+    var interpretation: String {
+        switch association {
+        case .recovery:
+            return "Weeks with more logged exposure tended to have higher overnight HRV and lower resting HR. Check whether you also felt more rested."
+        case .fatigue:
+            return "Weeks with more logged exposure tended to have lower overnight HRV and higher resting HR. Compare with sleep and soreness for signs of accumulating fatigue."
+        case .mixed:
+            return "Recovery signals varied across weeks. Compare sleep and next-day check-ins before drawing conclusions."
+        case nil:
+            return "Compare recovery as you log different doses and collect readings over at least three weeks."
+        }
+    }
+}
+
 // The wire format deliberately omits sample IDs, absolute dates, devices,
 // profile measurements and the full-resolution trace.
 struct SummaryHeartRate: Encodable, Hashable, Sendable {
@@ -394,13 +612,19 @@ struct RecapPulse {
     private(set) var heartRate: SummaryHeartRate?
     private(set) var zoneSeconds: [Int]?
     private(set) var average: Double = 0
+    private(set) var cooldown: [Point] = []
+    private(set) var recovery: HeartRateRecovery?
+    private(set) var postWorkout: PostWorkoutContext?
+    private(set) var respiratoryRate: Double?
+    private(set) var respiratoryWindowLabel: String?
+    private(set) var skinTemperatureDeltaC: Double?
 
     private init() {}
 
-    // Manual sessions have no recorded windows. Never substitute the time
+    // Older manual sessions have no recorded windows. Never substitute the time
     // someone entered a journal entry for an actual measurement interval.
     static func windows(_ record: Session) -> [DateInterval]? {
-        guard (0...86_400).contains(record.saved), let intervals = record.intervals,
+        guard record.start == nil, (0...86_400).contains(record.saved), let intervals = record.intervals,
               let windows = HeartRateZones.activeIntervals(intervals), !windows.isEmpty,
               windows.reduce(0, { $0 + $1.duration }) <= record.saved + 0.001 else { return nil }
         return windows
@@ -414,8 +638,25 @@ struct RecapPulse {
             .prefix(5).map { $0 }
     }
 
-    init(record: Session, readings: [PulseReading], cutoffs: ZoneCutoffs?, recent: [PulseReport] = []) {
+    init(record: Session, readings: [PulseReading], cutoffs: ZoneCutoffs?, recent: [PulseReport] = [],
+         restingBPM: Double? = nil, postWorkout: PostWorkoutContext? = nil,
+         respiration: [HealthValue] = [], skinTemperatureDeltaC: Double? = nil) {
         guard let active = Self.windows(record) else { return }
+        self.postWorkout = postWorkout
+        self.skinTemperatureDeltaC = skinTemperatureDeltaC
+        let breaths = respiration.filter { (1...100).contains($0.value) }
+        let during = breaths.filter { sample in
+            active.contains { $0.start <= sample.time && sample.time < $0.end }
+        }
+        let nearby = breaths.filter {
+            (-120..<0).contains($0.time.timeIntervalSince(active[0].start))
+                || (0...120).contains($0.time.timeIntervalSince(active[active.count - 1].end))
+        }
+        let selected = during.isEmpty ? nearby : during
+        if !selected.isEmpty {
+            respiratoryRate = selected.reduce(0) { $0 + $1.value } / Double(selected.count)
+            respiratoryWindowLabel = during.isEmpty ? "Within 2 min of the session" : "During exposure"
+        }
         let valid = readings.filter { (20...250).contains($0.bpm) }
         guard let report = PulseReport(readings: valid, during: active),
               report.samples.count <= 100_000 else { return }
@@ -446,6 +687,21 @@ struct RecapPulse {
         // Compare with the same sensor near one minute after finish. A stale
         // final reading cannot establish an end-to-recovery change.
         let end = final.end
+        // Keep the post-session trace independent from averages, zones and
+        // the bounded series uploaded to the summary service.
+        let after = valid.filter {
+            $0.sourceID == report.sourceID && $0.start > end && $0.end.timeIntervalSince(end) <= 1800
+        }.sorted {
+            $0.start == $1.start ? $0.id.uuidString < $1.id.uuidString : $0.start < $1.start
+        }
+        var seen = Set<UUID>()
+        for reading in after where seen.insert(reading.id).inserted {
+            let seconds = reading.start.timeIntervalSince(end)
+            guard cooldown.last?.elapsed != seconds else { continue }
+            let connected = cooldown.last.map { seconds - $0.elapsed <= 15 } ?? false
+            cooldown.append(Point(elapsed: seconds, bpm: reading.bpm, connectsToPrevious: connected))
+        }
+        self.recovery = HeartRateRecovery(peak: report.peak, cooldown: cooldown, restingBPM: restingBPM)
         let recentEnd = measuredAt >= final.start && end.timeIntervalSince(measuredAt) <= 15
         let recovery = recentEnd ? valid.filter {
             $0.sourceID == report.sourceID && $0.start.timeIntervalSince(end) >= 1 && $0.end.timeIntervalSince(end) <= 180
@@ -521,6 +777,7 @@ import SwiftUI
 #if TIMER_ONLY
 struct HealthPanel: View {
     let unit: String
+    var history: [Session] = []
     var body: some View {
         Text("Timer test build · Apple Health disabled").font(.caption)
             #if os(watchOS)
@@ -542,20 +799,106 @@ struct SessionPulse: View {
 #else
 import HealthKit
 
+#if os(iOS)
+private let perMinute = HKUnit.count().unitDivided(by: .minute())
+
+private func quantities(_ type: HKQuantityTypeIdentifier, unit: HKUnit, from start: Date,
+                        until end: Date, store: HKHealthStore) async -> [HealthValue] {
+    guard !Task.isCancelled, start < end else { return [] }
+    let bounds = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictEndDate)
+    let query = HKSampleQueryDescriptor(
+        predicates: [.quantitySample(type: HKQuantityType(type), predicate: bounds)], sortDescriptors: [])
+    guard let samples = try? await query.result(for: store), !Task.isCancelled else { return [] }
+    return samples.compactMap { sample in
+        guard sample.metadata?[HKMetadataKeyWasUserEntered] as? Bool != true else { return nil }
+        let value = sample.quantity.doubleValue(for: unit)
+        return value.isFinite ? (sample.endDate, value) : nil
+    }
+}
+
+private func skinDelta(before date: Date, store: HKHealthStore) async -> Double? {
+    let values = await quantities(.appleSleepingWristTemperature, unit: .degreeCelsius(),
+                                  from: date.addingTimeInterval(-17 * 86_400), until: date, store: store)
+    return sleepingSkinDeltaC(values, before: date)
+}
+
+private struct AdaptationCard: View {
+    let data: ThermalAdaptation
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("4-week adaptation", systemImage: "chart.xyaxis.line").font(.headline)
+            Text("Last 7 days vs. previous 21 days").font(.caption).foregroundStyle(.secondary)
+            trend("Weekly thermal dose", data.weeklyMinutes, "min", color: .swHeat)
+            Divider()
+            trend("Overnight HRV", data.overnightHRV, "ms")
+            trend("Resting HR", data.restingHR, "bpm")
+            trend("Time asleep", data.sleepHours, "h")
+            if let continuity = data.sleepContinuity {
+                trend("Sleep continuity", continuity, "%", deltaUnit: "pts")
+                Text("Continuity is the share of recorded sleep and awake time spent asleep.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text(data.interpretation).font(.subheadline)
+            Text("Trends need at least three days of readings in each period. These comparisons can’t establish cause.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .privacySensitive()
+        .swCard()
+        .swCardRow()
+    }
+
+    private func trend(_ label: String, _ trend: ThermalAdaptation.Trend?, _ unit: String,
+                       deltaUnit: String? = nil, color: Color = .primary) -> some View {
+        LabeledContent {
+            if let trend {
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("\(trend.recent, format: .number.precision(.fractionLength(0...1))) \(unit)")
+                        .font(.headline.monospacedDigit()).foregroundStyle(color)
+                    Text("\(trend.delta, format: .number.precision(.fractionLength(0...1)).sign(strategy: .always())) \(deltaUnit ?? unit)")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            } else {
+                Text("More data needed").font(.caption).foregroundStyle(.secondary)
+            }
+        } label: {
+            Text(label).font(.subheadline.weight(.medium))
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+#endif
+
 struct HealthPanel: View {
     let unit: String
+    var history: [Session] = []
     @EnvironmentObject private var settings: PulseSettings
     @State private var rows: [String] = []
     @State private var loading = false
+    #if os(iOS)
+    @State private var adaptation: ThermalAdaptation?
+    #endif
 
     var body: some View {
-        Section("Latest Apple Health readings") {
+        #if os(iOS)
+        if let adaptation { AdaptationCard(data: adaptation) }
+        #endif
+        Section("Apple Health") {
+            #if os(iOS)
+            if adaptation == nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("4-week adaptation", systemImage: "chart.xyaxis.line").font(.headline)
+                    Text("Compare weekly thermal minutes with overnight HRV, resting HR and sleep. These trends stay on this device.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            #endif
             Button(loading || settings.requestingHealth ? "Reading…" : "Read Apple Health") {
                 guard HKHealthStore.isHealthDataAvailable() else {
                     rows = ["Apple Health is unavailable on this device."]
                     return
                 }
-                let types = Set(metrics.map { HKQuantityType($0.0) })
+                let types = readTypes
                 settings.requestHealth(includingMetrics: true) {
                     try await HKHealthStore().requestAuthorization(toShare: [], read: types)
                 }
@@ -569,7 +912,16 @@ struct HealthPanel: View {
             .watchRow()
             #endif
             .task(id: settings.metricsRequestID) {
-                if settings.metricsRequestID != nil { await load() }
+                if settings.metricsRequestID != nil {
+                    await load()
+                } else {
+                    #if os(iOS)
+                    guard HKHealthStore.isHealthDataAvailable(),
+                          (try? await HKHealthStore().statusForAuthorizationRequest(toShare: [], read: readTypes)) == .unnecessary
+                    else { return }
+                    await load()
+                    #endif
+                }
             }
             if settings.healthRequestFailed {
                 Text("Couldn’t request Apple Health. Try again.").font(.caption)
@@ -590,7 +942,7 @@ struct HealthPanel: View {
                 #if os(iOS)
                 .foregroundStyle(.secondary)
                 #endif
-            Text("These readings may predate your session. Wrist temperature is measured during sleep.")
+            Text("These readings may predate your session.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         #if os(iOS)
@@ -600,12 +952,20 @@ struct HealthPanel: View {
         #endif
     }
 
+    private var readTypes: Set<HKObjectType> {
+        let types = Set<HKObjectType>(metrics.map { HKQuantityType($0.0) })
+        #if os(iOS)
+        return types.union([HKQuantityType(.heartRateVariabilitySDNN), HKQuantityType(.restingHeartRate),
+                            HKCategoryType(.sleepAnalysis), HKQuantityType(.appleSleepingWristTemperature)])
+        #else
+        return types
+        #endif
+    }
+
     private var metrics: [(HKQuantityTypeIdentifier, String, HKUnit, String)] {
         [
             (.heartRate, "Heart rate", .count().unitDivided(by: .minute()), "bpm"),
-            (.heartRateVariabilitySDNN, "HRV", .secondUnit(with: .milli), "ms"),
-            (.vo2Max, "VO₂ max", HKUnit(from: "ml/kg*min"), "mL/kg/min"),
-            (.appleSleepingWristTemperature, "Sleeping wrist", unit == "F" ? .degreeFahrenheit() : .degreeCelsius(), "°" + unit)
+            (.vo2Max, "VO₂ max", HKUnit(from: "ml/kg*min"), "mL/kg/min")
         ]
     }
 
@@ -629,6 +989,35 @@ struct HealthPanel: View {
                 values.append("\(metric.1) · No reading available")
             }
         }
+        #if os(iOS)
+        let now = Date()
+        guard !Task.isCancelled,
+              let start = Calendar.current.date(byAdding: .day, value: -28, to: now) else { return }
+        async let hrv = quantities(.heartRateVariabilitySDNN, unit: .secondUnit(with: .milli),
+                                   from: start, until: now, store: store)
+        async let resting = quantities(.restingHeartRate, unit: perMinute, from: start, until: now, store: store)
+        async let skin = skinDelta(before: now, store: store)
+        let bounds = HKQuery.predicateForSamples(withStart: start, end: now, options: .strictEndDate)
+        let query = HKSampleQueryDescriptor(
+            predicates: [.categorySample(type: HKCategoryType(.sleepAnalysis), predicate: bounds)], sortDescriptors: [])
+        let sleep = (try? await query.result(for: store)) ?? []
+        var asleep: [DateInterval] = [], awake: [DateInterval] = []
+        for sample in sleep where sample.endDate > sample.startDate {
+            guard let category = HKCategoryValueSleepAnalysis(rawValue: sample.value) else { continue }
+            let interval = DateInterval(start: sample.startDate, end: sample.endDate)
+            if HKCategoryValueSleepAnalysis.allAsleepValues.contains(category) { asleep.append(interval) }
+            if category == .awake { awake.append(interval) }
+        }
+        if let delta = await skin {
+            let relative = unit == "F" ? delta * 1.8 : delta
+            let text = relative.formatted(.number.precision(.fractionLength(1)).sign(strategy: .always()))
+            values.append("Sleeping skin trend · \(text)°\(unit) vs. 14-day baseline")
+        }
+        let trends = await ThermalAdaptation(history: history, hrv: hrv, resting: resting,
+                                             asleep: asleep, awake: awake, now: now)
+        guard !Task.isCancelled else { return }
+        adaptation = trends
+        #endif
         if !Task.isCancelled { rows = values }
     }
 }
@@ -824,6 +1213,33 @@ private struct CompletedPulse: View {
 #endif
 
 #if os(iOS)
+#if !TIMER_ONLY
+private func workoutContext(mode: Mode, before start: Date, store: HKHealthStore) async -> PostWorkoutContext? {
+    // Pad strict predicate endpoints and apply inclusive bounds to the
+    // actual end timestamp, even for workouts starting before the window.
+    let range = HKQuery.predicateForSamples(withStart: start.addingTimeInterval(-14_401),
+                                            end: start.addingTimeInterval(1), options: .strictEndDate)
+    let query = HKSampleQueryDescriptor(predicates: [.workout(range)],
+                                        sortDescriptors: [SortDescriptor(\HKWorkout.endDate, order: .reverse)])
+    guard let workouts = try? await query.result(for: store) else { return nil }
+    for workout in workouts {
+        let type: PostWorkoutContext.WorkoutType
+        switch workout.workoutActivityType {
+        case .traditionalStrengthTraining: type = .traditionalStrengthTraining
+        case .functionalStrengthTraining: type = .functionalStrengthTraining
+        case .coreTraining: type = .coreTraining
+        case .highIntensityIntervalTraining: type = .highIntensityIntervalTraining
+        default: continue
+        }
+        if let context = PostWorkoutContext(workoutType: type, workoutEnd: workout.endDate,
+                                            sessionStart: start, mode: mode) {
+            return context
+        }
+    }
+    return nil
+}
+#endif
+
 extension PulseSettings {
     #if !TIMER_ONLY
     fileprivate func prepareHeartRate(in store: HKHealthStore) async -> Bool {
@@ -839,26 +1255,52 @@ extension PulseSettings {
             }
         }
     }
+
+    // A live timer asks only for heart rate. Once saved, a recap can request
+    // additional types, even when that timer already completed authorization.
+    // Sleep and HRV permissions are exclusive to the Insights panel.
+    private func prepareRecapHealth(in store: HKHealthStore) async -> Bool {
+        await healthRequest?.value
+        guard !Task.isCancelled else { return false }
+        let types: Set<HKObjectType> = [HKQuantityType(.heartRate), HKQuantityType(.restingHeartRate),
+                                        HKQuantityType(.respiratoryRate), HKQuantityType(.appleSleepingWristTemperature),
+                                        HKObjectType.workoutType()]
+        let status = try? await store.statusForAuthorizationRequest(toShare: [], read: types)
+        guard !Task.isCancelled else { return false }
+        if status == .shouldRequest {
+            requestHealth { try await store.requestAuthorization(toShare: [], read: types) }
+            await healthRequest?.value
+        }
+        return await prepareHeartRate(in: store)
+    }
     #endif
 
-    func recapPulse(record: Session, history: [Session], nextStart: Date?) async -> RecapPulse {
+    func recapPulse(record: Session, history: [Session], nextStart: Date? = nil) async -> RecapPulse {
         #if TIMER_ONLY
         return .empty
         #else
-        guard let active = RecapPulse.windows(record), let end = active.last?.end,
+        guard nextStart == nil, let active = RecapPulse.windows(record),
+              let start = active.first?.start, let end = active.last?.end,
               HKHealthStore.isHealthDataAvailable() else { return .empty }
         let store = HKHealthStore()
-        guard await prepareHeartRate(in: store) else { return .empty }
+        guard await prepareRecapHealth(in: store) else { return .empty }
         var windows = active
         let next = history.lazy.filter { $0.id != record.id && $0.date >= end }.map(\.date).min()
-        // Stop at the next timer even if that session hasn't been saved yet.
-        let until = min(Date(), next ?? .distantFuture, nextStart ?? .distantFuture, end.addingTimeInterval(180))
+        // A second exposure ends the cooldown. Strict end-date queries
+        // exclude their upper bound, so include an exact 30-minute sample.
+        let until = min(Date(), next ?? .distantFuture, end.addingTimeInterval(1800.001))
         if until > end { windows.append(.init(start: end, end: until)) }
+        async let workout = workoutContext(mode: record.mode, before: start, store: store)
+        async let breathing = quantities(.respiratoryRate, unit: perMinute, from: start.addingTimeInterval(-120),
+                                         until: min(until, end.addingTimeInterval(120)), store: store)
+        async let skin = skinDelta(before: start, store: store)
+        async let resting = quantities(.restingHeartRate, unit: perMinute, from: start.addingTimeInterval(-7 * 86_400),
+                                       until: start, store: store)
         let readings = await heartReadings(in: windows, store: store)
-        guard !readings.isEmpty, !Task.isCancelled else { return .empty }
+        guard !Task.isCancelled else { return .empty }
         var recent: [PulseReport] = []
         let priorWindows = RecapPulse.recentWindows(for: record, history: history)
-        if !priorWindows.isEmpty {
+        if !readings.isEmpty && !priorWindows.isEmpty {
             // One bounded comparison query instead of five sequential round trips.
             let prior = await heartReadings(in: priorWindows.flatMap { $0 }, store: store)
                 .filter { (20...250).contains($0.bpm) }
@@ -868,26 +1310,29 @@ extension PulseSettings {
                 return PulseReport(readings: prior.filter { $0.start >= start && $0.start < end }, during: intervals)
             }
         }
-        return RecapPulse(record: record, readings: readings, cutoffs: cutoffs, recent: recent)
+        let baseline = await dailyValues(resting.filter { (20...250).contains($0.value) }, calendar: .current)
+        return await RecapPulse(record: record, readings: readings, cutoffs: cutoffs, recent: recent,
+                                restingBPM: mean(Array(baseline.values)), postWorkout: workout,
+                                respiration: breathing, skinTemperatureDeltaC: skin)
         #endif
     }
 
     // WatchConnectivity can deliver a completion before HealthKit syncs the
-    // underlying samples. Coalesce batches and check for recovery just once
-    // near the one-minute mark, never on every post-session measurement.
+    // underlying samples. Coalesce batches around each checkpoint instead
+    // of regenerating the summary on every post-session measurement.
     func observeRecapPulse(record: Session) async {
         #if !TIMER_ONLY
         guard let active = RecapPulse.windows(record), let end = active.last?.end,
               HKHealthStore.isHealthDataAvailable() else { return }
         let store = HKHealthStore()
         guard await prepareHeartRate(in: store) else { return }
-        let windows = active + [DateInterval(start: end, duration: 180)]
+        let windows = active + [DateInterval(start: end, duration: 1800.001)]
         let query = HKAnchoredObjectQueryDescriptor(predicates: [heartRatePredicate(in: windows)], anchor: nil)
         var update: Task<Void, Never>?
-        var recovery: Task<Void, Never>?
+        var recovery: [Int: Task<Void, Never>] = [:]
         defer {
             update?.cancel()
-            recovery?.cancel()
+            for job in recovery.values { job.cancel() }
         }
         do {
             for try await changes in query.results(for: store).dropFirst() {
@@ -899,9 +1344,13 @@ extension PulseSettings {
                         if !Task.isCancelled { recapReadingsDidChange() }
                     }
                 }
-                if recovery == nil, changes.addedSamples.contains(where: { $0.startDate.timeIntervalSince(end) >= 1 }) {
-                    let delay = max(0, end.addingTimeInterval(60).timeIntervalSinceNow) + 2
-                    recovery = Task {
+                for sample in changes.addedSamples {
+                    let elapsed = sample.startDate.timeIntervalSince(end)
+                    guard elapsed >= 1 else { continue }
+                    let checkpoint = elapsed < 300 ? 60 : elapsed < 1200 ? 600 : 1800
+                    guard recovery[checkpoint] == nil else { continue }
+                    let delay = max(0, end.addingTimeInterval(Double(checkpoint)).timeIntervalSinceNow) + 2
+                    recovery[checkpoint] = Task {
                         try? await Task.sleep(for: .seconds(delay))
                         if !Task.isCancelled { recapReadingsDidChange() }
                     }
@@ -943,13 +1392,22 @@ struct RecapPulseView: View {
                 .accessibilityLabel("Session heart rate chart")
                 .accessibilityValue("\(hr.entryBPM) at \(clock(firstElapsed)), \(hr.endBPM) at \(clock(lastElapsed))")
                 HStack {
-                    Text(verbatim: clock(0))
-                    Spacer()
-                    if pulse.duration >= 2 { Text(verbatim: clock(pulse.duration / 2)) }
-                    Spacer()
-                    Text(verbatim: clock(pulse.duration))
+                    if let last = pulse.cooldown.last {
+                        Text("Session · \(clock(pulse.duration))").foregroundStyle(Color.swHeat)
+                        Spacer()
+                        Text("Cooldown · +\(clock(last.elapsed))").foregroundStyle(DialInk.ice.stroke)
+                    } else {
+                        Text(verbatim: clock(0))
+                        Spacer()
+                        if pulse.duration >= 2 { Text(verbatim: clock(pulse.duration / 2)) }
+                        Spacer()
+                        Text(verbatim: clock(pulse.duration))
+                    }
                 }
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                if let recovery = pulse.recovery {
+                    recoveryDetails(recovery)
+                }
                 if let recovery = hr.recoveryBPM, let seconds = hr.recoverySeconds {
                     LabeledContent("\(clock(Double(seconds))) after finish") {
                         Text("\(hr.endBPM) → \(recovery) BPM")
@@ -971,6 +1429,41 @@ struct RecapPulseView: View {
 
     private var firstElapsed: TimeInterval { pulse.points.first?.elapsed ?? 0 }
     private var lastElapsed: TimeInterval { pulse.points.last?.elapsed ?? 0 }
+
+    private func recoveryDetails(_ recovery: HeartRateRecovery) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Post-session recovery", systemImage: "heart.text.square")
+                .font(.headline).foregroundStyle(DialInk.ice.stroke)
+            if let drop = recovery.dropBPM, let percent = recovery.dropPercent {
+                Text("\(abs(drop)) BPM \(drop >= 0 ? "drop" : "rise") · \(abs(percent), format: .number.precision(.fractionLength(1)))%")
+                    .font(.title3.bold().monospacedDigit())
+                Text("From your session peak to the latest checkpoint")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let bpm = recovery.tenMinuteBPM, let elapsed = recovery.tenMinuteSeconds {
+                checkpoint(elapsed: elapsed, bpm: bpm, peak: recovery.peakBPM)
+            }
+            if let bpm = recovery.thirtyMinuteBPM, let elapsed = recovery.thirtyMinuteSeconds {
+                checkpoint(elapsed: elapsed, bpm: bpm, peak: recovery.peakBPM)
+            }
+            if let baseline = recovery.restingBPM, let toward = recovery.towardBaseline {
+                Text(toward ? "Closer to your 7-day resting average of \(baseline) BPM." :
+                        "No move closer to your 7-day resting average of \(baseline) BPM.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Text("Closest readings to 10 and 30 minutes. Dashed lines connect gaps between readings.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(12)
+        .background(DialInk.ice.stroke.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func checkpoint(elapsed: Int, bpm: Int, peak: Int) -> some View {
+        LabeledContent("+\(clock(Double(elapsed)))") {
+            Text("\(bpm) BPM · \(bpm - peak, format: .number.sign(strategy: .always())) vs. peak")
+        }
+        .font(.subheadline.monospacedDigit())
+    }
 
     private func metric(_ name: String, _ bpm: Double) -> some View {
         VStack(spacing: 2) {
@@ -1015,17 +1508,22 @@ struct RecapPulseView: View {
     }
 
     private func draw(in context: inout GraphicsContext, size: CGSize, low: RecapPulse.Point, peak: RecapPulse.Point) {
-        let padding = max(6, (peak.bpm - low.bpm) * 0.12)
-        let bottom = low.bpm - padding, top = peak.bpm + padding
+        let minBPM = min(low.bpm, pulse.cooldown.map(\.bpm).min() ?? low.bpm)
+        let maxBPM = max(peak.bpm, pulse.cooldown.map(\.bpm).max() ?? peak.bpm)
+        let padding = max(6, (maxBPM - minBPM) * 0.12)
+        let bottom = minBPM - padding, top = maxBPM + padding
+        let total = max(1, pulse.duration + (pulse.cooldown.last?.elapsed ?? 0))
+        func x(_ elapsed: Double) -> CGFloat { 5 + (size.width - 10) * elapsed / total }
+        let finishX = x(pulse.duration)
         func y(_ value: Double) -> CGFloat { size.height * (top - value) / (top - bottom) }
         func location(_ point: RecapPulse.Point) -> CGPoint {
-            CGPoint(x: 5 + (size.width - 10) * point.elapsed / max(1, pulse.duration), y: y(point.bpm))
+            CGPoint(x: x(point.elapsed), y: y(point.bpm))
         }
         if let cutoffs = pulse.cutoffs {
             let bounds = [bottom] + cutoffs.zones.boundaries.map { min(top, max(bottom, $0)) } + [top]
             for index in 0..<(bounds.count - 1) where bounds[index] < bounds[index + 1] {
                 let upper = y(bounds[index + 1])
-                let band = CGRect(x: 0, y: upper, width: size.width, height: y(bounds[index]) - upper)
+                let band = CGRect(x: 0, y: upper, width: finishX, height: y(bounds[index]) - upper)
                 context.fill(Path(band), with: .color(zoneColor(index, count: bounds.count - 1).opacity(0.09)))
             }
         }
@@ -1038,7 +1536,7 @@ struct RecapPulseView: View {
         context.stroke(grid, with: .color(.white.opacity(0.15)), lineWidth: 0.5)
         var mean = Path()
         mean.move(to: CGPoint(x: 0, y: y(pulse.average)))
-        mean.addLine(to: CGPoint(x: size.width, y: y(pulse.average)))
+        mean.addLine(to: CGPoint(x: finishX, y: y(pulse.average)))
         context.stroke(mean, with: .color(.white.opacity(0.55)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
 
         let gradient = Gradient(colors: [Color.swHeat.opacity(0.48), Color.swHeat.opacity(0.02)])
@@ -1067,6 +1565,34 @@ struct RecapPulseView: View {
         context.fill(area, with: .linearGradient(gradient, startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
         context.stroke(trace, with: .color(.swHeat), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
         context.fill(dots, with: .color(.swHeat))
+        if !pulse.cooldown.isEmpty {
+            let ink = DialInk.ice.stroke
+            let region = CGRect(x: finishX, y: 0, width: size.width - finishX, height: size.height)
+            context.fill(Path(region), with: .color(ink.opacity(0.06)))
+            var finish = Path()
+            finish.move(to: CGPoint(x: finishX, y: 0))
+            finish.addLine(to: CGPoint(x: finishX, y: size.height))
+            context.stroke(finish, with: .color(ink.opacity(0.6)), lineWidth: 1)
+            var path = Path(), gaps = Path(), dots = Path()
+            var previous: CGPoint?
+            for reading in pulse.cooldown {
+                let point = CGPoint(x: x(pulse.duration + reading.elapsed), y: y(reading.bpm))
+                if reading.connectsToPrevious {
+                    path.addLine(to: point)
+                } else {
+                    if let previous {
+                        gaps.move(to: previous)
+                        gaps.addLine(to: point)
+                    }
+                    path.move(to: point)
+                }
+                dots.addEllipse(in: CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4))
+                previous = point
+            }
+            context.stroke(gaps, with: .color(ink.opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
+            context.stroke(path, with: .color(ink), lineWidth: 2)
+            context.fill(dots, with: .color(ink))
+        }
         for marker in [low, peak] {
             let p = location(marker)
             let ring = Path(ellipseIn: CGRect(x: p.x - 3.5, y: p.y - 3.5, width: 7, height: 7))

@@ -22,14 +22,14 @@ Open a transferred row to see the [automatic recap](docs/SUMMARIES.md). The regu
 
 With Node 22.12+ and pnpm installed, run `pnpm install --frozen-lockfile` and `pnpm dev`. Open [the local landing page](http://127.0.0.1:4317/landing/) or [the local app](http://127.0.0.1:4317/?app=1). Sign in, select a unit, favorite mode and weekly goal, then try both manual logging and a timed session. Pause and resume, reload mid-session and use **Next** to change Contrast stages.
 
-Home shows weekly progress. Start opens the session menu. Insights contains history. The profile and notifications open from the top right. On the recap, **Share workout** opens a caption, optional photo and audience picker. Skipping this step keeps the entry private. Removing a post preserves the workout.
+Home shows weekly progress. Start opens the session menu. Insights contains history. The profile and notifications open from the top right. Saved workouts appear in **Feed** automatically, newest first. **Only you** can see a workout until you choose **Share workout** and select an audience. Deleting a post keeps the workout in History and hides its private card in this browser. Share it again from the recap to restore it.
 
 ## Accounts and privacy
 
 | Where | What persists |
 | --- | --- |
 | Watch | Completed sessions stay on the Watch and queue for the signed-in account on the paired iPhone. Acknowledgements and session IDs protect against replay. |
-| iPhone | Journals, preferences and cached recaps stay local to each profile. Automatic summaries send timing and available pulse data to OpenAI through SaunaWise. Keychain restores Google and Apple sessions across launches. The feed is a local preview. |
+| iPhone | Journals, preferences and cached recaps stay local to each profile. Completed iPhone sessions and imported Watch workouts automatically appear in that profile’s local Feed. Automatic AI summary requests send selected session, recovery and check-in values through SaunaWise. Keychain restores Google and Apple sessions across launches. |
 | Signed-in web | Configured Supabase journal, profile and account feed. Explicitly shared posts appear for their audience on refresh. Active timers stay in the browser. Automatic summaries send timing only. |
 
 Use synthetic workouts and trusted devices. Public posts are visible to signed-in accounts. Follows take effect without approval. Visible profiles include unit, favorite and goal. Comments, photos and captions can identify you. Wait for **Account synced** before leaving a tab. Failed writes may be lost on reload. Browser storage has a size limit.
@@ -39,11 +39,11 @@ Use synthetic workouts and trusted devices. Public posts are visible to signed-i
 
 ## Health and session summaries
 
-Use **SaunaWise** and **SaunaWiseWatch** with HealthKit provisioning. The iPhone automatically requests heart rate access when needed, then loads matching Apple Health readings when you finish a timer, receive a Watch session or open a recap. **Read Apple Health** in Insights is for the separate latest-metrics panel. The Watch uses a live workout for wrist-down collection and discards it when the timer ends. Raw readings stay out of the journal and Watch transfers. The app provides no safety monitoring.
+Use **SaunaWise** and **SaunaWiseWatch** with HealthKit provisioning. The iPhone loads available Apple Health readings when you finish a timer, receive a Watch session or open a recap. Insights compares overnight and resting trends with weekly exposure. The Watch uses a live workout for wrist-down collection and discards it when the timer ends. Raw HealthKit readings stay out of the journal and Watch transfers. Estimates and reminders cannot determine whether an exposure is safe.
 
-The iPhone chart shows low, average and peak BPM over active time. Estimated time in zones excludes pauses and gaps over 15 seconds. Use your age and weight estimate or edit **Heart rate zones** in **Start** or **Insights**. The Watch shows reading counts. The web timer supports temporary manual readings. See [sampling and zone checks](WEARABLES.md).
+The iPhone chart shows low, average and peak BPM over active time, with a separate cooldown trace when available. Estimated time in zones excludes pauses, transitions and gaps over 15 seconds. Use your age and weight estimate or edit **Heart rate zones** in **Start** or **Insights**. The Watch shows reading counts. The web timer supports temporary manual readings. See [sampling and zone checks](WEARABLES.md).
 
-[Automatic session summaries](docs/SUMMARIES.md) use OpenAI through the [Go service](summary). iPhone sends timing, available heart-rate statistics, a bounded elapsed-time series, estimated zone coverage and available recovery and comparison values. Web sends timing only. Names, age, weight, notes, temperatures and session IDs stay out of summary requests. Successful recaps are cached locally. Watch shows calculated results.
+[Automatic session summaries](docs/SUMMARIES.md) use the [Go service](summary). The iPhone sends timing, selected heart rate and cooldown samples, zone estimates, thermal estimates, humidity and available workout, breathing, relative skin temperature, comfort and next-day readiness values. Web sends timing only. Names, age, weight, notes, venue, absolute temperatures, raw sleep and HRV measurements and session IDs stay out of summary requests. Successful recaps are cached locally. Watch shows calculated results.
 
 Keep `OPENAI_API_KEY` only in the server environment on Vercel. See [hosted setup](docs/SUMMARIES.md#hosted-web-and-physical-iphone) and [local testing with synthetic sessions](docs/SUMMARIES.md#local-verification).
 

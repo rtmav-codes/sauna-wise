@@ -1,4 +1,4 @@
-// Package summary accepts timing and bounded heart-rate facts, never a prompt or a journal.
+// Package summary accepts bounded session facts, never a prompt or a journal.
 package summary
 
 import (
@@ -17,28 +17,35 @@ import (
 
 const Model = "gpt-5.4-mini"
 const endpoint = "https://api.openai.com/v1/responses"
-const instruction = `Write a substantial, personalized English recap, addressing the reader as you. Use the supplied facts only. Use plain text with short headings without punctuation on their own lines, paragraphs below them and blank lines between sections. No Markdown, links, angle brackets or tables. Include the exact session mode and duration in mm:ss as given. Aim for 350–600 words with rich data. Keep sparse recaps shorter while still using several sections.
+const instruction = `Write a substantial, personalized English recap, addressing the reader as you. Use the supplied facts only. Use plain text with short headings without punctuation on their own lines, paragraphs below them and blank lines between sections. No Markdown, links, angle brackets or tables. Never name a model, vendor or AI provider. Include the exact session mode and duration in mm:ss as given. Aim for 350–600 words with rich data. Keep sparse recaps shorter while still using several sections.
 
 Session overview
 Explain duration relative to previous sessions of this mode. If available compare mean and peak heart rates with recent averages, accounting for differences in session length and the small sample size.
 
 Heart-rate response
-Include the exact average and peak numbers and the unit BPM whenever there are readings. Compare first observed BPM, low, average, peak and last reading with concrete deltas. The first observed value may be well after entry and is never a resting baseline. Describe the initial ramp, subsequent drift, plateaus and changes using elapsed times and rates from the series. This is a sample, so the peak may be absent from the trace. Do not infer trends from isolated readings or interpolate across gaps.
+Include the exact average and peak numbers and the unit BPM whenever supplied. A manual average has no trace or peak. With readings compare first observed BPM, low, average, peak and last reading with concrete deltas. The first observed value may be well after entry and is never a resting baseline. Describe the initial ramp, subsequent drift, plateaus and changes using elapsed times and rates from the series. This is a sample, so the peak may be absent from the trace. Do not infer trends from isolated readings or interpolate across gaps.
 
 Zones and load
 When there is coverage give the estimated duration and percentage of covered time for every supplied zone including zeroes. Without coverage do not estimate percentages. Explain coverage and gaps. Treat cutoffs as estimates and avoid setting zone targets. Discuss cardiovascular intensity and possible heat or cold stress in the context of the mode, time and measured response. Never infer body temperature, dehydration, diagnosis, safety, fitness or a clinical score. Do not assign unobserved stages.
 
 Cool-down
-If a recovery reading is supplied, distinguish the last session reading from the post-session reading, time and observed drop or rise. Distinguish this from a decline before the end. Never claim recovery from the peak alone.
+For heart rate recovery (HRR), compare post-session readings near 10 and 30 minutes with peak and final BPM using actual sample times. Separate an earlier decline during exposure from a cooldown drop or rise. A decline may be consistent with autonomic rebound but cannot establish it, fitness or a return to baseline. Never claim recovery from the peak alone.
+
+Thermal context
+When available relate the estimated environmental strain index to duration, cardiovascular response and conditions. Humid steam can inhibit sweat evaporation and raise strain even when modeled sweat loss is lower than in dry heat. Treat fluid loss as a rough estimate with individual variation. Tailor fluid and electrolyte guidance to the tier, with more emphasis on hydration and dietary sodium for heavy losses in dry sauna. Avoid assuming substantial sweat loss from cold immersion. Describe respiratory rate only as a sample around the session. Never attribute it to a particular stage. Describe sleeping wrist temperature only as a relative skin trend versus baseline, never as a core temperature, safety limit or direct result of this session. Omit all discussion of internal temperature.
+
+If given, separate contrast transition time from exposure. A cold finish may prolong sympathetic activation and thermogenesis. A heat or warm rest finish may favor relaxation and sleep. Frame these as possibilities. Only when the hypertrophy alert is flagged, explain that regularly immersing in cold water soon after lifting may blunt muscle growth and strength gains. Give the interval and make this conditional on resistance work, especially for HIIT or core training. Four hours is a contextual flag, never an established biological cutoff.
 
 Recovery and next session
-Offer specific conservative hydration, rest and next-session steps tied to observed numbers. Avoid fluid doses, medical advice, pushing through symptoms, increasing exposure or chasing a higher pulse. State uncertainties clearly. If any data is missing, acknowledge the limitation briefly and omit unsupported analysis. If there is no pulse data, focus on timing comparisons and practical recovery and tracking suggestions without inventing physiology.`
+Use thermal comfort and next-day readiness as subjective context. Higher soreness means more soreness. Avoid inferring cause or adaptation from a single session. Offer specific conservative hydration, rest and next-session steps tied to observed numbers. Avoid fluid or sodium doses, medical advice, pushing through symptoms, increasing exposure or chasing a higher pulse. If discussing safety, emphasize personal time and heart-rate limits and stopping for dizziness, nausea or extreme shivering. State uncertainties clearly. If any data is missing, acknowledge the limitation briefly and omit unsupported analysis. If there is no pulse data, focus on timing comparisons and practical recovery and tracking suggestions without inventing physiology.`
 
 type Facts struct {
-	Mode    string `json:"mode"`
-	Seconds *int   `json:"durationSeconds"`
-	Average *int   `json:"previousAverageSeconds"`
-	pulse   *heartRate
+	Mode     string `json:"mode"`
+	Seconds  *int   `json:"durationSeconds"`
+	Average  *int   `json:"previousAverageSeconds"`
+	pulse    *heartRate
+	recovery *heartRateRecovery
+	metrics  *thermalMetrics
 }
 
 // Decode each exact field once. Decoder's default struct matching accepts
@@ -65,10 +72,11 @@ func decodeObject(body io.Reader, fields map[string]any) bool {
 
 func parse(body io.Reader) (Facts, error) {
 	var f Facts
-	var pulse json.RawMessage
+	var pulse, recovery, metrics json.RawMessage
 	invalid := errors.New("invalid session facts")
 	if !decodeObject(body, map[string]any{
 		"mode": &f.Mode, "durationSeconds": &f.Seconds, "previousAverageSeconds": &f.Average, "heartRate": &pulse,
+		"recovery": &recovery, "metrics": &metrics,
 	}) {
 		return f, invalid
 	}
@@ -84,6 +92,18 @@ func parse(body io.Reader) (Facts, error) {
 	if pulse != nil {
 		f.pulse = new(heartRate)
 		if !f.pulse.decode(pulse, *f.Seconds) {
+			return f, invalid
+		}
+	}
+	if recovery != nil {
+		f.recovery = new(heartRateRecovery)
+		if f.pulse == nil || !f.recovery.decode(recovery, f.pulse.peak) {
+			return f, invalid
+		}
+	}
+	if metrics != nil {
+		f.metrics = new(thermalMetrics)
+		if !f.metrics.decode(metrics, f.Mode, f.pulse != nil) {
 			return f, invalid
 		}
 	}
@@ -109,16 +129,27 @@ func (f Facts) timing() string {
 }
 
 func (f Facts) input() string {
-	if f.pulse == nil {
-		return f.timing()
+	input := f.timing()
+	if f.pulse != nil {
+		input += "\n" + f.pulse.describe(*f.Seconds)
 	}
-	return f.timing() + "\n" + f.pulse.describe(*f.Seconds)
+	if f.recovery != nil {
+		input += f.recovery.describe(f.pulse.end)
+	}
+	if f.metrics != nil {
+		input += f.metrics.describe(f.Mode)
+	}
+	return input
 }
+
+var providerMention = regexp.MustCompile(`(?i)\b(?:open[ -]*ai|gemma|gpt|chat[ -]*gpt|anthropic|claude|gemini|deepseek|llama|mistral)(?:\b|[0-9])`)
+var internalTemperature = regexp.MustCompile(`(?i)\b(?:core|internal)[\s-]+(?:body[\s-]+)?temp(?:erature)?s?\b`)
 
 // Mirror the client plain-text and timing checks. This filters malformed
 // responses and unsafe formatting without claiming to verify every inference.
 func (f Facts) accepts(text string) bool {
-	if len(text) < 160 || len(text) > 12000 || !utf8.ValidString(text) {
+	if len(text) < 160 || len(text) > 12000 || !utf8.ValidString(text) ||
+		providerMention.MatchString(text) || internalTemperature.MatchString(text) {
 		return false
 	}
 	for _, r := range text {
@@ -144,6 +175,9 @@ func (f Facts) accepts(text string) bool {
 	duration := regexp.MustCompile(`(?:^|[^\w:])` + clock(*f.Seconds) + `(?:$|[^\w:])`)
 	if lines < 3 || !hasWord(f.Mode) || !duration.MatchString(lower) {
 		return false
+	}
+	if f.metrics != nil && f.metrics.manualAverage != nil {
+		return hasWord("bpm") && hasWord(fmt.Sprint(*f.metrics.manualAverage))
 	}
 	return f.pulse == nil || (hasWord("bpm") && hasWord(fmt.Sprint(f.pulse.average)) && hasWord(fmt.Sprint(f.pulse.peak)))
 }

@@ -158,6 +158,37 @@ test('signed out makes no queries, failed load can be refreshed', async t => {
   assert.equal(await feed.getByRole('status').innerText(), '')
 })
 
+test('signed-in Discover shows private workouts once alongside shared posts', async t => {
+  const db = database()
+  db.posts = []
+  const {feed, cards, card, dialog, journal, log, mount} = await session(t, db, 'a')
+  assert.equal(await cards.count(), 0)
+  assert.match(await feed.innerText(), /No workouts in your feed yet/)
+  log.splice(0, log.length,
+    {date:4, mode:2, ms:120000, temps:['Ice bath 8°C'], notes:'Journal only'},
+    {date:2, mode:1, ms:60000, temps:['Steam room 42°C']})
+  db.posts.push(post('other', 'b', 'Another account', 3), post('own', 'a', 'Already shared', 2))
+  db.fail = 'GET posts'
+  await mount()
+  assert.equal(await card('Ice bath').count(), 1, 'a failed network request must not hide a saved workout')
+  await click(feed, 'Refresh')
+  assert.equal(await cards.count(), 3)
+  assert.match(await cards.first().innerText(), /Only you/)
+  assert.match(await cards.first().innerText(), /8°C/)
+  assert.match(await cards.last().innerText(), /Already shared/)
+  assert.doesNotMatch(await feed.innerText(), /Journal only|42°C/)
+  await click(feed, 'Following')
+  assert.equal(await cards.count(), 0)
+  await click(feed, 'Discover')
+  await click(card('Ice bath'), 'Delete post')
+  await click(dialog, 'Delete post')
+  await click(feed, 'Refresh')
+  assert.equal(await cards.count(), 2)
+  assert.equal(await card('Ice bath').count(), 0)
+  assert.equal((await journal()).log.length, 2)
+  assert.ok(db.requests.every(request => request.method==='GET'))
+})
+
 test('a detached feed cannot overwrite the current journal’s following list', async t => {
   const db = database()
   const {page, journal} = await session(t, db, 'b')

@@ -21,6 +21,8 @@ final class PulseSettings: ObservableObject {
     func recapReadingsDidChange() { recapRevision += 1 }
     #endif
 
+    var temperatureUnit: String { defaults.string(forKey: "unit" + account) ?? "C" }
+
     // A locked or corrupt file may contain an override. Only fall back to the
     // profile estimate when we know there are no saved cutoffs.
     var cutoffs: ZoneCutoffs? {
@@ -276,7 +278,7 @@ private struct ZoneEditor: View {
             .listRowBackground(surface)
             Section {
                 #if os(iOS)
-                Text("Recaps use this profile’s cutoffs. AI summaries include numeric zone boundaries and estimated time by zone.")
+                Text("Recaps use this profile’s cutoffs. Each AI summary includes numeric zone boundaries and estimated time by zone.")
                     .font(.footnote)
                 #else
                 Text("Cutoffs stay with this profile on this device.").font(.footnote)
@@ -401,6 +403,85 @@ struct ZoneDistribution: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         .privacySensitive()
+    }
+}
+#endif
+
+#if os(iOS)
+struct ReadinessCard: View {
+    let account: String
+    @EnvironmentObject private var settings: PulseSettings
+    @Environment(\.scenePhase) private var phase
+    @State private var day = Date()
+    @State private var sleep = 0
+    @State private var soreness = 0
+    @State private var energy = 0
+    @State private var saved = false
+    @State private var failed = false
+
+    private var store: ThermalStore { ThermalStore(account: account) }
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text(day.formatted(date: .abbreviated, time: .omitted)).font(.headline)
+                    Spacer()
+                    if saved { Label("Saved", systemImage: "checkmark.circle.fill").foregroundStyle(.mint) }
+                }
+                rating("Sleep quality", value: $sleep)
+                rating("Soreness", value: $soreness)
+                rating("Mood & energy", value: $energy)
+                Text("1 is low and 5 is high. Higher soreness means more discomfort.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if failed { Text("Couldn’t save check-in. Try again.").font(.footnote) }
+            }
+            .swCard()
+            .privacySensitive()
+            .swCardRow()
+            .onAppear { load() }
+            .onChange(of: phase) { _, state in
+                if state == .active && !Calendar.current.isDateInToday(day) { load() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in load() }
+        } header: { Text("Next-day readiness").swEyebrow() }
+    }
+
+    private func load() {
+        day = Date()
+        let existing = store.readiness(on: day)
+        sleep = existing?.sleepQuality ?? 0
+        soreness = existing?.soreness ?? 0
+        energy = existing?.moodEnergy ?? 0
+        saved = existing != nil
+        failed = false
+    }
+
+    private func rating(_ name: String, value: Binding<Int>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(name).font(.subheadline.bold())
+            HStack(spacing: 8) {
+                ForEach(1...5, id: \.self) { score in
+                    let selected = value.wrappedValue == score
+                    Button {
+                        if !Calendar.current.isDateInToday(day) { load() }
+                        value.wrappedValue = score
+                        guard min(sleep, soreness, energy) > 0 else { return }
+                        saved = store.save(NextDayReadiness(date: day, sleepQuality: sleep, soreness: soreness, moodEnergy: energy))
+                        failed = !saved
+                        if saved { settings.recapReadingsDidChange() }
+                    } label: {
+                        Text("\(score)").font(.headline.monospacedDigit())
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .foregroundStyle(selected ? Color.black : Color.primary)
+                            .background(selected ? Color.swHeat : Color.swRaised, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(name) \(score) of 5")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
     }
 }
 #endif

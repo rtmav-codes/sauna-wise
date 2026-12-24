@@ -110,7 +110,7 @@ struct WatchSessionDial: View {
     private func mode(_ side: CGFloat) -> some View {
         HStack(spacing: side * 0.02) {
             Image(systemName: paused ? "pause.fill" : run.mode.icon)
-            Text(paused ? "PAUSED" : run.mode == .steam ? "STEAM" : run.mode.rawValue.uppercased())
+            Text(run.transitionStartedAt != nil ? "BREAK" : paused ? "PAUSED" : run.mode == .steam ? "STEAM" : run.mode.rawValue.uppercased())
         }
         .font(.system(size: side * 0.074, weight: .heavy).width(.condensed))
         .foregroundStyle(ink.glow)
@@ -138,12 +138,23 @@ struct WatchSessionDial: View {
 
     private func footer(_ side: CGFloat) -> some View {
         HStack(spacing: 0) {
-            Text(now, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day())
-                .font(.system(size: side * 0.059, weight: .semibold).width(.condensed).monospacedDigit())
-                .textCase(.uppercase)
-                .foregroundStyle(.white.opacity(0.74))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityLabel(Text(now, format: .dateTime.weekday(.wide).month(.wide).day()))
+            if run.coldEntry(at: now) {
+                Label("Breathe", systemImage: "wind")
+                    .font(.system(size: side * 0.061, weight: .bold).width(.condensed))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel("Breathe steadily. Avoid holding your breath.")
+            } else if let transition = run.transitionStartedAt {
+                Text("Walk " + clock(now.timeIntervalSince(transition)))
+                    .font(.system(size: side * 0.059, weight: .bold).monospacedDigit())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text(now, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day())
+                    .font(.system(size: side * 0.059, weight: .semibold).width(.condensed).monospacedDigit())
+                    .textCase(.uppercase)
+                    .foregroundStyle(.white.opacity(0.74))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel(Text(now, format: .dateTime.weekday(.wide).month(.wide).day()))
+            }
             Image(systemName: "chevron.down")
                 .font(.system(size: side * 0.061, weight: .bold))
                 .frame(width: side * 0.105)

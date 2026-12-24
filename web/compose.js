@@ -1,4 +1,4 @@
-import {clock,modes} from './model.js'
+import {clock,modes,setWorkoutHidden} from './model.js'
 const dialog=document.getElementById('composer')
 const form=document.getElementById('publish')
 const photo=document.getElementById('photo')
@@ -49,10 +49,12 @@ export function compose(item,data,save,onShared){
     e.preventDefault()
     if(send.disabled)return
     const {mode,date,ms}=item
+    const restore = setWorkoutHidden(data,date,false)
     data.posts.unshift({id:crypto.randomUUID(),mode,date,ms,visibility:form.elements.visibility.value,
       caption:form.elements.caption.value.trim(),photo:preview.hidden?undefined:preview.src})
     if(!save()){
       data.posts.shift()
+      restore()
       error.textContent='Browser storage is full. Remove the photo or free space and retry.'
       return
     }

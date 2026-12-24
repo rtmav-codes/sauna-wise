@@ -16,14 +16,20 @@ extension Journal {
               (.distantPast ... Date.distantFuture).contains(command.issuedAt) else { return false }
         if case let .start(mode, rounds) = command.action {
             guard current == nil, command.sequence == 1,
+                  command.venue.map({ $0.mode == mode && (0...100).contains($0.humidityPct) }) ?? true,
                   mode == .contrast ? (1...5).contains(rounds ?? 0) : rounds == nil else { return false }
             let first = TimerTimeline.Event(command: command, appliedAt: now)
             current = Session(id: id, date: now, mode: mode, start: now, plannedRounds: rounds,
                               timeline: TimerTimeline(host: host, events: [first]))
+            if let venue = command.venue {
+                current?.temperature = venue.temperature
+                current?.humidityPct = venue.humidityPct
+                current?.venueName = venue.name.isEmpty ? nil : venue.name
+            }
             return true
         }
 
-        guard var run = current, run.id == id else { return false }
+        guard var run = current, run.id == id, command.venue == nil else { return false }
         if let timeline = run.timeline {
             guard timeline.host == host, timeline.events.count + 1 == command.sequence,
                   !timeline.events.contains(where: { $0.command.id == command.id }) else { return false }
@@ -38,19 +44,33 @@ extension Journal {
             run.pause(at: time)
         case .resume:
             guard run.start == nil else { return false }
+            if let began = run.transitionStartedAt {
+                run.recordTransition(seconds: time.timeIntervalSince(began))
+                run.transitionStartedAt = nil
+            }
             run.start = time
-        case .nextStage:
+        case .nextStage, .beginTransition:
             let count = run.splits.count
             run.advanceStage(at: time, defaultRounds: defaultRounds)
             guard run.splits.count > count else { return false }
-        case .finish:
+            if command.action == .beginTransition {
+                // Split before pausing so the next stage is ready to start.
+                run.pause(at: time)
+                run.transitionStartedAt = time
+            } else {
+                run.recordTransition(seconds: 0)
+            }
+        case .finish, .finishWarmRest:
+            guard command.action == .finish || run.mode == .contrast else { return false }
             run.pause(at: time)
-            if run.mode == .contrast && run.saved > (run.splits.last ?? 0) { run.splits.append(run.saved) }
+            if run.mode == .contrast {
+                run.finishContrast(warmRest: command.action == .finishWarmRest)
+            }
             // Watch controls store the reading in the active session, including across relaunch.
             if run.mode != .contrast, !temperature.isEmpty { run.temperature = temperature }
         }
         run.timeline?.events.append(.init(command: command, appliedAt: time))
-        if command.action == .finish {
+        if command.action.finishesSession {
             history.insert(run, at: 0)
             current = nil
         } else {
@@ -198,13 +218,13 @@ final class WatchTimerLink: ObservableObject {
         send(TimerRequest(sessionID: link.sessionID, operation: .check), receive: accept)
     }
 
-    func submit(_ action: TimerCommand.Action) {
+    func submit(_ action: TimerCommand.Action, venue: VenuePreset? = nil) {
         let journal = store.journal
         guard !busy, journal.current == nil, journal.handoff?.pending == nil else { return }
         let command: TimerCommand
         if case .start = action {
             guard journal.handoff == nil else { return }
-            command = TimerCommand(sequence: 1, issuedAt: Date(), action: action)
+            command = TimerCommand(sequence: 1, issuedAt: Date(), action: action, venue: venue)
         } else if let run = journal.handoff?.snapshot {
             command = run.command(action, at: Date())
         } else {

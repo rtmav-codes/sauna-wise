@@ -1,4 +1,4 @@
-// Only Vite's in-memory UI test build links the sample feed and local fixtures.
+// Only Vite's in-memory UI test build links the local feed and journal fixture.
 // The production app always loads the verified account through Supabase.
 export {renderFeed as renderNetwork} from '../web/feed.js'
 

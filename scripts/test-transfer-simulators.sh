@@ -25,7 +25,7 @@ check_transfer_runtime() {
   echo "Testing guest transfer on $model"
   xcrun --sdk "$sdk" swiftc -parse-as-library -swift-version 5 -warnings-as-errors \
     -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" -target "$(uname -m)-apple-$target-simulator" \
-    -module-cache-path "$scratch/modules" Apple/Session.swift tests/transfer.swift -o "$scratch/check"
+    -module-cache-path "$scratch/modules" Apple/Session.swift Apple/ThermalMetrics.swift tests/transfer.swift -o "$scratch/check"
   device=$(xcrun simctl create "SaunaWise transfer $$" "com.apple.CoreSimulator.SimDeviceType.$model")
   xcrun simctl boot "$device"
   xcrun simctl spawn "$device" "$scratch/check"

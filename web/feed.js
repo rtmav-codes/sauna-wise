@@ -1,14 +1,5 @@
 import './feed.css'
-import {clock, modes} from './model.js'
-
-const samples = [
-  {username:'maya.moves', name:'Maya Chen', mode:0, ms:1080000, likes:24,
-    caption:'Sunday miles, then the cedar room. The best part was the quiet.'},
-  {username:'eli.north', name:'Eli Brooks', mode:2, ms:150000, likes:12,
-    caption:'First dip at the new studio. Still thinking about that sunrise.'},
-  {username:'nia.flow', name:'Nia Bell', mode:3, ms:1440000, likes:31,
-    caption:'Three rounds with my sister. We finally found a time that works for both of us.'}
-]
+import {clock, modes, setWorkoutHidden, workoutFeed} from './model.js'
 
 function el(tag, cls = '', ...children) {
   const node = document.createElement(tag)
@@ -46,17 +37,30 @@ function avatar(user) {
     : el('div','face',user.name.trim().split(/\s+/).slice(0,2).map(word=>word[0]).join('').toUpperCase())
 }
 
+export function emptyWorkoutFeed() {
+  return el('p','empty',el('strong','','No workouts in your feed yet.'),' Save a session to see it here.')
+}
+
+export function workoutMeta(post) {
+  const date = new Date(Number(post.date)).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})
+  const audience = {private:'Only you',followers:'Followers only',public:'Public'}
+  return date+' · '+audience[post.visibility]
+}
+
+export function workoutArt(post) {
+  const art = el('div','workout',el('div','',modes[post.mode]),el('div','duration',clock(post.ms)))
+  if (post.visibility==='private' && post.temps?.length) art.append(el('div','',post.temps.join(' · ')))
+  return art
+}
+
 export function renderFeed(root, data, save) {
-  const me = {name:data.name || 'You', username:data.username || 'me', avatar:data.avatar}
-  const state = data.feed ??= {blocked:[], reports:[], reactions:{}}
-  data.following ??= []
+  const me = {name:data.name || 'You', username:data.username, avatar:data.avatar}
+  const state = data.feed ??= {reactions:{}}
   const list = el('div','stream')
   const dialog = el('dialog')
-  const tabs = el('div','switcher')
-  const notice = el('div','note','Local only · Sample profiles and activity')
+  const notice = el('div','note')
   notice.setAttribute('role','status')
-  root.replaceChildren(el('div','sw-feed',tabs,notice,list,dialog))
-  let following = false
+  root.replaceChildren(el('div','sw-feed',notice,list,dialog))
 
   function open(title, ...nodes) {
     dialog.setAttribute('aria-label',title)
@@ -64,76 +68,46 @@ export function renderFeed(root, data, save) {
     if (!dialog.open) dialog.showModal()
   }
 
-  function commit(message) {
-    save()
-    dialog.close()
-    draw()
-    if (message) notice.textContent = message
-  }
-
-  function follow(user) {
-    const id = user.username
-    const active = data.following.includes(id)
-    return button(active?'Unfollow':'Follow',()=>{
-      data.following = active ? data.following.filter(x=>x!==id) : [...data.following,id]
-      commit()
-    },active?'':'hot')
-  }
-
-  function block(user) {
-    return button('Block @'+user.username,()=>{
-      state.blocked.push(user.username)
-      data.following = data.following.filter(id=>id!==user.username)
-      commit('Blocked locally · Manage blocked profiles below')
-    },'danger')
-  }
-
-  function profile(user) {
-    const mine = user === me
-    const posts = mine ? (data.posts || []).filter(p=>p.visibility==='public') : [user]
-    const info = el('div','identity',avatar(user),el('div','',user.name,el('div','note','@'+user.username)))
-    if (!mine) info.append(follow(user))
-    open('Public profile',info,el('p','',mine?'Public workouts':'Sample profile · Public workouts'),
+  function profile() {
+    const posts = (data.posts || []).filter(p=>p.visibility==='public')
+    const info = el('div','identity',avatar(me),el('div','',me.name,el('div','note',me.username?'@'+me.username:'')))
+    open('Public profile',info,el('p','','Public workouts'),
       ...posts.map(p=>el('div','summary',modes[p.mode]+' · '+clock(p.ms),el('p','',p.caption || ''))))
     if (!posts.length) dialog.append('No public workouts yet.')
-    if (!mine) dialog.append(block(user))
   }
 
-  function card(post,user,key) {
-    const mine = user === me
+  function card(post) {
+    const key = 'own:'+post.id
     const reaction = state.reactions[key] || {liked:false,comments:[]}
     function persist() {
       state.reactions[key] = reaction
       save()
     }
-    const meta = mine ? new Date(post.date).toLocaleDateString(undefined,{month:'short',day:'numeric'})+
-      (post.visibility==='followers'?' · Followers only':' · Public') : '@'+user.username+' · Sample'
-    const author = button(avatar(user),()=>profile(user),'identity')
-    author.append(el('div','',user.name,el('div','note',meta)))
+    const author = button(avatar(me),profile,'identity')
+    author.append(el('div','',me.name,el('div','note',workoutMeta(post))))
     const top = el('div','line',author)
-    if (!mine) top.append(follow(user))
     const more = button('•••',()=>{
-      if (mine) {
-        open('Delete post?',el('p','','Your workout stays in your journal.'),button('Delete post',()=>{
-          data.posts = data.posts.filter(p=>p.id!==post.id)
-          delete state.reactions[key]
-          commit('Post deleted · Local only')
-        },'danger'))
-      } else {
-        const reported = state.reports.includes(key)
-        open('Post options',el('p','','Reports stay on this device. Nothing is sent.'),
-          button(reported?'Undo report':'Report post',()=>{
-            state.reports = reported ? state.reports.filter(x=>x!==key) : [...state.reports,key]
-            commit(reported?'Local report removed':'Reported locally · Nothing sent')
-          }),block(user))
-      }
+      open('Delete post?',el('p','','Your workout stays in your journal.'),button('Delete post',async()=>{
+        const posts = data.posts
+        const restore = setWorkoutHidden(data,post.date,true)
+        data.posts = posts.filter(p=>p.id!==post.id)
+        delete state.reactions[key]
+        if (await save()===false) {
+          data.posts = posts
+          state.reactions[key] = reaction
+          restore()
+          return
+        }
+        dialog.close()
+        notice.textContent = 'Post deleted.'
+        draw()
+      },'danger'))
     },'plain')
-    more.setAttribute('aria-label',mine?'Delete post':'Post options')
+    more.setAttribute('aria-label','Delete post')
     top.append(more)
 
     const workout = modes[post.mode]+' · '+clock(post.ms)
-    const art = el('div','workout',el('div','',modes[post.mode]),el('div','duration',clock(post.ms)))
-    const item = el('article','mode-'+post.mode,top,art)
+    const item = el('article','mode-'+post.mode,top,workoutArt(post))
     if (post.photo?.startsWith('data:image/')) item.append(photo(post.photo,'Workout photo','picture'))
     if (post.caption) item.append(el('p','caption',post.caption))
 
@@ -170,7 +144,7 @@ export function renderFeed(root, data, save) {
       input.focus()
     },'plain')
     function updateCounts() {
-      like.replaceChildren(icon('M12 21 3 12C-3 4 7 0 12 6C17 0 27 4 21 12Z'),String((post.likes||0)+Number(reaction.liked)))
+      like.replaceChildren(icon('M12 21 3 12C-3 4 7 0 12 6C17 0 27 4 21 12Z'),String(Number(reaction.liked)))
       like.setAttribute('aria-pressed',reaction.liked)
       like.setAttribute('aria-label',(reaction.liked?'Unlike':'Like')+' · '+like.textContent)
       comments.replaceChildren(icon('M5 18a9 9 0 1 1 4 2l-6 2Z'),String(reaction.comments.length))
@@ -178,7 +152,7 @@ export function renderFeed(root, data, save) {
     }
     updateCounts()
     const share = button('Share',()=>{
-      const text = ['@'+user.username+(mine?'':' (sample)'),workout,post.caption].filter(Boolean).join('\n')
+      const text = [me.username && '@'+me.username,workout,post.caption].filter(Boolean).join('\n')
       const preview = el('textarea')
       preview.readOnly = true
       preview.value = text
@@ -201,23 +175,8 @@ export function renderFeed(root, data, save) {
   }
 
   function draw() {
-    notice.textContent = 'Local only · Sample profiles and activity'
-    tabs.replaceChildren(...['Discover','Following'].map((label,index)=>{
-      const tab = button(label,()=>{following = Boolean(index); draw(); tabs.children[index].focus()})
-      tab.setAttribute('aria-pressed',following===Boolean(index))
-      return tab
-    }))
-    list.replaceChildren()
-    if (!following) for (const post of data.posts || []) list.append(card(post,me,'own:'+post.id))
-    for (const user of samples) {
-      if (state.blocked.includes(user.username) || (following && !data.following.includes(user.username))) continue
-      list.append(card(user,user,'sample:'+user.username))
-    }
-    if (!list.childElementCount) list.append(el('p','',following?'Follow someone in Discover to see workouts here.':'No shared workouts yet.'))
-    for (const id of state.blocked) list.append(button('Unblock @'+id,()=>{
-      state.blocked = state.blocked.filter(x=>x!==id)
-      commit()
-    }))
+    list.replaceChildren(...workoutFeed(data).map(card))
+    if (!list.childElementCount) list.append(emptyWorkoutFeed())
   }
   draw()
 }

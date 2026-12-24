@@ -94,6 +94,7 @@ export function createCloud(client, userId) {
     const data = {
       ...settings, run: local?.run ?? null, mode: local?.mode ?? 0, rounds: local?.rounds ?? 2,
       notificationsRead: local?.notificationsRead,
+      hiddenPostIDs: local?.hiddenPostIDs ?? [],
       log: log.map(item => localRecord(workoutRow(userId, item))),
       posts: posts.map(item => localRecord(postRow(userId, item))).sort((a,b) => b.date - a.date),
       following

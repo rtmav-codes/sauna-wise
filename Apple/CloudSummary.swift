@@ -9,12 +9,65 @@ struct SummaryRequest: Encodable, Hashable, Sendable {
     let durationSeconds: Int
     let previousAverageSeconds: Int?
     let heartRate: SummaryHeartRate?
+    private var recovery: Recovery?
+    private var metrics: Metrics?
 
     init(_ analysis: RecapAnalysis, heartRate: SummaryHeartRate? = nil) {
         mode = analysis.mode
         durationSeconds = analysis.seconds
         previousAverageSeconds = analysis.averageSeconds
         self.heartRate = heartRate
+    }
+
+    init(_ analysis: RecapAnalysis, record: Session, pulse: RecapPulse, readiness: NextDayReadiness? = nil) {
+        self.init(analysis, heartRate: pulse.heartRate)
+        if let hrr = pulse.recovery, let drop = hrr.dropBPM, hrr.peakBPM == pulse.heartRate?.peakBPM {
+            recovery = Recovery(peakBPM: hrr.peakBPM, tenMinuteBPM: hrr.tenMinuteBPM,
+                                tenMinuteSeconds: hrr.tenMinuteSeconds, thirtyMinuteBPM: hrr.thirtyMinuteBPM,
+                                thirtyMinuteSeconds: hrr.thirtyMinuteSeconds, dropBPM: drop)
+        }
+        metrics = Metrics(record: record, pulse: pulse, readiness: readiness)
+    }
+
+    private struct Recovery: Encodable, Hashable, Sendable {
+        let peakBPM: Int
+        let tenMinuteBPM, tenMinuteSeconds, thirtyMinuteBPM, thirtyMinuteSeconds: Int?
+        let dropBPM: Int
+    }
+
+    // Deliberate allowlist. No venue names, notes, raw temperatures, mood tags,
+    // workout timestamps or readiness dates belong in a summary request.
+    private struct Metrics: Encodable, Hashable, Sendable {
+        let humidityPct, strainIndex, estimatedFluidML: Int
+        let strainLabel, electrolyteTier: String
+        let workoutCategory: String?
+        let minutesSinceWorkout, hypertrophyAlert: Int?
+        let transitionLagSeconds: Int?
+        let endingModality: String?
+        let respiratoryRate, skinTemperatureDeltaC: Double?
+        let manualAverageBPM, thermalComfort, sleepQuality, soreness, moodEnergy: Int?
+
+        init(record: Session, pulse: RecapPulse, readiness: NextDayReadiness?) {
+            let thermal = record.thermalMetrics(averageBPM: pulse.heartRate?.averageBPM)
+            humidityPct = record.effectiveHumidityPct
+            strainIndex = thermal.strainIndex
+            strainLabel = thermal.strainLabel
+            estimatedFluidML = thermal.fluidML
+            electrolyteTier = thermal.electrolyteTier.rawValue
+            workoutCategory = pulse.postWorkout?.workoutType.rawValue
+            minutesSinceWorkout = pulse.postWorkout?.minutesSinceWorkout
+            hypertrophyAlert = pulse.postWorkout.map { $0.triggersHypertrophyAlert ? 1 : 0 }
+            transitionLagSeconds = record.mode == .contrast && record.transitionLags != nil
+                ? record.totalTransitionSeconds : nil
+            endingModality = record.contrastEnding?.rawValue
+            respiratoryRate = pulse.respiratoryRate.map { ($0 * 10).rounded() / 10 }
+            skinTemperatureDeltaC = pulse.skinTemperatureDeltaC.map { ($0 * 100).rounded() / 100 }
+            manualAverageBPM = pulse.heartRate == nil ? record.manualAverageBPM : nil
+            thermalComfort = record.thermalComfort
+            sleepQuality = readiness?.sleepQuality
+            soreness = readiness?.soreness
+            moodEnergy = readiness?.moodEnergy
+        }
     }
 
     func encoded() throws -> Data {
@@ -40,9 +93,11 @@ struct SummaryRequest: Encodable, Hashable, Sendable {
               !text.unicodeScalars.contains(where: {
                   ($0 != "\n" && $0.properties.generalCategory == .control) || $0.properties.isBidiControl
               }) else { return nil }
-        if let heartRate {
-            for value in ["bpm", String(heartRate.averageBPM), String(heartRate.peakBPM)] {
-                guard lower.range(of: "\\b\(value)\\b", options: .regularExpression) != nil else { return nil }
+        let rates = [heartRate?.averageBPM, heartRate?.peakBPM, metrics?.manualAverageBPM].compactMap { $0 }
+        if !rates.isEmpty {
+            guard lower.range(of: "\\bbpm\\b", options: .regularExpression) != nil else { return nil }
+            for rate in rates {
+                guard lower.range(of: "\\b\(rate)\\b", options: .regularExpression) != nil else { return nil }
             }
         }
         return text
@@ -57,9 +112,9 @@ struct CloudSummary: Sendable {
             switch self {
             case .signIn: "Sign in again for an AI summary."
             case .offline: "Reconnect to the internet and try again."
-            case .limited: "Wait a minute before requesting another summary."
-            case .unconfigured: "AI summaries aren’t configured for this account."
-            case .unverified: "We couldn’t verify this summary. Try again."
+            case .limited: "Wait a minute before requesting another AI summary."
+            case .unconfigured: "AI summary isn’t configured for this account."
+            case .unverified: "We couldn’t verify this AI summary. Try again."
             case .unavailable: "AI summary unavailable. Try again later."
             }
         }
