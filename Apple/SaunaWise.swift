@@ -511,13 +511,14 @@ struct Dashboard: View {
     @AppStorage private var soundCue: Bool
     @State private var timeCap = 0
     @State private var cueFailed = false
-    private var validManualHR: Bool { manualHR.isEmpty || (20...250).contains(Int(manualHR) ?? 0) }
+    private var validManualHR: Bool { manualHR.isEmpty || (30...240).contains(Int(manualHR) ?? 0) }
     @ObservedObject private var watch = WatchTimerLink.shared
     @State private var timerToDisconnect: WatchHandoff?
     enum Tab { case home, feed, start, insights }
     @State private var tab = Tab.home
     @State private var detail: Session?
     @State private var composePost: Session?
+    @State private var deletingSession: Session?
     private var needsOnboarding: Bool {
         !onboarded && journal.current == nil && recap == nil
     }
@@ -532,6 +533,17 @@ struct Dashboard: View {
         dashboard
             #if os(iOS)
             .environmentObject(store)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let message = store.syncMessage {
+                    HStack {
+                        Text(message).font(.footnote)
+                        Spacer()
+                        Button("Retry") { store.requestRefresh() }.disabled(store.syncing)
+                    }
+                    .padding(10)
+                    .background(Color.swSurface)
+                }
+            }
             .task(id: journal.current?.start) {
                 let scheduled = await ExposureCue.shared.schedule(for: journal.current,
                                                                   enabled: outside && soundCue, account: account)
@@ -549,6 +561,10 @@ struct Dashboard: View {
                     pulse.reload()
                 }
                 #if os(iOS)
+                if phase == .active {
+                    JournalStore.retryImports()
+                    store.requestRefresh()
+                }
                 if account.isEmpty {
                     // The connection may have stayed reachable while the app
                     // was away. Ask for status without replaying the command.
@@ -584,6 +600,7 @@ struct Dashboard: View {
                 store.retryLoad()
                 #if os(iOS)
                 JournalStore.retryImports()
+                store.requestRefresh()
                 #endif
             }
         } else {
@@ -643,6 +660,26 @@ struct Dashboard: View {
         .tint(.swHeat)
         .toolbarColorScheme(.dark, for: .tabBar)
         .onAppear { if journal.current != nil || journal.handoff != nil { tab = .start } }
+        .onChange(of: tab) { _, tab in
+            if tab == .feed { store.requestRefresh() }
+        }
+        .onChange(of: journal.history.map(\.id)) { _, ids in
+            if let detail, !ids.contains(detail.id) { self.detail = nil }
+            if let recap, !ids.contains(recap.id) { self.recap = nil }
+            if let composePost, !ids.contains(composePost.id) { self.composePost = nil }
+        }
+        .alert("Delete session?", isPresented: Binding(get: { deletingSession != nil },
+                                                      set: { if !$0 { deletingSession = nil } }),
+               presenting: deletingSession) { item in
+            Button("Cancel", role: .cancel) {}
+            Button("Delete session", role: .destructive) {
+                var updated = journal
+                updated.history.removeAll { $0.id == item.id }
+                if !store.save(updated) { saveFailed = true }
+            }
+        } message: { _ in
+            Text("This removes the session from your journal on all devices. Its Feed post can be deleted separately.")
+        }
         .sheet(isPresented: $profileOpen) { profile }
         .sheet(isPresented: $notificationsOpen) { notifications }
         .sheet(item: $detail) { item in
@@ -843,7 +880,7 @@ struct Dashboard: View {
             } message: {
                 Text("Only bring a wearable if its manufacturer permits these conditions. " + mode.guidance +
                      (startOnWatch ? " The Watch runs this timer. Leave SaunaWise open on its session menu." :
-                                    " This timer runs on this device only.") +
+                                    " The timer runs here.") +
                      " Set a time cap and respect your heart rate limits. Stop for dizziness, nausea or extreme shivering.")
             }
         }
@@ -1024,6 +1061,8 @@ struct Dashboard: View {
                     Text("Temperature and humidity apply to the heat stages.").font(.caption).foregroundStyle(.secondary)
                 }
                 temperatureField(mode)
+                Text(store.community.sharingNotice)
+                    .font(.footnote).foregroundStyle(.secondary)
                 if manual {
                     DatePicker("Ended", selection: $manualEnd, in: ...Date())
                     if mode == .contrast {
@@ -1034,7 +1073,7 @@ struct Dashboard: View {
                     }
                     TextField("Average heart rate (optional)", text: $manualHR)
                         .textFieldStyle(.roundedBorder).keyboardType(.numberPad)
-                    if !validManualHR { Text("Enter 20–250 bpm.").foregroundStyle(.orange) }
+                    if !validManualHR { Text("Enter 30–240 bpm.").foregroundStyle(.orange) }
                     Text("Available Apple Health readings for this time take priority over manual heart rate.")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("Save session", systemImage: "checkmark") { saveManual() }
@@ -1055,7 +1094,7 @@ struct Dashboard: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     Stepper(timeCap > 0 ? "iPhone cap · \(timeCap) min" : "iPhone time cap · Off",
-                            value: $timeCap, in: 0...240)
+                            value: $timeCap, in: 0...180)
                     if outside && timeCap > 0 {
                         Toggle("Sound at time cap", isOn: $soundCue)
                         Text("Uses iPhone notifications. Silent mode or Focus can mute the alert.")
@@ -1459,7 +1498,7 @@ private struct AgeWeightForm: View {
                     }
                 }
                 .buttonStyle(SWPrimaryButtonStyle())
-                Label("Saved with your profile on this iPhone.", systemImage: "lock.fill")
+                Label("Age and weight stay private.", systemImage: "lock.fill")
                     .font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
             }
@@ -1563,6 +1602,7 @@ private struct AgeWeightForm: View {
         }
         focus = nil
         if onboarding {
+            if !routine.initialized { routine = RoutineForm.Draft(account: account) }
             showRoutine = true
         } else {
             estimate.save(account: account, unit: unit)
@@ -1578,6 +1618,17 @@ private struct RoutineForm: View {
         var temperature = ""
         var favorite = Mode.sauna
         var goal = 3
+        var initialized = false
+
+        init() {}
+
+        init(account: String, defaults: UserDefaults = .standard) {
+            temperature = defaults.string(forKey: "unit" + account) ?? ""
+            favorite = defaults.string(forKey: "favorite" + account).flatMap(Mode.init(rawValue:)) ?? .sauna
+            let saved = defaults.integer(forKey: "goal" + account)
+            goal = (1...30).contains(saved) ? saved : 3
+            initialized = true
+        }
     }
 
     let account: String
@@ -1585,6 +1636,7 @@ private struct RoutineForm: View {
     let weightUnit: WeightUnit
     @Binding var draft: Draft
     @EnvironmentObject private var pulse: PulseSettings
+    @EnvironmentObject private var store: JournalStore
 
     var body: some View {
         ScrollView {
@@ -1612,7 +1664,7 @@ private struct RoutineForm: View {
                 .swCard()
                 VStack(alignment: .leading, spacing: 12) {
                     Text("First session on menu").font(.headline)
-                    ForEach([Mode.sauna, .ice, .contrast], id: \.self) { mode in
+                    ForEach(Mode.allCases, id: \.self) { mode in
                         let selected = mode == draft.favorite
                         Button {
                             draft.favorite = mode
@@ -1640,9 +1692,12 @@ private struct RoutineForm: View {
                     }
                 }
                 .swCard()
+                Text(store.community.sharingNotice)
+                    .font(.footnote).foregroundStyle(.secondary)
                 Button("Save preferences") {
                     if estimate.completeOnboarding(account: account, weightUnit: weightUnit, temperature: draft.temperature,
                                                    favorite: draft.favorite, goal: draft.goal) {
+                        store.preferencesChanged()
                         pulse.reload()
                     }
                 }
@@ -1658,7 +1713,14 @@ private struct RoutineForm: View {
 }
 
 extension Community {
-    func picture(size: CGFloat) -> some View {
+    var defaultAudience: String { visibility == "followers" ? "followers" : "public" }
+
+    var sharingNotice: String {
+        let audience = defaultAudience == "followers" ? "with your followers" : "publicly"
+        return "Saved workouts post \(audience) to Feed, including venue and conditions. Your journal notes and heart rate stay private."
+    }
+
+    static func picture(_ avatar: Data?, size: CGFloat) -> some View {
         Group {
             if let avatar, let image = UIImage(data: avatar) {
                 Image(uiImage: image).resizable().scaledToFill()
@@ -1817,6 +1879,7 @@ extension Dashboard {
                 }
             }
             .swList()
+            .refreshable { await store.refresh() }
             .navigationTitle("SaunaWise")
             .toolbar { dashboardToolbar }
         }
@@ -1863,6 +1926,9 @@ extension Dashboard {
             .buttonStyle(.plain)
             .accessibilityHint("Open session recap")
             .listRowBackground(Color.swSurface)
+            .swipeActions(allowsFullSwipe: false) {
+                Button("Delete session", systemImage: "trash", role: .destructive) { deletingSession = item }
+            }
         }
     }
 
@@ -1899,13 +1965,14 @@ extension Dashboard {
                 Section("History") { historyRows(journal.history) }
             }
             .swList()
+            .refreshable { await store.refresh() }
             .navigationTitle("Insights")
             .toolbar { dashboardToolbar }
         }
     }
 
     func sharing(_ item: Session) -> some View {
-        let post = store.community.posts.first { $0.id == item.id }
+        let post = store.post(for: item)
         let text = "SaunaWise · " + item.mode.rawValue + " · " + clock(item.saved)
         return Section("Share mode and duration") {
             ShareLink(item: text) { Label("Share recap…", systemImage: "square.and.arrow.up") }
@@ -1916,14 +1983,15 @@ extension Dashboard {
                     tab = .feed
                 }
             }
-            if post?.visibility == nil {
-                Button("Share workout", systemImage: "square.and.pencil") { composePost = item }
+            Button(post == nil ? "Share workout" : "Edit post", systemImage: "square.and.pencil") {
+                composePost = journal.history.first { $0.id == item.id }
             }
         }
         .sheet(item: $composePost) { session in
-            WorkoutComposer(item: session) { caption, visibility, photo in
+            WorkoutComposer(item: session, post: store.post(for: session),
+                            defaultAudience: store.community.defaultAudience) { caption, visibility, photo in
                 guard let saved = journal.history.first(where: { $0.id == session.id }) else { return }
-                store.community.share(saved, caption: caption, visibility: visibility, photo: photo)
+                store.share(saved, caption: caption, visibility: visibility, photo: photo)
                 composePost = nil
                 detail = nil
                 recap = nil
@@ -1936,7 +2004,7 @@ extension Dashboard {
     var feed: some View {
         NavigationStack {
             List {
-                ForEach($store.community.posts) { $post in
+                ForEach(store.community.posts) { post in
                     Section {
                         VStack(alignment: .leading, spacing: 14) {
                             postHeader(post)
@@ -1958,7 +2026,7 @@ extension Dashboard {
                                     .frame(maxWidth: .infinity)
                                     .accessibilityLabel("Attached photo")
                             }
-                            PostReplies(post: $post)
+                            PostReplies(post: post)
                         }
                         .swCard()
                         .swCardRow()
@@ -1966,12 +2034,16 @@ extension Dashboard {
                 }
             }
             .swList()
+            .refreshable { await store.refresh() }
             .overlay {
-                if store.community.posts.isEmpty {
+                if store.community.posts.isEmpty && store.syncing {
+                    ProgressView("Loading Feed…")
+                } else if store.community.posts.isEmpty {
                     ContentUnavailableView("No workouts in your feed yet", systemImage: "figure.cooldown",
                         description: Text(journal.history.isEmpty
                             ? "Finish a session on iPhone or Apple Watch to post it here."
                             : "Finish a session or share a workout again from History in Insights."))
+                        .allowsHitTesting(false)
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -1981,19 +2053,30 @@ extension Dashboard {
     }
 
     private func postHeader(_ post: Community.Post) -> some View {
-        HStack(spacing: 10) {
-            store.community.picture(size: 40).accessibilityHidden(true)
+        let mine = store.owns(post)
+        let username = mine ? store.community.username : post.author ?? ""
+        let name = mine ? store.community.name : post.authorName ?? ""
+        let fallback = mine ? "You" : "SaunaWise member"
+        let audience = post.visibility ?? store.community.defaultAudience
+        return HStack(spacing: 10) {
+            Community.picture(mine ? store.community.avatar : post.authorAvatar, size: 40).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(store.community.username == "you" ? "You" : "@" + store.community.username).font(.headline)
+                Text(username.isEmpty ? (name.isEmpty ? fallback : name) : "@" + username).font(.headline)
                 if let date = post.date {
-                    Text(date.formatted(date: .abbreviated, time: .shortened))
+                    Label(date.formatted(date: .abbreviated, time: .shortened),
+                          systemImage: audience == "followers" ? "person.2" : "globe")
                         .font(.subheadline).foregroundStyle(.secondary)
+                        .accessibilityHint(audience == "followers" ? "Followers" : "Public")
                 }
             }
             Spacer(minLength: 0)
             Menu {
-                Button("Delete post", systemImage: "trash", role: .destructive) {
-                    store.community.delete(post.id)
+                if mine {
+                    Button("Delete post", systemImage: "trash", role: .destructive) {
+                        store.deletePost(post.id)
+                    }
+                } else if let author = post.userID {
+                    MemberActions(userID: author)
                 }
             } label: {
                 Label("Post options", systemImage: "ellipsis")
@@ -2019,7 +2102,7 @@ extension Dashboard {
                     .swCardRow()
                 }
                 Section {
-                    LabeledContent("Posts on this device", value: store.community.posts.count, format: .number)
+                    LabeledContent("Your posts", value: store.myPostCount, format: .number)
                 }
                 .monospacedDigit()
                 .listRowBackground(Color.swSurface)
@@ -2035,11 +2118,17 @@ extension Dashboard {
     var profile: some View {
         NavigationStack {
             List {
-                Section("Local profile") {
+                if let message = store.syncMessage {
+                    Text(message).font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.swSurface)
+                }
+                Section("Your profile") {
                     VStack(alignment: .leading, spacing: 16) {
                         HStack(spacing: 14) {
-                            store.community.picture(size: 64).accessibilityHidden(true)
-                            Text("@" + store.community.username).font(.title2.bold())
+                            Community.picture(store.community.avatar, size: 64).accessibilityHidden(true)
+                            VStack(alignment: .leading) {
+                                Text(store.community.name.isEmpty ? "You" : store.community.name).font(.title2.bold())
+                                if !store.community.username.isEmpty { Text("@" + store.community.username) }
+                            }
                         }
                         if !store.community.bio.isEmpty { Text(store.community.bio).foregroundStyle(.secondary) }
                         Divider()
@@ -2049,22 +2138,27 @@ extension Dashboard {
                         }
                         Button("Edit profile") { editing = true }
                             .buttonStyle(SWPrimaryButtonStyle())
+                        Text(store.community.sharingNotice).font(.footnote).foregroundStyle(.secondary)
                     }
                     .swCard()
                     .swCardRow()
                 }
                 Section {
+                    if !store.community.following.isEmpty || !store.community.blocked.isEmpty {
+                        NavigationLink("Following and blocked accounts") { AccountConnections() }
+                    }
                     Button("Settings", systemImage: "gearshape") { configuring = true }
                     Button("Sign out", role: .destructive, action: logout)
                 }
                 .listRowBackground(Color.swSurface)
             }
             .swList()
+            .refreshable { await store.refresh() }
             .navigationTitle("Profile")
             .toolbar { Button("Done") { profileOpen = false } }
             .sheet(isPresented: $editing) {
                 NavigationStack {
-                    ProfileEditor(community: $store.community)
+                    ProfileEditor(community: store.community)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
                                 Button("Cancel") { editing = false }
@@ -2078,7 +2172,15 @@ extension Dashboard {
 
     @ViewBuilder private var profileStats: some View {
         SWStat(name: "Sessions", value: journal.history.count)
-        SWStat(name: "Posts", value: store.community.posts.count)
+        SWStat(name: "Posts", value: store.myPostCount)
+        SWStat(name: "Following", value: store.community.following.count)
+    }
+
+    private func synced<Value>(_ binding: Binding<Value>) -> Binding<Value> {
+        Binding(get: { binding.wrappedValue }, set: {
+            binding.wrappedValue = $0
+            store.preferencesChanged()
+        })
     }
 
     private var profileSettings: some View {
@@ -2095,19 +2197,19 @@ extension Dashboard {
                 .listRowBackground(Color.swSurface)
 
                 Section("Session preferences") {
-                    Picker("Temperature", selection: $unit) {
+                    Picker("Temperature", selection: synced($unit)) {
                         if unit.isEmpty { Text("Choose").tag("") }
                         Text("°F").tag("F")
                         Text("°C").tag("C")
                     }.disabled(!temperature.isEmpty)
-                    Picker("Favorite", selection: $favorite) {
+                    Picker("Favorite", selection: synced($favorite)) {
                         ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
                     }
                 }
                 .listRowBackground(Color.swSurface)
 
                 Section("Goals and rounds") {
-                    Stepper("Weekly goal · \(goal) sessions", value: $goal, in: 1...30)
+                    Stepper("Weekly goal · \(goal) sessions", value: synced($goal), in: 1...30)
                     Stepper("Contrast · \(rounds) rounds", value: $rounds, in: 1...5)
                         .disabled(journal.current != nil)
                 }
@@ -2122,15 +2224,65 @@ extension Dashboard {
     }
 }
 
+private struct MemberActions: View {
+    let userID: UUID
+    @EnvironmentObject private var store: JournalStore
+
+    var body: some View {
+        let follows = store.community.following.contains(userID)
+        Button(follows ? "Unfollow" : "Follow", systemImage: follows ? "person.badge.minus" : "person.badge.plus") {
+            store.toggleFollow(userID)
+        }
+        Button("Block", systemImage: "hand.raised", role: .destructive) {
+            store.toggleBlock(userID)
+        }
+    }
+}
+
+private struct AccountConnections: View {
+    @EnvironmentObject private var store: JournalStore
+
+    var body: some View {
+        List {
+            connections("Following", ids: store.community.following, blocked: false)
+            connections("Blocked", ids: store.community.blocked, blocked: true)
+        }
+        .swList()
+        .navigationTitle("Accounts")
+        .refreshable { await store.refresh() }
+    }
+
+    @ViewBuilder private func connections(_ title: String, ids: Set<UUID>, blocked: Bool) -> some View {
+        if !ids.isEmpty {
+            Section(title) {
+                ForEach(ids.sorted { $0.uuidString < $1.uuidString }, id: \.self) { id in
+                    let post = store.community.posts.first { $0.userID == id }
+                    HStack {
+                        Text(post?.author.map { "@" + $0 } ?? "Member · " + id.uuidString.prefix(8))
+                        Spacer()
+                        Button(blocked ? "Unblock" : "Unfollow") {
+                            if blocked { store.toggleBlock(id) } else { store.toggleFollow(id) }
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+            }
+            .listRowBackground(Color.swSurface)
+        }
+    }
+}
+
 private struct FeedDetails: View {
     let post: Community.Post
     @EnvironmentObject private var recaps: RecapResults
+    @EnvironmentObject private var store: JournalStore
 
     var body: some View {
-        let measured = recaps.measuredAverages[post.id]
+        let measured = store.owns(post) ? recaps.measuredAverages[post.sessionID ?? post.id] : nil
         let average = measured.map { "Avg \($0) bpm" } ?? post.manualAverageBPM.map { "Manual avg \($0) bpm" }
         let reading = post.temperature.map { post.mode == .contrast ? "Heat \($0)" : $0 }
-        let details = [post.venueName, reading, average].compactMap { $0 }.joined(separator: " · ")
+        let humidity = post.humidityPct.map { "\($0)% humidity" }
+        let details = [post.venueName, reading, humidity, average].compactMap { $0 }.joined(separator: " · ")
         if !details.isEmpty {
             Text(details).font(.subheadline).foregroundStyle(.secondary).privacySensitive()
         }
@@ -2138,39 +2290,63 @@ private struct FeedDetails: View {
 }
 
 struct PostReplies: View {
-    @Binding var post: Community.Post
+    let post: Community.Post
+    @EnvironmentObject private var store: JournalStore
     @State private var draft = ""
     private var comment: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
+        let replies = post.replies ?? []
         VStack(alignment: .leading, spacing: 8) {
             Divider()
             HStack {
                 let likes = post.likes + (post.liked ? 1 : 0)
-                Button { post.liked.toggle() } label: {
+                Button { store.toggleLike(post.id) } label: {
                     Label(likes == 1 ? "1 like" : "\(likes) likes", systemImage: post.liked ? "heart.fill" : "heart")
                         .foregroundStyle(post.liked ? Color.swHeat : .secondary)
                         .frame(minHeight: 44)
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Label("\(post.comments.count)", systemImage: "bubble.right")
+                Label("\(replies.count)", systemImage: "bubble.right")
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel(post.comments.count == 1 ? "1 comment" : "\(post.comments.count) comments")
+                    .accessibilityLabel(replies.count == 1 ? "1 comment" : "\(replies.count) comments")
             }
             .font(.subheadline.weight(.semibold).monospacedDigit())
-            ForEach(post.comments.indices, id: \.self) { index in
-                Text("You · " + post.comments[index]).font(.subheadline)
+            ForEach(replies) { reply in
+                let mine = store.isViewer(reply.userID)
+                let author = reply.author ?? ""
+                HStack(alignment: .firstTextBaseline) {
+                    Text((mine ? "You" : author.isEmpty ? "SaunaWise member" : author) + " · " + reply.body)
+                        .font(.subheadline)
+                    Spacer()
+                    Menu {
+                        if mine {
+                            Button("Delete comment", systemImage: "trash", role: .destructive) {
+                                store.removeComment(reply.id, from: post.id)
+                            }
+                        } else {
+                            MemberActions(userID: reply.userID)
+                        }
+                    } label: {
+                        Label("Comment options", systemImage: "ellipsis").labelStyle(.iconOnly)
+                            .frame(width: 44, height: 36)
+                    }
+                    .foregroundStyle(.secondary)
+                }
+            }
+            if comment.unicodeScalars.count > 500 {
+                Text("Use up to 500 characters.").font(.footnote).foregroundStyle(.orange)
             }
             HStack {
                 TextField("Add a comment", text: $draft, axis: .vertical)
                 Button("Post") {
-                    post.comments.append(comment)
+                    store.addComment(comment, to: post.id)
                     draft = ""
                 }
                 .buttonStyle(.borderless)
                 .fontWeight(.bold)
-                .disabled(comment.isEmpty)
+                .disabled(comment.isEmpty || comment.unicodeScalars.count > 500)
             }
             .font(.subheadline)
             .padding(.horizontal, 12)
@@ -2188,22 +2364,30 @@ struct PostReplies: View {
 
 struct ProfileEditor: View {
     @Environment(\.dismiss) private var dismiss
-    @Binding var community: Community
+    @EnvironmentObject private var store: JournalStore
+    @State private var original: Community
     @State private var draft: Community
     @State private var photo: PhotosPickerItem?
     @State private var failed = false
     @State private var loading = false
 
-    init(community: Binding<Community>) {
-        _community = community
-        _draft = State(initialValue: community.wrappedValue)
+    init(community: Community) {
+        var profile = community
+        profile.posts = []
+        _original = State(initialValue: profile)
+        _draft = State(initialValue: profile)
+    }
+
+    private var validUsername: Bool {
+        draft.username.isEmpty || ((3...24).contains(draft.username.count) &&
+            draft.username.range(of: "^[A-Za-z0-9_]+([.][A-Za-z0-9_]+)*$", options: .regularExpression) != nil)
     }
 
     var body: some View {
         Form {
             Section {
                 VStack(spacing: 12) {
-                    draft.picture(size: 80).accessibilityHidden(true)
+                    Community.picture(draft.avatar, size: 80).accessibilityHidden(true)
                     PhotosPicker(selection: $photo, matching: .images) {
                         Label("Choose avatar", systemImage: "photo")
                     }
@@ -2226,17 +2410,34 @@ struct ProfileEditor: View {
             }
             .listRowBackground(Color.swSurface)
             Section {
+                TextField("Name", text: $draft.name)
+                if draft.name.unicodeScalars.count > 30 {
+                    Text("Use up to 30 characters.").foregroundStyle(.orange)
+                }
                 TextField("Username", text: $draft.username)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
             } header: {
-                Text("Username").swEyebrow()
+                Text("Name and username").swEyebrow()
             } footer: {
-                Text("Use 1–24 letters, numbers or underscores.")
+                Text("Usernames are optional. Use 3–24 letters, numbers or underscores, with single periods between words.")
             }
             .listRowBackground(Color.swSurface)
             Section("Bio") {
                 TextField("About you", text: $draft.bio, axis: .vertical)
                     .lineLimit(3...8)
+                if draft.bio.unicodeScalars.count > 160 {
+                    Text("Use up to 160 characters.").foregroundStyle(.orange)
+                }
+            }
+            .listRowBackground(Color.swSurface)
+            Section {
+                Picker("Profile visibility", selection: $draft.visibility) {
+                    Text("Private").tag("private")
+                    Text("Followers").tag("followers")
+                    Text("Public").tag("public")
+                }
+            } footer: {
+                Text("Profile visibility includes venue presets. " + draft.sharingNotice)
             }
             .listRowBackground(Color.swSurface)
         }
@@ -2246,11 +2447,10 @@ struct ProfileEditor: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Button("Save") {
-                community.username = draft.username
-                community.bio = draft.bio
-                community.avatar = draft.avatar
+                store.saveProfile(draft, original: original)
                 dismiss()
-            }.disabled(loading || draft.username.range(of: "^[a-zA-Z0-9_]{1,24}$", options: .regularExpression) == nil)
+            }.disabled(loading || !validUsername || draft.name.unicodeScalars.count > 30 ||
+                       draft.bio.unicodeScalars.count > 160)
         }
         .task(id: photo) {
             guard let photo else { return }
@@ -2261,7 +2461,7 @@ struct ProfileEditor: View {
             loading = false
             guard let data, let image = UIImage(data: data),
                   let thumb = image.preparingThumbnail(of: CGSize(width: 320, height: 320)),
-                  let jpeg = thumb.jpegData(compressionQuality: 0.8) else {
+                  let jpeg = thumb.jpegData(compressionQuality: 0.8), jpeg.count <= 393_198 else {
                 failed = true
                 return
             }

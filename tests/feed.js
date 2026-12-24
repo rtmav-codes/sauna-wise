@@ -79,10 +79,10 @@ scenario('New accounts and running timers have an empty feed until saved', async
   assert.equal(await cards.count(), 1)
 })
 
-scenario('Manual saves appear privately and in workout date order after reload', async ({ page, feed, cards, logWorkout, reload }) => {
+scenario('Manual saves appear automatically and in workout date order after reload', async ({ page, feed, cards, logWorkout, reload }) => {
   await logWorkout()
   assert.equal(await cards.count(), 1)
-  assert.match(await cards.innerText(), /Only you/)
+  assert.match(await cards.innerText(), /Public/)
   assert.match(await cards.innerText(), /12:00/)
   assert.match(await cards.innerText(), /42°C/)
   assert.doesNotMatch(await feed.innerText(), /Journal only/)
@@ -116,7 +116,8 @@ scenario('Delete survives reload, re-sharing from recap creates just one post', 
   await reload()
   assert.equal(await cards.count(), 1)
   assert.match(await cards.innerText(), /Morning steam/)
-  assert.doesNotMatch(await cards.innerText(), /42°C|Journal only/)
+  assert.doesNotMatch(await cards.innerText(), /Journal only/)
+  assert.match(await cards.innerText(), /42°C/)
   const journal = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), journalKey)
   assert.equal(journal.posts.length, 1)
   assert.equal(journal.log.length, 1)

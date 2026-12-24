@@ -41,6 +41,10 @@ insert into profiles(id,username) values (auth.uid(),'Alice');
 select pg_temp.verify((select visibility='private' from profiles),'default private');
 insert into workouts(user_id,date,mode,ms) values (auth.uid(),1700000000000,3,5000);
 update workouts set notes='private';
+update workouts set session_id=:'shared', splits='[3000,5000]', temps='["Sauna 80°C","Ice bath 9°C"]',
+  transition_lags='[10]', ending_modality='cold', humidity_pct=15;
+select pg_temp.reject(format('insert into workouts(user_id,date,session_id,mode,ms) values(auth.uid(),1700000001000,%L,3,5000)', :'shared'),'23505');
+select pg_temp.reject('update workouts set ending_modality=''warm_rest''','23514');
 select pg_temp.reject('insert into workouts(user_id,date,mode,ms) values(auth.uid(),1700000000000,0,1)','23505');
 select pg_temp.reject('update workouts set splits=''{}''','23514');
 select pg_temp.reject('update profiles set goal=0','23514');
@@ -48,6 +52,8 @@ select pg_temp.reject('insert into follows values(auth.uid(),auth.uid())','23514
 insert into posts(id,user_id,date,mode,ms,visibility) values
   (:'shared',auth.uid(),1700000000000,3,5000,'public'),
   (:'limited',auth.uid(),1700000000001,0,1000,'followers');
+update posts set workout_date=date, venue_name='Studio', temperature='80°C' where id=:'shared';
+select pg_temp.reject('update posts set workout_date=1700000000000 where workout_date is null','23505');
 select pg_temp.reject('update posts set visibility=''private''','23514');
 select pg_temp.reject('update posts set caption=repeat(''a'',401)','23514');
 select pg_temp.reject('update posts set photo=''https://example.invalid/image.jpg''','23514');

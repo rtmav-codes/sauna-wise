@@ -106,6 +106,9 @@ struct Session: Codable, Identifiable, Equatable {
     var endingModality: EndingModality?
     var transitionLags: [Int]?
     var transitionStartedAt: Date?
+    // Preserve web journal notes and readings for every stage on a round trip.
+    var notes: String?
+    var temperatures: [String]?
 
     // The timestamps of two devices can disagree. Only the host assigns
     // application times, and only the sequence decides command order.
@@ -193,6 +196,8 @@ struct Journal: Codable, Equatable {
     // Only the phone's guest journal keeps this index. A delayed retry must
     // never expose an already claimed session to a different signed-in user.
     fileprivate var watchOwners: [UUID: UUID]?
+    // A paired Watch can retry a completion after the session was deleted.
+    fileprivate var removedWorkoutIDs: Set<UUID>?
 
     #if os(iOS) || os(macOS)
     // During a claim the guest file briefly holds another account's workouts.
@@ -304,9 +309,16 @@ struct GuestJournalFile {
 
 #if os(iOS) || os(macOS)
 struct Community: Codable, Equatable {
+    struct Reply: Codable, Identifiable, Equatable {
+        var id: UUID
+        var userID: UUID
+        var author: String?
+        var body: String
+    }
+
     struct Post: Codable, Identifiable, Equatable {
         let id: UUID
-        var author: String? // Only legacy seeded posts had an author.
+        var author: String?
         var mode: Mode
         var duration: TimeInterval
         var caption: String
@@ -319,21 +331,35 @@ struct Community: Codable, Equatable {
         var temperature: String?
         var venueName: String?
         var manualAverageBPM: Int?
+        var userID: UUID?
+        var authorName: String?
+        var authorAvatar: Data?
+        var workoutDate: Int64?
+        var humidityPct: Int?
+        var replies: [Reply]?
+        var sessionID: UUID?
 
         static func workout(_ item: Session, preserving previous: Post?) -> Post {
-            Post(id: item.id, mode: item.mode, duration: item.saved,
+            Post(id: previous?.id ?? item.id, mode: item.mode, duration: item.saved,
                  caption: previous?.caption ?? "", visibility: previous?.visibility, photo: previous?.photo,
                  likes: previous?.likes ?? 0, liked: previous?.liked ?? false, comments: previous?.comments ?? [],
                  date: item.date, temperature: item.recordedTemperature,
-                 venueName: item.venueName, manualAverageBPM: item.manualAverageBPM)
+                 venueName: item.venueName, manualAverageBPM: item.manualAverageBPM,
+                 userID: previous?.userID, workoutDate: Int64((item.date.timeIntervalSince1970 * 1000).rounded()),
+                 humidityPct: item.humidityPct, replies: previous?.replies, sessionID: item.id)
         }
     }
 
-    var username = "you"
+    var username = ""
+    var name = ""
     var bio = ""
     var avatar: Data?
+    var visibility = "private"
     var posts: [Post] = []
-    private(set) var hiddenPostIDs = Set<UUID>()
+    var hiddenPostIDs = Set<UUID>()
+    var following = Set<UUID>()
+    var blocked = Set<UUID>()
+    var hasSyncedFeed = false
 
     // Decode each row independently so a non-session ID cannot discard the
     // user's profile, captions or hidden workouts along with the invalid row.
@@ -350,12 +376,21 @@ struct Community: Codable, Equatable {
             let fields = try decoder.container(keyedBy: Community.CodingKeys.self)
             var profile = Community()
             profile.username = try fields.decodeIfPresent(String.self, forKey: .username) ?? profile.username
+            profile.name = try fields.decodeIfPresent(String.self, forKey: .name) ?? ""
             profile.bio = try fields.decodeIfPresent(String.self, forKey: .bio) ?? profile.bio
             profile.avatar = try fields.decodeIfPresent(Data.self, forKey: .avatar)
+            profile.visibility = try fields.decodeIfPresent(String.self, forKey: .visibility) ?? "private"
             profile.hiddenPostIDs = try fields.decodeIfPresent(Set<UUID>.self, forKey: .hiddenPostIDs) ?? []
+            // v1 stored sample handles here. Only real profile UUIDs survive.
+            profile.following = (try? fields.decode(Set<UUID>.self, forKey: .following)) ?? []
+            profile.blocked = try fields.decodeIfPresent(Set<UUID>.self, forKey: .blocked) ?? []
+            profile.hasSyncedFeed = try fields.decodeIfPresent(Bool.self, forKey: .hasSyncedFeed) ?? false
+            if !profile.hasSyncedFeed && profile.username == "you" { profile.username = "" }
             let rows = try fields.decodeIfPresent([StoredPost].self, forKey: .posts) ?? []
             var seen = profile.hiddenPostIDs
-            profile.posts = rows.compactMap(\.post).filter { $0.author == nil && seen.insert($0.id).inserted }
+            profile.posts = rows.compactMap(\.post).filter {
+                ($0.userID != nil || $0.author == nil) && seen.insert($0.id).inserted
+            }
             value = profile
             migrated = rows.count != profile.posts.count || !fields.contains(.hiddenPostIDs)
         }
@@ -364,20 +399,38 @@ struct Community: Codable, Equatable {
     init() {}
     init(from decoder: Decoder) throws { self = try Stored(from: decoder).value }
 
-    static func read(_ account: String, history: [Session]? = nil, defaults: UserDefaults = .standard) -> Self {
+    static func read(_ account: String, history: [Session]? = nil, defaults: UserDefaults = .standard,
+                     directory: URL? = nil) -> Self {
+        if let file = cacheURL(account: account, directory: directory),
+           let data = try? Data(contentsOf: file), let value = try? JSONDecoder().decode(Self.self, from: data) {
+            return value
+        }
         let stored = defaults.data(forKey: "community.v1." + account).flatMap {
             try? JSONDecoder().decode(Stored.self, from: $0)
         }
         var value = stored?.value ?? Self()
-        if let history { value.sync(history) }
+        // A signed-in feed can contain other users' posts, and journal entries
+        // may have no post (including posts removed on another device).
+        if let history, !value.hasSyncedFeed { value.sync(history) }
         if stored?.migrated == true || value.posts != (stored?.value.posts ?? []) {
             value.save(account, defaults: defaults)
         }
         return value
     }
 
-    func save(_ account: String, defaults: UserDefaults = .standard) {
-        if let data = try? JSONEncoder().encode(self) {
+    // Photos can grow well beyond the preferences store's size limit. Keep
+    // the signed-in feed in a replaceable per-account cache beside the journal.
+    private static func cacheURL(account: String, directory: URL?) -> URL? {
+        guard let id = UUID(uuidString: account) else { return nil }
+        return directory?.appendingPathComponent("Community-v2-" + id.uuidString + ".json")
+    }
+
+    func save(_ account: String, defaults: UserDefaults = .standard, directory: URL? = nil) {
+        guard let data = try? JSONEncoder().encode(self) else { return }
+        if let directory, let file = Self.cacheURL(account: account, directory: directory) {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+        } else {
             defaults.set(data, forKey: "community.v1." + account)
         }
     }
@@ -411,7 +464,7 @@ struct Community: Codable, Equatable {
         sortPosts()
     }
 
-    private mutating func sortPosts() {
+    mutating func sortPosts() {
         posts.sort { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
     }
 }
@@ -436,10 +489,15 @@ final class JournalStore: ObservableObject {
         return JournalStore(account: account)
     }
 
-    static func activate(account: String) {
+    #if os(iOS) || SUPABASE_SYNC
+    static func activate(account: String, sync: SupabaseSync?) {
+        profile?.disconnectSync()
         profile = account.isEmpty ? nil : store(for: account)
+        if let sync { profile?.connect(sync) }
         retryImports()
+        profile?.requestRefresh()
     }
+    #endif
 
     static func retryImports() {
         _ = guest.importWatch(nil, into: profile)
@@ -452,11 +510,24 @@ final class JournalStore: ObservableObject {
     private let account: String
     private let defaults: UserDefaults
     private let file: GuestJournalFile
+    #if os(iOS) || SUPABASE_SYNC
+    private var cloud: SupabaseSync?
+    private var profileBaseline: SyncProfile?
+    private var refreshing: Task<Void, Never>?
+    private var changedDuringSync = false
+    @Published private(set) var syncMessage: String?
+    @Published private(set) var syncing = false
+    private var feedDirectory: URL? { cloud == nil ? nil : file.directory }
+    #elseif os(macOS)
+    private var feedDirectory: URL? { nil }
+    #endif
     #if os(iOS) || os(macOS)
     @Published var community = Community() {
         didSet {
             // read() already persists any migration during initial load.
-            if !loadFailed && community != oldValue { community.save(account, defaults: defaults) }
+            if !loadFailed && community != oldValue {
+                community.save(account, defaults: defaults, directory: feedDirectory)
+            }
         }
     }
 
@@ -484,9 +555,12 @@ final class JournalStore: ObservableObject {
         do {
             journal = try file.read(legacy: defaults.data(forKey: "journal.v1" + account))
             #if os(iOS) || os(macOS)
-            community = Community.read(account, history: journal.feedHistory, defaults: defaults)
+            community = Community.read(account, history: journal.feedHistory, defaults: defaults, directory: file.directory)
             #endif
             loadFailed = false
+            #if os(iOS) || SUPABASE_SYNC
+            if cloud != nil { prepareFeed() }
+            #endif
             #if os(watchOS) && !TIMER_ONLY
             Self.trackWorkout?(journal.current)
             #endif
@@ -498,13 +572,25 @@ final class JournalStore: ObservableObject {
 
     func save(_ updated: Journal) -> Bool {
         guard !loadFailed else { return false }
+        #if os(iOS) || SUPABASE_SYNC
+        var updated = updated
+        if cloud != nil { updated.rememberDeletions(from: journal) }
+        #endif
         do {
             try file.write(updated)
             #if os(iOS) || os(macOS)
             // All local finishes, edits and Watch imports pass this commit point,
             // even when the dashboard hasn't opened yet.
             if updated.history != journal.history || updated.watchOwners != journal.watchOwners {
+                #if os(iOS) || SUPABASE_SYNC
+                if cloud != nil {
+                    queueHistoryChanges(from: journal.history, to: updated.history)
+                } else {
+                    community.sync(updated.feedHistory)
+                }
+                #else
                 community.sync(updated.feedHistory)
+                #endif
             }
             if updated.history.count > journal.history.count {
                 let previous = Set(journal.history.map(\.id))
@@ -547,6 +633,7 @@ final class JournalStore: ObservableObject {
                 guard owner == profile?.file.owner else { return !pending }
                 if !pending, profile?.journal.acceptsReceipt(for: id) == true { return true }
             }
+            if profile?.journal.removedWorkoutIDs?.contains(id) == true { return true }
             guard inbox.merge(completion, account: "") != .rejected else { return false }
         }
         guard let profile else { return inbox == journal || save(inbox) }
@@ -562,7 +649,8 @@ final class JournalStore: ObservableObject {
             if let host = record.timeline?.host, host == phone { continue }
             if let assigned = owners[record.id], assigned != owner { continue }
             guard let transfer = GuestCompletion(record),
-                  destination.mergeWatch(transfer) != .rejected else { continue }
+                  destination.removedWorkoutIDs?.contains(record.id) == true ||
+                    destination.mergeWatch(transfer) != .rejected else { continue }
             owners[record.id] = owner
             moved.insert(record.id)
         }
@@ -577,6 +665,246 @@ final class JournalStore: ObservableObject {
               destination == profile.journal || profile.save(destination) else { return false }
         inbox.history.removeAll { moved.contains($0.id) }
         return save(inbox)
+    }
+}
+#endif
+
+#if os(iOS) || SUPABASE_SYNC
+private extension Journal {
+    mutating func rememberDeletions(from previous: Journal) {
+        guard previous.history != history else { return }
+        let remaining = Set(history.map(\.id))
+        let removed = Set(previous.history.map(\.id)).subtracting(remaining)
+        if !removed.isEmpty {
+            removedWorkoutIDs = (removedWorkoutIDs ?? []).union(removed)
+        }
+        removedWorkoutIDs?.subtract(remaining)
+    }
+}
+
+extension JournalStore {
+    func connect(_ sync: SupabaseSync) {
+        guard sync.userID == file.owner else { return }
+        disconnectSync()
+        cloud = sync
+        if !loadFailed { prepareFeed() }
+    }
+
+    private func prepareFeed() {
+        profileBaseline = SyncProfile(community: community, account: account, defaults: defaults)
+        if !community.hasSyncedFeed {
+            // Old journal previews were never published. Keep the v1 data
+            // private and only show actual posts or pending new publications.
+            var feed = community
+            feed.posts.removeAll { $0.userID == nil }
+            community = feed
+        }
+    }
+
+    private func disconnectSync() {
+        refreshing?.cancel()
+        refreshing = nil
+        syncing = false
+        cloud = nil
+        profileBaseline = nil
+    }
+
+    func refresh() async {
+        requestRefresh()
+        await refreshing?.value
+    }
+
+    // One writer per account. If the user changes data while a pull is in
+    // flight, repeat with the new queue instead of replacing the edit.
+    func requestRefresh() {
+        guard let cloud, !loadFailed, refreshing == nil else { return }
+        refreshing = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            self.syncing = true
+            defer {
+                if self.cloud === cloud {
+                    self.refreshing = nil
+                    self.syncing = false
+                }
+            }
+            repeat {
+                self.changedDuringSync = false
+                do {
+                    let result = try await cloud.sync(history: self.journal.history, community: self.community)
+                    guard !Task.isCancelled, self.cloud === cloud else { return }
+                    if self.changedDuringSync { continue }
+                    // Do not replay completions, post, or put cloud imports in
+                    // the recap queue. Preserve a timer started during the pull.
+                    var updated = self.journal
+                    updated.history = result.history
+                    updated.rememberDeletions(from: self.journal)
+                    if updated != self.journal {
+                        try self.file.write(updated)
+                        self.journal = updated
+                    }
+                    var feed = result.community
+                    feed.hasSyncedFeed = true
+                    self.community = feed
+                    result.profile.savePreferences(account: self.account, defaults: self.defaults)
+                    self.profileBaseline = SyncProfile(community: feed, account: self.account, defaults: self.defaults)
+                    self.syncMessage = result.message
+                } catch {
+                    guard !Task.isCancelled, self.cloud === cloud else { return }
+                    self.syncMessage = "Couldn’t sync. Changes are saved and will retry automatically."
+                }
+            } while self.changedDuringSync
+        }
+    }
+
+    private func enqueue(_ operation: SyncOperation) {
+        guard let cloud else { return }
+        cloud.enqueue(operation)
+        changedDuringSync = true
+        requestRefresh()
+    }
+
+    func owns(_ post: Community.Post) -> Bool {
+        post.userID == nil || post.userID == file.owner
+    }
+
+    func isViewer(_ userID: UUID) -> Bool { userID == file.owner }
+
+    var myPostCount: Int { community.posts.filter(owns).count }
+
+    func post(for item: Session) -> Community.Post? {
+        let date = Int64((item.date.timeIntervalSince1970 * 1000).rounded())
+        return community.posts.first {
+            owns($0) && ($0.sessionID == item.id || $0.id == item.id || $0.workoutDate == date)
+        }
+    }
+
+    private func queueHistoryChanges(from old: [Session], to new: [Session]) {
+        var previous = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for item in new where item.start == nil {
+            let original = previous.removeValue(forKey: item.id)
+            guard item != original else { continue }
+            if let original { enqueue(.editWorkout(original, item)) }
+            else { enqueue(.workout(item)) }
+            let existing = post(for: original ?? item)
+            // A private journal entry or a previously deleted post must not be
+            // published by editing a check-in or receiving a Watch replay.
+            if original != nil && existing == nil { continue }
+            guard !community.hiddenPostIDs.contains(item.id) else { continue }
+            var post = Community.Post.workout(item, preserving: existing)
+            post.userID = file.owner
+            replacePost(post)
+            if original == nil {
+                enqueue(.post(post))
+            } else if let original, original.date != item.date || original.mode != item.mode ||
+                        original.saved != item.saved || original.venueName != item.venueName ||
+                        original.humidityPct != item.humidityPct || original.temperature != item.temperature {
+                enqueue(.editPost(post))
+            }
+        }
+        for item in previous.values { enqueue(.deleteWorkout(item)) }
+    }
+
+    private func replacePost(_ post: Community.Post) {
+        var feed = community
+        feed.posts.removeAll { $0.id == post.id }
+        feed.posts.append(post)
+        feed.sortPosts()
+        community = feed
+    }
+
+    func share(_ item: Session, caption: String, visibility: String, photo: Data?) {
+        guard item.start == nil else { return }
+        var post = Community.Post.workout(item, preserving: post(for: item))
+        post.userID = file.owner
+        post.caption = caption
+        post.visibility = visibility
+        post.photo = photo
+        community.hiddenPostIDs.remove(item.id)
+        community.hiddenPostIDs.remove(post.id)
+        replacePost(post)
+        enqueue(.post(post))
+    }
+
+    func deletePost(_ postID: UUID) {
+        guard let post = community.posts.first(where: { $0.id == postID }), owns(post) else { return }
+        community.delete(postID)
+        if let sessionID = post.sessionID { community.hiddenPostIDs.insert(sessionID) }
+        enqueue(.deletePost(postID))
+    }
+
+    func toggleLike(_ postID: UUID) {
+        guard let index = community.posts.firstIndex(where: { $0.id == postID }) else { return }
+        community.posts[index].liked.toggle()
+        enqueue(.like(postID, community.posts[index].liked))
+    }
+
+    func addComment(_ text: String, to postID: UUID) {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let userID = file.owner, !body.isEmpty, body.unicodeScalars.count <= 500,
+              let index = community.posts.firstIndex(where: { $0.id == postID }) else { return }
+        let reply = Community.Reply(id: UUID(), userID: userID, author: community.username, body: body)
+        community.posts[index].replies = (community.posts[index].replies ?? []) + [reply]
+        enqueue(.comment(postID, reply))
+    }
+
+    func removeComment(_ commentID: UUID, from postID: UUID) {
+        guard let index = community.posts.firstIndex(where: { $0.id == postID }),
+              community.posts[index].replies?.contains(where: { $0.id == commentID && $0.userID == file.owner }) == true
+        else { return }
+        community.posts[index].replies?.removeAll { $0.id == commentID }
+        enqueue(.deleteComment(commentID))
+    }
+
+    func toggleFollow(_ userID: UUID) {
+        guard userID != file.owner, !community.blocked.contains(userID) else { return }
+        let follow = !community.following.contains(userID)
+        if follow {
+            community.following.insert(userID)
+        } else {
+            community.following.remove(userID)
+            community.posts.removeAll { $0.userID == userID && $0.visibility == "followers" }
+        }
+        enqueue(.follow(userID, follow))
+    }
+
+    func toggleBlock(_ userID: UUID) {
+        guard userID != file.owner else { return }
+        var feed = community
+        let block = !feed.blocked.contains(userID)
+        if block {
+            if feed.following.remove(userID) != nil { enqueue(.follow(userID, false)) }
+            feed.blocked.insert(userID)
+            feed.posts.removeAll { $0.userID == userID }
+            for index in feed.posts.indices {
+                feed.posts[index].replies?.removeAll { $0.userID == userID }
+            }
+        } else {
+            feed.blocked.remove(userID)
+        }
+        community = feed
+        enqueue(.block(userID, block))
+    }
+
+    func saveProfile(_ draft: Community, original: Community? = nil) {
+        // Another device can change this profile while the editor is open.
+        // Preserve any fields the editor did not touch.
+        var updated = community
+        let original = original ?? community
+        if draft.username != original.username { updated.username = draft.username }
+        if draft.name != original.name { updated.name = draft.name }
+        if draft.bio != original.bio { updated.bio = draft.bio }
+        if draft.avatar != original.avatar { updated.avatar = draft.avatar }
+        if draft.visibility != original.visibility { updated.visibility = draft.visibility }
+        community = updated
+        preferencesChanged()
+    }
+
+    func preferencesChanged() {
+        guard let original = profileBaseline else { return }
+        let updated = SyncProfile(community: community, account: account, defaults: defaults)
+        guard updated != original else { return }
+        profileBaseline = updated
+        enqueue(.editProfile(original, updated))
     }
 }
 #endif

@@ -21,7 +21,7 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
-    # Includes shared ThermalMetrics.swift and platform-specific ThermalViews.swift.
+    # Includes the phone's SupabaseSync.swift. Watch imports sync through the phone.
     sources: [Apple]
     settings:
       base:
@@ -44,7 +44,9 @@ targets:
     platform: watchOS
     deploymentTarget: "10.0"
     # Includes shared ThermalMetrics.swift and platform-specific ThermalViews.swift.
-    sources: [Apple]
+    sources:
+      - path: Apple
+        excludes: [SupabaseSync.swift]
     info:
       path: SaunaWiseWatch-Info.plist
       properties:

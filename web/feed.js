@@ -49,7 +49,9 @@ export function workoutMeta(post) {
 
 export function workoutArt(post) {
   const art = el('div','workout',el('div','',modes[post.mode]),el('div','duration',clock(post.ms)))
-  if (post.visibility==='private' && post.temps?.length) art.append(el('div','',post.temps.join(' · ')))
+  const details = post.visibility==='private' ? post.temps ?? [] :
+    [post.venue_name,post.temperature,post.humidity_pct!=null && post.humidity_pct+'% humidity'].filter(Boolean)
+  if (details.length) art.append(el('div','',details.join(' · ')))
   return art
 }
 
@@ -89,7 +91,7 @@ export function renderFeed(root, data, save) {
     const more = button('•••',()=>{
       open('Delete post?',el('p','','Your workout stays in your journal.'),button('Delete post',async()=>{
         const posts = data.posts
-        const restore = setWorkoutHidden(data,post.date,true)
+        const restore = setWorkoutHidden(data,post.workout_date ?? post.date,true)
         data.posts = posts.filter(p=>p.id!==post.id)
         delete state.reactions[key]
         if (await save()===false) {
@@ -124,7 +126,7 @@ export function renderFeed(root, data, save) {
         thread.scrollTop = thread.scrollHeight
       }
       const input = el('input')
-      input.placeholder = 'Add a local comment'
+      input.placeholder = 'Add a comment'
       input.setAttribute('aria-label',input.placeholder)
       input.maxLength = 500
       const submit = el('button','hot','Post')
@@ -139,7 +141,7 @@ export function renderFeed(root, data, save) {
         updateCounts()
         input.focus()
       }
-      open('Comments · Local only',thread,form)
+      open('Comments',thread,form)
       showThread()
       input.focus()
     },'plain')

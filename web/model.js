@@ -10,8 +10,27 @@ export function clock(ms) {
   return [Math.floor(s/60),s%60].map(v=>String(v).padStart(2,'0')).join(':')
 }
 
-// Workouts are keyed by account and date. Only explicit shares belong in
-// data.posts, which syncs to the public/followers table.
+// Legacy shares predate workout_date and used the workout time as post.date.
+export function postForWorkout(data, workout) {
+  return data.posts?.find(p=>Number(p.workout_date ?? p.date)===Number(workout.date))
+}
+
+export function publishWorkout(data, workout) {
+  const existing = postForWorkout(data, workout)
+  if (existing) return existing
+  const {date, mode, ms, venue_name, humidity_pct, temps} = workout
+  const temperature = workout.temperature || temps?.[0]?.replace(/^(Sauna|Steam room|Ice bath|Contrast)\s+/, '') || ''
+  // Keep the public snapshot separate from notes, heart rate and check-ins.
+  const post = {
+    id:crypto.randomUUID(), date:Number(date), workout_date:Number(date), mode, ms:Math.round(ms),
+    caption:'', photo:null, visibility:data.visibility==='followers' ? 'followers' : 'public',
+    venue_name:venue_name ?? '', humidity_pct:humidity_pct ?? null, temperature:temperature.slice(0,24)
+  }
+  data.posts ??= []
+  data.posts.unshift(post)
+  return post
+}
+
 export function workoutPostID(date) {
   return 'workout:'+Number(date)
 }
@@ -21,7 +40,7 @@ export function workoutPostID(date) {
 export function restoreLocalFeed(data) {
   data.following = []
   const workouts = new Set((data.log ?? []).map(item=>item.date))
-  data.posts = (data.posts ?? []).filter(post=>post.id && workouts.has(post.date))
+  data.posts = (data.posts ?? []).filter(post=>post.id && workouts.has(post.workout_date ?? post.date))
   const reactions = Object.entries(data.feed?.reactions ?? {}).filter(([key])=>key.startsWith('own:'))
   data.feed = {reactions:Object.fromEntries(reactions)}
 }
@@ -31,11 +50,11 @@ export function workoutFeed(data, posts = data.posts ?? [], userId) {
   const shared = post => post.id && Number.isFinite(Number(post.date)) && ['public','followers'].includes(post.visibility)
   // The account's own shares may be beyond the currently loaded network page.
   for (const post of data.posts ?? []) {
-    if (shared(post)) covered.add(workoutPostID(post.date))
+    if (shared(post)) covered.add(workoutPostID(post.workout_date ?? post.date))
   }
   const feed = posts.filter(shared)
   for (const post of feed) {
-    if (post.user_id === userId) covered.add(workoutPostID(post.date))
+    if (post.user_id === userId) covered.add(workoutPostID(post.workout_date ?? post.date))
   }
   for (const {date,mode,ms,temps} of data.log ?? []) {
     const id = workoutPostID(date)

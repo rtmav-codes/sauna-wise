@@ -61,7 +61,7 @@ function query(db, viewer, url, method, body) {
   if (method==='POST') {
     assert.equal(body.user_id, viewer)
     if (table==='comments') {
-      body.id = 'comment'+db.comments.length
+      body.id ??= 'comment'+db.comments.length
       body.created_at = db.comments.length
     } else if (db[table].some(row => row.user_id===viewer &&
         row.target_id===body.target_id && row.post_id===body.post_id)) {
@@ -107,7 +107,6 @@ async function session(t, db, id, width = 375) {
   page.setDefaultTimeout(4000)
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
-  page.on('request', req => errors.push('Unexpected browser request '+req.url()))
   t.after(async () => {
     await page.close()
     assert.deepEqual(errors, [])
@@ -124,7 +123,12 @@ async function session(t, db, id, width = 375) {
     db.posts = db.posts.filter(row => row.user_id!==id || journal.posts.some(p => p.id===row.id))
     return true
   })
-  await page.setContent('<main><section id="social"></section></main>')
+  // As in the signed-in app, comment UUIDs use the secure-context Web Crypto API.
+  await page.route('https://feed.invalid/', route=>route.fulfill({
+    contentType:'text/html',body:'<main><section id="social"></section></main>'
+  }))
+  await page.goto('https://feed.invalid/')
+  page.on('request', req => errors.push('Unexpected browser request '+req.url()))
   await page.addStyleTag({content:style})
   await page.addScriptTag({content:script})
   const feed = page.locator('#social')
@@ -158,33 +162,31 @@ test('signed out makes no queries, failed load can be refreshed', async t => {
   assert.equal(await feed.getByRole('status').innerText(), '')
 })
 
-test('signed-in Discover shows private workouts once alongside shared posts', async t => {
+test('signed-in Discover only renders shared posts, including synced temperature and humidity', async t => {
   const db = database()
   db.posts = []
-  const {feed, cards, card, dialog, journal, log, mount} = await session(t, db, 'a')
+  const {feed, cards, card, journal, log, mount} = await session(t, db, 'a')
   assert.equal(await cards.count(), 0)
   assert.match(await feed.innerText(), /No workouts in your feed yet/)
   log.splice(0, log.length,
     {date:4, mode:2, ms:120000, temps:['Ice bath 8°C'], notes:'Journal only'},
     {date:2, mode:1, ms:60000, temps:['Steam room 42°C']})
-  db.posts.push(post('other', 'b', 'Another account', 3), post('own', 'a', 'Already shared', 2))
+  db.posts.push(post('other', 'b', 'Another account', 3),
+    {...post('own', 'a', 'Already shared', 2),workout_date:2,venue_name:'Gym',temperature:'42°C',humidity_pct:90})
   db.fail = 'GET posts'
   await mount()
-  assert.equal(await card('Ice bath').count(), 1, 'a failed network request must not hide a saved workout')
-  await click(feed, 'Refresh')
-  assert.equal(await cards.count(), 3)
-  assert.match(await cards.first().innerText(), /Only you/)
-  assert.match(await cards.first().innerText(), /8°C/)
-  assert.match(await cards.last().innerText(), /Already shared/)
-  assert.doesNotMatch(await feed.innerText(), /Journal only|42°C/)
-  await click(feed, 'Following')
   assert.equal(await cards.count(), 0)
-  await click(feed, 'Discover')
-  await click(card('Ice bath'), 'Delete post')
-  await click(dialog, 'Delete post')
   await click(feed, 'Refresh')
   assert.equal(await cards.count(), 2)
-  assert.equal(await card('Ice bath').count(), 0)
+  assert.match(await cards.last().innerText(), /Already shared/)
+  assert.match(await cards.last().innerText(), /Gym · 42°C · 90% humidity/)
+  assert.doesNotMatch(await feed.innerText(), /Journal only|8°C/)
+  await click(feed, 'Following')
+  assert.equal(await cards.count(), 0)
+  db.posts.pop()
+  await click(feed, 'Discover')
+  assert.equal(await cards.count(), 1)
+  assert.equal(await card('Steam room 42°C').count(), 0)
   assert.equal((await journal()).log.length, 2)
   assert.ok(db.requests.every(request => request.method==='GET'))
 })
@@ -331,6 +333,30 @@ test('two identities keep separate likes, retry comments and see each other’s 
   assert.match(await bob.dialog.innerText(), /Alice Thank you/)
   assert.deepEqual(db.comments.map(c => [c.user_id,c.post_id,c.body]), [['b','one',comment],['a','one','Thank you']])
   assert.deepEqual(alice.saves.concat(bob.saves), [])
+})
+
+test('authors can delete their own comments and unblock an account across reloads', async t => {
+  const db = database()
+  const {feed, card, dialog, mount} = await session(t, db, 'b')
+  const workout = card('Morning steam')
+  await click(workout, 'Comments · 0')
+  await dialog.getByRole('textbox').fill('Nice!')
+  await click(dialog, 'Post')
+  db.fail = 'DELETE comments'
+  await click(dialog, 'Delete comment')
+  assert.equal(db.comments.length,1)
+  await click(dialog, 'Delete comment')
+  assert.equal(db.comments.length,0)
+  await click(dialog, 'Close')
+  await click(workout, 'Post options')
+  await click(dialog, 'Block author')
+  await mount()
+  assert.equal(await workout.count(),0)
+  await click(feed,'Blocked')
+  await click(dialog,'Unblock')
+  assert.equal(db.blocks.length,0)
+  assert.equal(await workout.count(),1)
+  assert.equal(await button(workout, 'Comments · 0').count(),1)
 })
 
 test('failed post deletion keeps the card and journal, successful retry removes only the owned post', async t => {

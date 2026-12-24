@@ -33,5 +33,5 @@ run_postgres_tool pg_ctl -D "$work/data" -l "$work/postgres.log" -w start || {
 }
 run_postgres_tool psql -X -w -h "$work" -p 55432 -U postgres -d postgres -v socket_dir="$work" -qAt -f local.sql
 if [ "${1:-}" = "--with-api" ]; then
-  node ../../tests/local-stack.mjs "$work"
+  node ../../tests/local-stack.mjs "$work" "${2:-}"
 fi

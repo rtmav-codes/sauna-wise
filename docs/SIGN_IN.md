@@ -1,6 +1,6 @@
 # SaunaWise sign-in
 
-[Web](../web/auth.js) and [iPhone](../Apple/Welcome.swift) use **browser OAuth** through [Supabase PKCE](https://supabase.com/docs/guides/auth/sessions/pkce-flow). Both share one Google **Web application** client and one Apple **Services ID** per environment. Web journals sync after sign-in. iPhone journals stay local to each user.
+[Web](../web/auth.js) and [iPhone](../Apple/Welcome.swift) use **browser OAuth** through [Supabase PKCE](https://supabase.com/docs/guides/auth/sessions/pkce-flow). Both share one Google **Web application** client and one Apple **Services ID** per environment. Both clients sync the signed-in account’s journal, profile and Feed with Supabase. Watch workouts sync through the paired iPhone.
 
 **First run** — [Prepare Supabase](#prepare-supabase) and configure [Google](#google) first. You can test Google while [Apple eligibility](#apple) is pending. For simulated tests only, skip to [Test without accounts](#test-without-accounts).
 
@@ -14,10 +14,10 @@ Use an isolated Supabase project and synthetic data for the [two-account test](S
 
 The target is [SaunaWise project `mqkpbgpjmdvhooxtstqz`](https://supabase.com/dashboard/project/mqkpbgpjmdvhooxtstqz). Confirm **Connect → Project URL** exactly matches `https://mqkpbgpjmdvhooxtstqz.supabase.co` before running any SQL. The checks cannot identify the dashboard project. Database setup requires no client keys or Vercel changes.
 
-For a readiness check, run only **step 1**. If the migration has already run or the result of a prior attempt is uncertain, go directly to **step 3**. Both checks read only PostgreSQL catalogs. Use separate queries in **SQL Editor** with the project administrator role. Keep `supabase/tests` local.
+For a readiness check, run only **step 1**. For an existing installation, including the configured SaunaWise project, go directly to **step 3**. Both checks read only PostgreSQL catalogs. Use separate queries in **SQL Editor** with the project administrator role. Keep `supabase/tests` local.
 
 1. **Before installation**, run [social_install.sql](../supabase/checks/social_install.sql). Require one row with `result = READY` and `failed_checks = none`. On `STOP`, an error or missing output, leave the database unchanged. Review the failed prerequisites below. For `existing_app_objects`, check the existing installation with step 3. Never drop existing objects to clear a failure.
-2. **Only for a separately authorized first installation** on a fresh project that passed step 1, the owner runs [20261221000000_social.sql](../supabase/migrations/20261221000000_social.sql) **once**, from `begin` through `commit`. This [single migration](SOCIAL_TEST.md#one-time-migration) creates the journal and feed tables, grants, private blocking helper and 14 row level security policies.
+2. **Only for a separately authorized first installation** on a fresh project that passed step 1, the owner runs [20261221000000_social.sql](../supabase/migrations/20261221000000_social.sql) followed by [20261224000000_thermal_sync_and_rls.sql](../supabase/migrations/20261224000000_thermal_sync_and_rls.sql), each once in full. Together they install the feed, journal, thermal fields, session and post uniqueness indexes, grants and row level security policies.
 3. In a new query run only [social_preflight.sql](../supabase/checks/social_preflight.sql). Require one row with `result = PASS` and `failed_checks = none`. Otherwise [stop and review the failure](SOCIAL_TEST.md#read-only-hosted-preflight).
 4. Verify [Data API settings](SOCIAL_TEST.md#data-api-settings) separately. Enable the API, expose `public`, keep `auth` and `sauna_private` unexposed and set **Max rows** to at least 500.
 5. In **Authentication → Sign In / Providers**, enable [Allow new users to sign up](https://supabase.com/docs/guides/auth/general-configuration) for first-time test accounts. Leave **Allow anonymous sign-ins** off and save.
@@ -28,7 +28,7 @@ For a readiness check, run only **step 1**. If the migration has already run or 
 | `authenticated.access` | The authenticated role can use `public` and `auth` and execute `auth.uid()`. |
 | `auth.users`, `auth.uid` | The installer can reference the UUID primary key `auth.users.id` and call the UUID function `auth.uid()`. |
 | `create_access` | The installer can create schemas and public objects and use both `auth` and `public`. |
-| `existing_app_objects` | Check for the private schema `sauna_private`, conflicting table or type names, or any of the migration's nine named indexes. |
+| `existing_app_objects` | Check for the private schema `sauna_private`, conflicting table or type names, or named indexes listed in the readiness query. |
 
 Local tests establish compatibility with a synthetic database. The hosted catalog result and the project's Data API settings require separate verification.
 
@@ -94,16 +94,17 @@ After sign-in, [Keychain storage](../Apple/AuthSession.swift) is local to the de
 
 ## Test without accounts
 
-On the web, **Continue as guest** works with both web settings unset. In that case Google and Apple are disabled on the sign-in screen. The [Vite configuration](../web/vite.config.js) rejects partial settings, invalid publishable keys and private provider variable names before building. Web guest journals stay local. On iPhone, the currently signed-in user receives completed Watch sessions. Before sign-in the phone saves them locally for the next account to claim. On restore or sign-in it also migrates unclaimed entries from the old guest journal, excluding timers marked with the iPhone’s own host ID. Older manual entries have no device marker and can migrate too. Retrying delivery never copies a claimed entry into a different account on that phone.
+With both web settings unset, Google and Apple are disabled and the web journal is unavailable. The [Vite configuration](../web/vite.config.js) rejects partial settings, invalid publishable keys and private provider variable names before building. On iPhone, the currently signed-in user receives completed Watch sessions. Before sign-in the phone saves them locally for the next account to claim. On restore or sign-in it also migrates unclaimed entries from the old guest journal, excluding timers marked with the iPhone’s own host ID. Older manual entries have no device marker and can migrate too. Retrying delivery never copies a claimed entry into a different account on that phone.
 
 Run these checks from the repo root. All use local or simulated inputs. None proves live provider consent.
 
 | Command | What it verifies |
 | --- | --- |
-| `pnpm test:db` and `pnpm test:preflight` | [Disposable local PostgreSQL](SOCIAL_TEST.md#local-checks-without-accounts) verifies the migration, policies, fresh install check and post-install checks without contacting the hosted project. |
+| `pnpm test:db` and `pnpm test:preflight` | [Disposable local PostgreSQL](SOCIAL_TEST.md#local-checks-without-accounts) verifies both migrations, policies, fresh install check and post-install checks without contacting the hosted project. |
 | `pnpm check:providers` | [Offline format check](../scripts/check-provider-config.mjs). Absent pairs pass unless required. Incomplete, blank or malformed pairs fail. |
 | `node --test tests/provider-config.test.js` | [Synthetic settings and redaction tests](../tests/provider-config.test.js) with Node 22.12+. |
 | `pnpm test:auth` | Web SDK against intercepted responses in Chrome with dependencies installed. |
+| `pnpm test:swift sync` | iPhone PostgREST requests, journal merging, queued retries and social changes with an isolated transport. |
 | `pnpm test:swift auth` | iPhone callbacks, PKCE exchange, session restoration, refresh and sign-out with simulated responses. |
 | `pnpm test:iphone` | Onboarding, Keychain persistence and sign-out across launches on a disposable simulator. |
 
@@ -115,11 +116,12 @@ Append `--web`, `--iphone` or `--both` to `pnpm check:providers` to require thos
 
 **Test each provider.** Try **Continue with Google** and **Continue with Apple** separately on local web, iPhone and the authorized production build. Use a Google test account and an [Apple Account with two-factor authentication](https://support.apple.com/en-us/102609). Use different verified emails for separate journals because [Supabase can link identities](https://supabase.com/docs/guides/auth/auth-identity-linking).
 
-1. Start signed out. On the web, leave guest mode with **Profile → Settings → Sign out**. Cancel once and verify you can retry. If the iPhone says a specific provider is disabled, check that provider’s toggle in Supabase.
+1. Start signed out. If needed, use **Profile → Settings → Sign out** on web. Cancel once and verify you can retry. If the iPhone says a specific provider is disabled, check that provider’s toggle in Supabase.
 2. Retry and finish consent in the same browser or iPhone sheet. Check the expected provider under **Supabase → Authentication → Users**. Start over for an expired or reused code.
 3. **Web** — Expect the original root with the code removed. Save test preferences, wait for **Account synced** and reload to verify persistence. If sign-in succeeds but the journal fails to load, check the preflight, Data API and connectivity, then choose **Retry loading journal**.
 4. **iPhone** — Finish onboarding once. Quit the app and relaunch from the Home Screen. Check that the same journal opens without sign-in or the survey. Repeat offline, then reconnect and check [hosted summaries](SUMMARIES.md) after the original token expires.
-5. Sign out and repeat for the other provider. Verify separate journals. Web uses [local sign-out](https://supabase.com/docs/guides/auth/signout). On iPhone use **Profile → Sign out** and relaunch to verify the login was removed. Both clients keep saved journals and leave you signed in to the provider.
+5. Sign in to the same account on both devices. Use synthetic data and check [cross-device sync](SOCIAL_TEST.md#check-iphone-and-web-sync). Saved sessions post publicly by default unless the profile is followers-only or you select Followers on web.
+6. Sign out and repeat for the other provider. Verify separate journals. Web uses [local sign-out](https://supabase.com/docs/guides/auth/signout). On iPhone use **Profile → Sign out** and relaunch to verify the login was removed. Both clients keep saved journals and leave you signed in to the provider.
 
 ## Handoff without secrets
 

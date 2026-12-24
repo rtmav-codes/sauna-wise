@@ -93,7 +93,7 @@ for (const width of [375, 1280]) {
       await checkIdentity(dialog)
       const preview = await dialog.innerText()
       assert.match(preview, message)
-      assert.match(preview, /0 public posts/)
+      assert.match(preview, /1 public post/)
       assert.doesNotMatch(preview, /Private journal entry/)
       await click('Close')
     }

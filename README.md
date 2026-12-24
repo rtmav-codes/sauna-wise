@@ -22,20 +22,20 @@ Open a transferred row to see the [automatic recap](docs/SUMMARIES.md). The regu
 
 With Node 22.12+ and pnpm installed, run `pnpm install --frozen-lockfile` and `pnpm dev`. Open [the local landing page](http://127.0.0.1:4317/landing/) or [the local app](http://127.0.0.1:4317/?app=1). Sign in, select a unit, favorite mode and weekly goal, then try both manual logging and a timed session. Pause and resume, reload mid-session and use **Next** to change Contrast stages.
 
-Home shows weekly progress. Start opens the session menu. Insights contains history. The profile and notifications open from the top right. Saved workouts appear in **Feed** automatically, newest first. **Only you** can see a workout until you choose **Share workout** and select an audience. Deleting a post keeps the workout in History and hides its private card in this browser. Share it again from the recap to restore it.
+Home shows weekly progress. Start opens the session menu. Insights contains history. The profile and notifications open from the top right. Saving a workout automatically creates a **Feed** post. The default audience is **Public** for both private and public profiles, and **Followers** for followers-only profiles. On web, choose an audience when saving and use **Edit post** in the recap to change it or add a caption and photo. Deleting a post keeps the workout in History. **Share workout** in the recap can publish it again.
 
 ## Accounts and privacy
 
 | Where | What persists |
 | --- | --- |
 | Watch | Completed sessions stay on the Watch and queue for the signed-in account on the paired iPhone. Acknowledgements and session IDs protect against replay. |
-| iPhone | Journals, preferences and cached recaps stay local to each profile. Completed iPhone sessions and imported Watch workouts automatically appear in that profile’s local Feed. Automatic AI summary requests send selected session, recovery and check-in values through SaunaWise. Keychain restores Google and Apple sessions across launches. |
-| Signed-in web | Configured Supabase journal, profile and account feed. Explicitly shared posts appear for their audience on refresh. Active timers stay in the browser. Automatic summaries send timing only. |
+| iPhone | The account journal, profile, venue presets and Feed sync with Supabase. Completed iPhone sessions and Watch imports post automatically. Pending changes retry on return to the app or refresh. Cached recaps stay on the phone. Automatic AI summary requests send selected session, recovery and check-in values through SaunaWise. Keychain restores Google and Apple sessions across launches. |
+| Signed-in web | The same Supabase account restores journal entries, profile settings, posts and social activity. Use **Feed → Refresh** to pull changes from other devices. Active timers stay in the browser. Automatic summaries send timing only. |
 
-Use synthetic workouts and trusted devices. Public posts are visible to signed-in accounts. Follows take effect without approval. Visible profiles include unit, favorite and goal. Comments, photos and captions can identify you. Wait for **Account synced** before leaving a tab. Failed writes may be lost on reload. Browser storage has a size limit.
+Use synthetic workouts and trusted devices. Public posts are visible to signed-in accounts. Follows take effect without approval. Profile visibility controls access to the profile row, including unit, favorite, goal and venue presets. It does not hide public posts. Posts include session type, duration, date and available venue, temperature and humidity. Notes, manual heart rate and check-ins stay out of posts. Photos, venue names, comments and captions can identify you. Wait for **Account synced** before leaving a tab. Interrupted session saves retry for the same account. Other pending edits may be lost on reload. Browser storage has a size limit.
 
 - [Google and Apple sign-in](docs/SIGN_IN.md) covers the two public client settings, dashboard credentials, exact return URLs and live callback checks. Keep secrets out of the client and repository.
-- [Supabase feed tests](docs/SOCIAL_TEST.md) cover local verification and the hosted two-account checklist. Check [installation readiness](docs/SIGN_IN.md#prepare-supabase) before applying the migration to a fresh test project. Keep `supabase/tests` local. A hosted web build needs the public Vite variables at build time. Vercel deployment protection is separate from app sign-in.
+- [Supabase feed tests](docs/SOCIAL_TEST.md) cover local verification and the hosted two-account checklist. Check [installation readiness](docs/SIGN_IN.md#prepare-supabase) before applying both migrations to a fresh test project. Keep `supabase/tests` local. A hosted web build needs the public Vite variables at build time. Vercel deployment protection is separate from app sign-in.
 
 ## Health and session summaries
 
@@ -62,7 +62,7 @@ Run commands from the repository root. All use local or synthetic data.
 | `pnpm test:go` | Server validation, session checks, rate limits, response filtering, credential isolation and a separate-module build like the Vercel function. |
 | `pnpm check:providers` and `pnpm test:preflight` | Offline provider settings check and local verification of the [read-only database preflight](supabase/checks/social_preflight.sql). |
 | `pnpm test:db` and `pnpm test:stack` | Disposable PostgreSQL policy checks. The second command adds two browsers, the Supabase client and PostgREST with simulated Auth. |
-| `pnpm test:swift` | Swift tests on Mac for pulse tracking, zones, signed-in imports, guest transfer, timer handoff and recovery, authentication and summaries. |
+| `pnpm test:swift` | Swift tests on Mac for pulse tracking, zones, signed-in imports, guest transfer, timer handoff and recovery, authentication, Supabase sync and summaries. |
 | `pnpm test:watch` | Unsigned generic iPhone and Watch timer builds, embedded app, icons, privacy manifests, identifiers, versions and linkage. Requires full Xcode with both SDKs. |
 | `pnpm test:watch-ui` | Dry Contrast sessions on fresh Watch SE and Ultra simulators. Requires XcodeGen and the [Watch simulator models](docs/WATCH_TEST.md). |
 | `pnpm test:iphone` | Signed-in Watch imports, guest timer recovery, zone editor, manual logs and automatic recaps in a disposable iPhone simulator. Requires Xcode and an installed iOS runtime. The [optional live test](docs/SUMMARIES.md#local-verification) also calls the local Go backend. |

@@ -70,7 +70,7 @@ html{background:#0b0c0e;color-scheme:dark}
 </section>
 </main></div>
 <main id="recap" hidden>
-<small>✓ SAVED TO THIS BROWSER</small>
+<small>✓ SESSION SAVED</small>
 <h1 id="result" tabindex="-1"></h1>
 <div id="cards"></div>
 <article>
@@ -86,14 +86,14 @@ html{background:#0b0c0e;color-scheme:dark}
 <dialog id="warning" aria-labelledby="warningTitle" aria-describedby="guidance"><small>DEVICE SAFETY</small><h2 id="warningTitle">Leave your phone outside</h2><p id="guidance"></p><p>This timer runs on this device only.</p><button id="confirm" class="primary">I understand, start timer</button> <button id="cancel">Cancel</button></dialog>
 <dialog id="composer" aria-labelledby="composeTitle">
 <form id="publish">
-<small id="composeLabel">LOCAL FEED</small>
+<small id="composeLabel">FEED</small>
 <h2 id="composeTitle">Share workout</h2>
 <p id="postStats"></p>
 <label>Caption<textarea name="caption" maxlength="400" placeholder="How did it feel?" rows="3"></textarea></label>
 <label>Add a photo<input id="photo" type="file" accept="image/png,image/jpeg,image/webp"></label>
 <img id="previewPhoto" hidden alt="Selected workout photo">
 <label>Audience<select name="visibility" required><option value="">Select audience</option><option value="followers">Followers</option><option value="public">Public</option></select></label>
-<p id="postDisclosure">Only the mode, duration, date, caption and chosen photo appear on your local feed. Notes and health readings stay private.</p>
+<p id="postDisclosure">Posts include your session type, duration, date, caption, photo, venue, temperature and humidity when available. Anyone who follows you can see followers posts. Notes and heart rate stay private.</p>
 <p role="alert" id="postError"></p>
 <button class="primary" id="sendPost">Share to feed</button>
 <button type="button" id="keepPrivate">Cancel</button>

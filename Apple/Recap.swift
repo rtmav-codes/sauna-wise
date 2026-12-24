@@ -85,6 +85,9 @@ struct Recap: View {
                     HStack(alignment: .top, spacing: 32) { metrics }
                     VStack(alignment: .leading, spacing: 12) { metrics }
                 }
+                if let readings = record.temperatures, readings.count > 1 {
+                    Text(readings.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
+                }
                 Divider()
                 Text("Session \(analysis.count) in this mode")
                     .font(.subheadline.weight(.medium).monospacedDigit())
@@ -118,6 +121,7 @@ struct Recap: View {
         }
         .listRowBackground(Color.swSurface)
         ComfortCard(record: record)
+        SessionNotes(record: record).id(record.id)
         if !tracking {
             SummaryPanel(analysis: analysis, snapshot: snapshot) { recaps.retry += 1 }
         }
@@ -275,9 +279,13 @@ struct WorkoutComposer: View {
     @State private var photoFailed = false
     @State private var published = false
 
-    init(item: Session, publish: @escaping (String, String, Data?) -> Void) {
+    init(item: Session, post: Community.Post?, defaultAudience: String,
+         publish: @escaping (String, String, Data?) -> Void) {
         self.item = item
         self.publish = publish
+        _caption = State(initialValue: post?.caption ?? "")
+        _visibility = State(initialValue: post?.visibility ?? defaultAudience)
+        _photo = State(initialValue: post?.photo)
     }
 
     var body: some View {
@@ -297,9 +305,15 @@ struct WorkoutComposer: View {
                     .padding(.vertical, 4)
                     .accessibilityElement(children: .combine)
 
+                    if let venue = item.venueName, !venue.isEmpty { LabeledContent("Venue", value: venue) }
+                    if let temperature = item.recordedTemperature { LabeledContent("Temperature", value: temperature) }
+                    if let humidity = item.humidityPct { LabeledContent("Humidity", value: "\(humidity)%") }
                     TextField("How did it feel?", text: $caption, axis: .vertical)
                         .lineLimit(3...8)
                         .accessibilityLabel("Caption")
+                    if caption.unicodeScalars.count > 400 {
+                        Text("Use up to 400 characters.").font(.footnote).foregroundStyle(.orange)
+                    }
 
                     photoControls
                 } header: {
@@ -313,19 +327,20 @@ struct WorkoutComposer: View {
                         Text("Public").tag("public")
                     }
                     .pickerStyle(.segmented)
-                    Label("This post stays on this device. Both audiences are simulated. No one else can see it.",
-                          systemImage: "iphone")
+                    Label(visibility == "public" ? "Anyone on SaunaWise can see this post." :
+                          "Only people who follow you can see this post.",
+                          systemImage: visibility == "public" ? "globe" : "person.2")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } header: {
-                    Text("Audience · Local preview").swEyebrow()
+                    Text("Audience").swEyebrow()
                 }
                 .listRowBackground(Color.swSurface)
             }
             .swList()
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("New workout post")
+            .navigationTitle("Workout post")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -340,7 +355,7 @@ struct WorkoutComposer: View {
                     }
                     .fontWeight(.semibold)
                     .tint(Color.swHeat)
-                    .disabled(selection != nil || published)
+                    .disabled(selection != nil || published || caption.unicodeScalars.count > 400)
                 }
             }
             .task(id: selection) {
@@ -408,7 +423,8 @@ struct WorkoutComposer: View {
               let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil)
         else { return nil }
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
-        return CGImageDestinationFinalize(destination) ? output as Data : nil
+        // Leave space for the data URI prefix and base64 expansion.
+        return CGImageDestinationFinalize(destination) && output.length <= 1_572_843 ? output as Data : nil
     }
 }
 #endif
@@ -426,6 +442,32 @@ private extension JournalStore {
     }
 }
 
+private struct SessionNotes: View {
+    let record: Session
+    @EnvironmentObject private var store: JournalStore
+    @State private var draft: String?
+    @State private var failed = false
+
+    var body: some View {
+        Section("Private notes") {
+            TextField("Add a note", text: Binding(get: { draft ?? record.notes ?? "" }, set: { draft = $0 }),
+                      axis: .vertical)
+                .lineLimit(1...6)
+            if let text = draft {
+                if text.unicodeScalars.count > 160 { Text("Use up to 160 characters.").foregroundStyle(.orange) }
+                Button("Save note") {
+                    failed = !store.edit(record.id) { $0.notes = text }
+                    if !failed { draft = nil }
+                }
+                .disabled(text.unicodeScalars.count > 160)
+            }
+            if failed { Text("Couldn’t save note. Try again.").foregroundStyle(.orange) }
+        }
+        .privacySensitive()
+        .listRowBackground(Color.swSurface)
+    }
+}
+
 private struct ManualHeartRate: View {
     let record: Session
     @EnvironmentObject private var store: JournalStore
@@ -439,10 +481,10 @@ private struct ManualHeartRate: View {
                 Button("Save") {
                     failed = !store.edit(record.id) { $0.manualAverageBPM = Int(value) }
                 }
-                .disabled(!value.isEmpty && !(20...250).contains(Int(value) ?? 0))
+                .disabled(!value.isEmpty && !(30...240).contains(Int(value) ?? 0))
                 .buttonStyle(.borderless)
             }
-            Text("Used for estimates until Apple Health readings arrive. Enter 20–250 bpm or clear to remove.")
+            Text("Used for estimates until Apple Health readings arrive. Enter 30–240 bpm or clear to remove.")
                 .font(.caption).foregroundStyle(.secondary)
             if failed { Text("Couldn’t save heart rate. Try again.").foregroundStyle(.orange) }
         }

@@ -1,24 +1,66 @@
-function profileRow(id, data) {
+export function profileRow(id, data) {
   return {
     id, username: data.username || null, name: data.name ?? '',
     bio: data.bio ?? '', avatar: data.avatar ?? '',
     visibility: ['public', 'followers'].includes(data.visibility) ? data.visibility : 'private',
-    unit: data.unit || null, favorite: data.favorite ?? 0, goal: data.goal ?? null
+    unit: data.unit || null, favorite: data.favorite ?? 0, goal: data.goal ?? null,
+    venue_presets: structuredClone(data.venue_presets ?? [])
   }
 }
 
-function workoutRow(user_id, {date, mode, ms, splits, temps, notes}) {
-  return {user_id, date: Number(date), mode, ms: Math.round(ms),
-    splits: [...(splits ?? [])], temps: [...(temps ?? [])], notes: notes ?? ''}
+// Omitted columns on older clients should keep the server's value or default.
+// Explicit nulls and zero-valued humidity readings must round-trip.
+function columns(item, keys) {
+  const values = {}
+  for (const key of keys) {
+    if (item[key] !== undefined) values[key] = structuredClone(item[key])
+  }
+  return values
 }
 
-function postRow(user_id, {id, date, mode, ms, caption, visibility, photo}) {
+export function workoutRow(user_id, item) {
+  const {date, mode, ms, splits, temps, notes} = item
+  return {user_id, date: Number(date), mode, ms: Math.round(ms),
+    // Splits are cumulative millisecond offsets. Transition lags are seconds.
+    splits: [...(splits ?? [])], temps: [...(temps ?? [])], notes: notes ?? '',
+    ...columns(item, ['session_id', 'venue_name', 'humidity_pct', 'manual_avg_bpm',
+      'time_cap_minutes', 'thermal_comfort', 'mood_tag', 'ending_modality', 'transition_lags'])}
+}
+
+export function postRow(user_id, item) {
+  const {id, date, mode, ms, caption, visibility, photo} = item
   return {id, user_id, date: Number(date), mode, ms: Math.round(ms),
-    caption: caption ?? '', visibility, photo: photo || null}
+    caption: caption ?? '', visibility: visibility === 'followers' ? 'followers' : 'public', photo: photo || null,
+    ...columns(item, ['workout_date', 'venue_name', 'temperature', 'humidity_pct'])}
 }
 
 function localRecord({user_id, ...record}) {
   return record
+}
+
+// Resume only explicit session saves from this account. A plain journal entry
+// must never publish when opening another device or after deleting its post.
+function resumeSaves(data, local, userId) {
+  if (local?.pendingSaves?.userId !== userId) return
+  const queued = new Set(local.pendingSaves.sessions)
+  for (const item of local.log ?? []) {
+    if (!item.session_id || !queued.has(item.session_id) || (item.user_id && item.user_id !== userId)) continue
+    const existing = data.log.find(w=>w.session_id===item.session_id)
+    let date = existing?.date ?? item.date
+    if (!existing) {
+      // Don't overwrite a different workout saved at the same time elsewhere.
+      while (data.log.some(w=>w.date===date) || data.posts.some(p=>p.workout_date===date)) date++
+      data.log.push({...item,date})
+    }
+    const post = local.posts?.find(p=>p.workout_date===item.date)
+    if (!post || (post.user_id && post.user_id !== userId)) continue
+    if (data.posts.some(p=>p.id===post.id || (p.workout_date ?? p.date)===date)) continue
+    // The iPhone may have moved a session to a new primary key while offline.
+    data.posts.push({...post,date:post.date===item.date ? date : post.date,workout_date:date})
+  }
+  data.log.sort((a,b)=>b.date-a.date)
+  data.posts.sort((a,b)=>b.date-a.date)
+  data.pendingSaves = local.pendingSaves
 }
 
 function equal(a, b) {
@@ -42,6 +84,7 @@ export function createCloud(client, userId) {
     posts: {key: 'id', conflict: 'id', row: postRow}
   }
   let synced, pending, writing, failure
+  let revision = 0
   // Preserve inserts with missing responses until retry or explicit removal.
   const uncertainPosts = new Map()
 
@@ -83,14 +126,29 @@ export function createCloud(client, userId) {
     return names
   }
 
+  async function ensureProfile() {
+    const read = () => result(client.from('profiles').select('*').eq('id', userId).maybeSingle())
+    const existing = await read()
+    if (existing) return existing
+    // A concurrent first sign-in may already have created and edited the row.
+    const [created] = await result(client.from('profiles')
+      .upsert({id:userId}, {onConflict:'id', ignoreDuplicates:true}).select('*'))
+    const profile = created ?? await read()
+    if (!profile) throw new Error('Unable to load your profile.')
+    return profile
+  }
+
   async function load(local = {}) {
     await flush()
+    const current = ++revision
     const [profile, log, posts, following] = await Promise.all([
-      result(client.from('profiles').select('*').eq('id', userId).maybeSingle()),
+      ensureProfile(),
       rows('workouts', 'date'), rows('posts', 'id'), followingNames()
     ])
+    // A foreground refresh can overlap a user edit. Don't replace its baseline.
+    if (current !== revision) return local
     // Only device state survives hydration. Never seed a new account from guest records.
-    const {id, ...settings} = profileRow(userId, profile ?? {})
+    const {id, ...settings} = profileRow(userId, profile)
     const data = {
       ...settings, run: local?.run ?? null, mode: local?.mode ?? 0, rounds: local?.rounds ?? 2,
       notificationsRead: local?.notificationsRead,
@@ -100,7 +158,7 @@ export function createCloud(client, userId) {
       following
     }
     synced = snapshot(data)
-    if (!profile) synced.profiles.clear()
+    resumeSaves(data,local,userId)
     return data
   }
 
@@ -115,8 +173,20 @@ export function createCloud(client, userId) {
     const conflictError = new Error('Conflicting ' + table + ' change. Reload before editing again.')
     if (!before) {
       // An insert may already have succeeded before a connection failure.
-      const inserted = await result(source.upsert(after, {onConflict: conflict, ignoreDuplicates: true}).select(key))
+      const {data: inserted, error} = await source.upsert(after, {onConflict: conflict, ignoreDuplicates: true}).select(key)
+      if (error) {
+        // PostgREST can't target the partial (user_id, workout_date) index.
+        // A different device may have won the race with a different post UUID.
+        if (table !== 'posts' || error.code !== '23505' || after.workout_date == null) throw error
+        const match = await result(source.select('*').eq('user_id',userId)
+          .eq('workout_date',after.workout_date).maybeSingle())
+        if (!match) throw error
+        return postRow(userId, match)
+      }
       if (inserted.length) return
+      // An edit made while the first publish's response was in flight can
+      // safely patch fields that still match the original insert.
+      if (table==='posts' && uncertainPosts.get(value)!==after) before = uncertainPosts.get(value)
     }
     const current = await result(scoped(source.select('*'), table, value).maybeSingle())
     if (!current) {
@@ -127,6 +197,7 @@ export function createCloud(client, userId) {
     const patch = {}
     const guards = []
     for (const field of Object.keys(remote)) {
+      if (after && !Object.hasOwn(after, field)) continue
       if (after && before && equal(before[field], after[field])) continue
       if (after && equal(remote[field], after[field])) continue
       if (!before || !equal(remote[field], before[field])) throw conflictError
@@ -135,6 +206,10 @@ export function createCloud(client, userId) {
       if (field !== 'photo' && field !== 'avatar' && !Array.isArray(remote[field])) guards.push(field)
     }
     if (after && !Object.keys(patch).length) return
+    if (current.updated_at) {
+      guards.push('updated_at')
+      if (after) patch.updated_at = new Date().toISOString()
+    }
     let query = scoped(after ? source.update(patch) : source.delete(), table, value)
     for (const field of guards) {
       query = current[field] == null ? query.is(field, null) : query.eq(field, current[field])
@@ -156,9 +231,18 @@ export function createCloud(client, userId) {
           if (pending !== target) break
           const previous = known.get(value)
           if (previous && Object.keys(record).every(field => equal(previous[field], record[field]))) continue
-          if(table === 'posts' && !previous)uncertainPosts.set(value,record)
-          await write(table, value, previous, record)
+          if (table==='posts' && !previous && !uncertainPosts.has(value)) uncertainPosts.set(value,record)
+          const existing = await write(table, value, previous, record)
           if(table === 'posts')uncertainPosts.delete(value)
+          if (existing) {
+            known.set(existing.id, existing)
+            if (pending.posts.delete(value)) {
+              pending.posts.set(existing.id, existing)
+              const index = pending.journal.posts.findIndex(p=>p.id===value)
+              if (index >= 0) pending.journal.posts[index] = localRecord(existing)
+            }
+            continue
+          }
           known.set(value, record)
         }
       }
@@ -186,7 +270,9 @@ export function createCloud(client, userId) {
 
   function save(data) {
     if (!synced) return
+    revision++
     pending = snapshot(data)
+    pending.journal = data
     start()
   }
 

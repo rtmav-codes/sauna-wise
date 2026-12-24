@@ -132,7 +132,7 @@ actor KeychainAuthSessionStore: AuthSessionStore {
             // Switch the delivery destination synchronously with sign-in,
             // restoration, sign-out and revocation, even with no dashboard.
             if oldValue?.userID != session?.userID {
-                JournalStore.activate(account: session?.userID.uuidString ?? "")
+                JournalStore.activate(account: session?.userID.uuidString ?? "", sync: SupabaseSync(auth: self))
             }
             #endif
         }
@@ -202,10 +202,10 @@ actor KeychainAuthSessionStore: AuthSessionStore {
         }
     }
 
-    func refreshIfNeeded() async {
+    func refreshIfNeeded(force: Bool = false) async {
         if let refreshing { return await refreshing.value }
         guard let provider, let current = session else { return }
-        let due = current.timeUntilRefresh(at: Date()) <= 0
+        let due = force || current.timeUntilRefresh(at: Date()) <= 0
         guard due || needsSave else { return }
         // A refresh token rotates on use. Share a single request across foreground events,
         // let it finish after scene cancellation, and discard its result after sign-out.

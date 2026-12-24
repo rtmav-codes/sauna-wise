@@ -1,13 +1,13 @@
--- Run this one SELECT in the test project's SQL Editor after 20261221000000_social.sql.
+-- Run this one SELECT in the test project's SQL Editor after both social and thermal migrations.
 -- Catalogs only. Never call the app's functions or return discovered names or definitions.
 with
 -- Columns in migration order. A trailing ? marks a nullable column.
 expected(tbl, columns, pk, cascades, grants) as (values
-  ('profiles', 'id uuid, username text?, name text, bio text, avatar text?, visibility text, unit text?, favorite integer, goal integer?',
+  ('profiles', 'id uuid, username text?, name text, bio text, avatar text?, visibility text, unit text?, favorite integer, goal integer?, venue_presets jsonb, updated_at timestamp with time zone',
     'id', 'id>auth.users', 'SELECT,INSERT,UPDATE'),
-  ('workouts', 'user_id uuid, date bigint, mode integer, ms bigint, splits jsonb, temps jsonb, notes text',
+  ('workouts', 'user_id uuid, date bigint, mode integer, ms bigint, splits jsonb, temps jsonb, notes text, session_id uuid?, venue_name text, humidity_pct integer?, manual_avg_bpm integer?, time_cap_minutes integer?, thermal_comfort integer?, mood_tag text, ending_modality text?, transition_lags jsonb, updated_at timestamp with time zone',
     'user_id, date', 'user_id>auth.users', 'SELECT,INSERT,UPDATE,DELETE'),
-  ('posts', 'id uuid, user_id uuid, date bigint, mode integer, ms bigint, caption text, visibility text, photo text?',
+  ('posts', 'id uuid, user_id uuid, date bigint, mode integer, ms bigint, caption text, visibility text, photo text?, workout_date bigint?, venue_name text, temperature text, humidity_pct integer?',
     'id', 'user_id>public.profiles', 'SELECT,INSERT,UPDATE,DELETE'),
   ('likes', 'user_id uuid, post_id uuid',
     'user_id, post_id', 'user_id>public.profiles, post_id>public.posts', 'SELECT,INSERT,DELETE'),
@@ -69,19 +69,21 @@ predicates as (
     '(id = ( SELECT auth.uid() AS uid))' as own_id,
     '(NOT sauna_private.blocked(user_id))' as visible,
     '(EXISTS ( SELECT FROM posts WHERE (posts.id = %s.post_id)))' as parent_post,
-    regexp_replace($sql$((( SELECT auth.uid() AS uid) IS NOT NULL)
-      AND (NOT sauna_private.blocked(%s))
+    regexp_replace($sql$(%s OR ((NOT sauna_private.blocked(%s))
       AND ((visibility = 'public'::text) OR ((visibility = 'followers'::text)
-        AND (EXISTS ( SELECT FROM follows f WHERE ((f.user_id = ( SELECT auth.uid() AS uid))
-          AND (f.target_id = %s)))))))$sql$, '[[:space:]]+', ' ', 'g') as shared
+        AND (EXISTS ( SELECT 1 FROM follows f WHERE ((f.user_id = ( SELECT auth.uid() AS uid))
+          AND (f.target_id = %s))))))))$sql$, '[[:space:]]+', ' ', 'g') as shared
 ),
 policies as (
   select p.* from predicates cross join lateral (values
-    ('profiles', 'own_profile',     'ALL',    own_id, own_id),
-    ('profiles', 'shared_profiles', 'SELECT', format(shared, 'id', 'profiles.id'), null),
+    ('profiles', 'profiles_select', 'SELECT', format(shared, own_id, 'id', 'profiles.id'), null),
+    ('profiles', 'profiles_insert', 'INSERT', null, own_id),
+    ('profiles', 'profiles_update', 'UPDATE', own_id, own_id),
     ('workouts', 'own_journal',     'ALL',    own, own),
-    ('posts',    'own_posts',       'ALL',    own, own),
-    ('posts',    'shared_posts',    'SELECT', format(shared, 'user_id', 'posts.user_id'), null),
+    ('posts',    'posts_select',    'SELECT', format(shared, own, 'user_id', 'posts.user_id'), null),
+    ('posts',    'posts_insert',    'INSERT', null, own),
+    ('posts',    'posts_update',    'UPDATE', own, own),
+    ('posts',    'posts_delete',    'DELETE', own, null),
     ('blocks',   'own_blocks',      'ALL',    own, own),
     ('follows',  'own_follows',     'ALL',    own, '(' || own || ' AND (NOT sauna_private.blocked(target_id)))'),
     ('likes',    'read_likes',      'SELECT', format('(%s AND %s)', visible, format(parent_post, 'likes')), null),

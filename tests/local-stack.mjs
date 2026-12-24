@@ -4,12 +4,17 @@
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
 import {createHash, createHmac, randomBytes, randomUUID} from 'node:crypto'
+import {once} from 'node:events'
 import {existsSync} from 'node:fs'
+import {createInterface} from 'node:readline'
 import {request} from 'node:http'
 import {basename, dirname, resolve} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {build} from 'vite'
 import {chromium} from 'playwright-core'
+import {createClient} from '@supabase/supabase-js'
+import {createCloud} from '../web/cloud.js'
+import {loadFeed} from '../web/social.js'
 
 const work = process.argv[2]
 assert.equal(dirname(work), process.cwd())
@@ -73,6 +78,58 @@ function rest(req, url){
     upstream.on('error',reject)
     upstream.end(req.postDataBuffer())
   })
+}
+
+async function crossDeviceCheck(executable) {
+  const token = session(users[0]).access_token
+  const send = (url,method,prefer,body) => rest({
+    method:()=>method,headers:()=>({'authorization':'Bearer '+token,'prefer':prefer,'content-type':'application/json'}),
+    postDataBuffer:()=>body
+  },new URL(url))
+  async function phone(action) {
+    const proc = spawn(executable,[users[0],work,action],{stdio:['pipe','pipe','inherit']})
+    const completed = once(proc,'exit')
+    const lines = createInterface({input:proc.stdout})
+    try {
+      for await (const line of lines) {
+        const {url,method,prefer,body} = JSON.parse(line)
+        const res = await send(url,method,prefer,Buffer.from(body,'base64'))
+        proc.stdin.write(res.status+':'+res.body.toString('base64')+'\n')
+      }
+      assert.equal((await completed)[0],0)
+    } finally {
+      if (proc.exitCode===null) proc.kill()
+    }
+  }
+  await phone('write')
+  const client = createClient(endPoint,'fixture',{accessToken:async()=>null,global:{fetch:async (url,options)=>{
+    const res = await send(String(url),options.method,new Headers(options.headers).get('prefer') || '',options.body)
+    return new Response(res.body.length ? res.body : null,{status:res.status,headers:{'Content-Type':'application/json'}})
+  }}})
+  const cloud = createCloud(client,users[0])
+  const data = await cloud.load()
+  assert.equal(data.log.length,3)
+  const item=data.log.find(row=>row.mode===3)
+  assert.equal(item.notes,'Only me')
+  assert.equal(item.manual_avg_bpm,103)
+  assert.deepEqual(item.splits,[600125,721250])
+  assert.deepEqual(item.temps,['Sauna 80°C'])
+  assert.deepEqual(item.transition_lags,[17])
+  const feed = await loadFeed(client,users[0])
+  assert.equal(feed.comments.length,2)
+  assert.equal(feed.likes.length,2)
+  assert.ok(feed.comments.some(row=>row.body==='Hi from phone'))
+  const post = data.posts.find(row=>row.workout_date===item.date)
+  assert.equal(post.humidity_pct,0)
+  assert.equal(post.venue_name,'Baths')
+  assert.equal(post.temperature,'80°C')
+  assert.equal(post.visibility,'followers')
+  post.caption = 'Edited in browser'
+  item.notes = 'From browser'
+  cloud.save(data)
+  await cloud.flush()
+  await phone('read')
+  console.log('PASS Swift and web workout, feed and interaction round trip through PostgREST')
 }
 
 const click = (root,name)=>root.getByRole('button',{name,exact:true}).click()
@@ -145,11 +202,13 @@ async function share(page,caption,visibility){
   await click(page,'Log manually')
   await page.fill('[name=minutes]','7')
   await page.fill('[name=notes]','owner only')
+  await page.fill('[name=t0]','82')
+  await page.selectOption('[name=audience]',visibility)
   await click(page,'Save session')
-  await click(page,'Share workout')
+  await click(page,'Edit post')
   await page.fill('[name=caption]',caption)
-  await page.selectOption('[name=visibility]',visibility)
-  await click(page,'Share to feed')
+  assert.equal(await page.inputValue('#composer [name=visibility]'),visibility)
+  await click(page.locator('#composer'),'Save changes')
 }
 
 let browser
@@ -179,6 +238,9 @@ try {
   await share(a,'After following','followers')
   await idle(a)
   assert.equal(await a.getByRole('article').count(),2)
+  assert.equal(sql(`select count(*) from posts p join workouts w
+    on w.user_id=p.user_id and w.date=p.workout_date
+    where w.session_id is not null and p.temperature='82°C' and w.temps->>0='Sauna 82°C'`),'2')
   await click(a,'Profile')
   await click(a,'Edit profile')
   await a.getByLabel('Username').fill('test.author')
@@ -216,6 +278,7 @@ try {
   await idle(b)
   await click(a,'Refresh')
   await idle(a)
+  if (process.argv[3]) await crossDeviceCheck(process.argv[3])
   await click(a,'Comments · 1')
   assert.match(await a.innerText('dialog[open]'),/Well done/)
   await click(a,'Close')

@@ -3,7 +3,7 @@ import {renderFeed} from './feed.js'
 import {renderProfile,notifications} from './profile.js'
 import {compose} from './compose.js'
 import {insights} from './insights.js'
-import {modes,phases,elapsed,clock,week,restoreLocalFeed} from './model.js'
+import {modes,phases,elapsed,clock,week,restoreLocalFeed,postForWorkout,publishWorkout} from './model.js'
 import {enter,leave,client} from './auth.js'
 import {createCloud} from './cloud.js'
 import {renderNetwork} from './network.js'
@@ -37,6 +37,10 @@ async function flushCloud(){
   try{
     await cloud.flush()
     if(current===revision){
+      if(data.pendingSaves){
+        delete data.pendingSaves
+        saveLocal()
+      }
       $('syncStatus').textContent='Account synced'
       $('retrySync').hidden=true
     }
@@ -60,12 +64,28 @@ window.addEventListener('online',retrySync)
 async function signOut(){
   if(await flushCloud()||confirm('Leave without syncing your latest changes?'))await leave()
 }
-function showNetwork(){
-  return renderNetwork($('social'),data,saveFeedChange,client,userId,{flushCloud,shareWorkout})
+async function refreshJournal(){
+  if(!cloud || !await flushCloud())return
+  const fresh=await cloud.load(data)
+  if(fresh!==data){
+    Object.assign(data,fresh)
+    saveLocal()
+  }
 }
-async function saveFeedChange(restore,localOnly=false){
+document.addEventListener('visibilitychange',async()=>{
+  if(document.hidden||!cloud||currentRecap||document.querySelector('dialog[open]'))return
+  try{
+    await refreshJournal()
+    if(!currentRecap&&!document.querySelector('dialog[open]'))render()
+  }catch{
+    $('syncStatus').textContent='Couldn’t refresh your journal. Check your connection and try again.'
+  }
+})
+function showNetwork(){
+  return renderNetwork($('social'),data,saveFeedChange,client,userId,{flushCloud,refreshJournal})
+}
+async function saveFeedChange(restore){
   if(!saveLocal())return false
-  if(localOnly)return true
   cloud.save(data)
   if(await flushCloud())return true
   // Replace the pending deletion before reconnect can replay it. Keep other edits.
@@ -112,7 +132,6 @@ async function openJournal(id){
     }
     $('sync').hidden=false
     $('composeLabel').textContent='ACCOUNT FEED'
-    $('postDisclosure').textContent='Sharing publishes mode, duration, date, caption and photo to the selected audience. Anyone who can follow you can see followers posts. Notes and readings stay private.'
   }else{
     storageKey='saunawise.v1'
     data=JSON.parse(localStorage.getItem(storageKey))??{mode:0,rounds:2,log:[],run:null}
@@ -123,7 +142,7 @@ async function openJournal(id){
   $('intro').hidden=true
   navigate(data.run?'start':'home')
   setInterval(tick,250)
-  if(!data.goal&&!data.run)settings()
+  if(needsPreferences()&&!data.run)settings()
 }
 let tab='home', setup=false
 const tabs={
@@ -183,16 +202,19 @@ $('confirm').onclick=()=>{
 }
 $('waves').innerHTML=Array.from({length:45},(_,i)=>`<path d="M-5 ${70+i*5} C150 ${350-i*3} 490 ${i*8-100} 705 ${140+i*4}"/>`).join('')
 $('calendar').textContent=new Date().toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})
+function needsPreferences(){
+  return !data.goal || !data.unit
+}
 function settings(){
-  const onboarding=!data.goal
+  const onboarding=needsPreferences()
   $('form').innerHTML=`<h2 tabindex="-1" autofocus>${onboarding?'Make SaunaWise yours':'Session preferences'}</h2>
-  <p>${cloud?'Your journal syncs to your account. Saved workouts appear in your feed and stay private until you share them.':'Sessions stay in this browser. Your profile is private.'}</p>
+  <p>${cloud?'Your journal syncs to your account. New sessions post to Feed automatically. You can choose Public or Followers when you save.':'Sessions stay in this browser. Your profile is private.'}</p>
   <label>Display name<input name="nickname" maxlength="30" placeholder="Optional"></label>
   <label>Temperature<select name="unit" required><option value="">Choose a unit</option><option value="F">Fahrenheit °F</option><option value="C">Celsius °C</option></select></label>
   <label>Which session should appear first?<select name="favorite">${modes.map((name,i)=>`<option value="${i}">${name}</option>`).join('')}</select></label>
   <label>Weekly goal in sessions<input name="goal" type="number" min="1" max="30" required></label>
   <button class="primary">Save preferences</button>
-  ${data.goal?'<button id="closePrefs" type="button">Cancel</button>':''}`
+  ${onboarding?'':'<button id="closePrefs" type="button">Cancel</button>'}`
   if($('closePrefs'))$('closePrefs').onclick=()=>$('modal').close()
   $('form').elements.goal.value=data.goal??3
   $('form').elements.favorite.value=data.favorite??0
@@ -211,7 +233,7 @@ function settings(){
   }
   $('modal').showModal()
 }
-$('modal').oncancel=e=>{if(!data.goal&&!data.run)e.preventDefault()}
+$('modal').oncancel=e=>{if(needsPreferences()&&!data.run)e.preventDefault()}
 $('historyTab').onclick=$('all').onclick=()=>navigate('history')
 function finish(manual=false){
   const r=data.run
@@ -221,8 +243,11 @@ function finish(manual=false){
   ${manual?'<label>Minutes<input name="minutes" required type="number" min="0.1" max="1440" step="0.1"></label>':''}
   ${ids.map(i=>`<label>${modes[i]} temperature (°${data.unit})<input type="number" step="0.1" name="t${i}" placeholder="Optional"></label>`).join('')}
   <label>Notes<input name="notes" maxlength="160"></label>
+  ${cloud?`<label>Post to Feed<select name="audience"><option value="public">Public</option><option value="followers">Followers</option></select></label>
+  <p>Saving posts the session type, duration, date and temperature. Anyone who follows you can see followers posts. Notes stay private.</p>`:''}
   <p>Saving sends the session type, duration and previous average to generate an AI summary. Notes and temperatures stay out of the request.</p>
   <button class="primary">Save session</button> <button type="button" id="back">Back</button>`
+  if(cloud)$('form').elements.audience.value=data.visibility==='followers'?'followers':'public'
   $('back').onclick=()=>$('modal').close()
   $('form').onsubmit=e=>{
     e.preventDefault()
@@ -230,12 +255,27 @@ function finish(manual=false){
     if(!manual&&r.saved<=0){alert('Resume the timer before saving.');return}
     const splits=r?[...r.splits]:[]
     if(r&&r.saved>(splits.at(-1)??0))splits.push(r.saved)
-    data.log.unshift({date:Date.now(),mode:data.mode,ms:manual?Number(v.get('minutes'))*60000:r.saved,
-      splits,notes:v.get('notes'),temps:ids.filter(i=>v.get('t'+i)).map(i=>modes[i]+' '+v.get('t'+i)+'°'+data.unit)})
+    const item={session_id:crypto.randomUUID(),date:Date.now(),mode:data.mode,
+      ms:manual?Math.round(Number(v.get('minutes'))*60000):r.saved,
+      splits,notes:v.get('notes'),temps:ids.filter(i=>v.get('t'+i)).map(i=>modes[i]+' '+v.get('t'+i)+'°'+data.unit)}
+    if(item.mode===3 && splits.length)item.ending_modality=splits.length%2?'heat':'cold'
+    // Preserve distinct sessions even when the browser clock repeats a millisecond.
+    while(data.log.some(w=>w.date===item.date)||postForWorkout(data,item))item.date++
+    data.log.unshift(item)
     data.run=null
+    if(cloud){
+      publishWorkout(data,item).visibility=v.get('audience')
+      data.pendingSaves??={userId,sessions:[]}
+      data.pendingSaves.sessions.push(item.session_id)
+    }
     if(!save()){
       data.run=r
       data.log.shift()
+      if(cloud){
+        data.posts.shift()
+        data.pendingSaves.sessions.pop()
+        if(!data.pendingSaves.sessions.length)delete data.pendingSaves
+      }
       return
     }
     setup=false
@@ -373,10 +413,10 @@ function render(){
     recap.setAttribute('aria-label','View '+modes[item.mode]+' recap for '+new Date(item.date).toLocaleString())
     recap.onclick=()=>showRecap(item)
     const stages=item.mode===3?item.splits.map((end,i)=>modes[i%2*2]+' '+clock(end-(item.splits[i-1]??0))):[]
-    row.querySelector('span').textContent=[new Date(item.date).toLocaleString(),...item.temps,...stages,item.notes].filter(Boolean).join(' · ')
+    row.querySelector('span').textContent=[new Date(item.date).toLocaleString(),...thermalDetails(item),...stages,item.notes].filter(Boolean).join(' · ')
     row.lastChild.textContent=clock(item.ms)
     const share=document.createElement('button')
-    share.textContent=data.posts.some(post=>post.date===item.date)?'View post':'Share'
+    share.textContent=postForWorkout(data,item)?'View post':'Share'
     share.onclick=()=>shareWorkout(item)
     row.append(share)
     $('log').append(row)
@@ -392,8 +432,20 @@ function metric(icon,label,value=''){
   return `<div class="metric"><svg aria-hidden="true" viewBox="0 0 24 24">${icons[icon]}</svg><span>${label}</span><b>${value}</b></div>`
 }
 function shareWorkout(item){
-  if(data.posts.some(post=>post.date===item.date))navigate('feed')
+  if(postForWorkout(data,item))navigate('feed')
   else compose(item,data,save,()=>navigate('feed'))
+}
+function thermalDetails(item){
+  return [
+    item.venue_name,...item.temps,
+    item.humidity_pct!=null && item.humidity_pct+'% humidity',
+    item.manual_avg_bpm && item.manual_avg_bpm+' bpm average',
+    item.time_cap_minutes && item.time_cap_minutes+' min cap',
+    item.thermal_comfort && 'Comfort '+item.thermal_comfort+'/5',
+    item.mood_tag,
+    item.ending_modality && 'Finished with '+item.ending_modality,
+    item.transition_lags?.length && 'Transition times '+item.transition_lags.map(s=>s+'s').join(', ')
+  ].filter(Boolean)
 }
 function renderSummary(text){
   const insight=$('insight')
@@ -415,14 +467,15 @@ function renderSummary(text){
 
 let currentRecap
 function showRecap(item){
-  $('shareSession').onclick=()=>shareWorkout(item)
+  $('shareSession').textContent=postForWorkout(data,item)?'Edit post':'Share workout'
+  $('shareSession').onclick=()=>compose(item,data,save,()=>navigate('feed'))
   const stats=analytics(item,data.log)
   $('app').hidden=true
   $('recap').hidden=false
   $('result').textContent=modes[item.mode]+' complete'
   $('cards').innerHTML=metric(0,'Duration',clock(item.ms))+metric(2,'Sessions in mode',stats.count)+metric(1,'Previous average',stats.mean===null?'—':clock(stats.mean))
   $('breakdown').replaceChildren()
-  for(const line of [...item.temps,...(item.mode===3?stats.stages.map(x=>x.label+' · '+clock(x.ms)):[])]){
+  for(const line of [...thermalDetails(item),...(item.mode===3?stats.stages.map(x=>x.label+' · '+clock(x.ms)):[])]){
     const el=document.createElement('div')
     el.textContent=line
     $('breakdown').append(el)
@@ -459,7 +512,7 @@ function showRecap(item){
 $('done').onclick=()=>{
   navigate('home')
   $('greeting').focus({preventScroll:true})
-  if(!data.goal)settings()
+  if(needsPreferences())settings()
 }
 const restore=Object.keys(localStorage).some(k=>k.startsWith('saunawise.v1')&&localStorage[k].includes('"run":{'))
 const delay=restore||matchMedia('(prefers-reduced-motion: reduce)').matches?0:1800

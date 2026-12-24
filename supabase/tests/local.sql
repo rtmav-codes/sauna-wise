@@ -15,4 +15,5 @@ $$;
 grant usage on schema auth to authenticated, anon;
 alter default privileges in schema public grant all on tables to anon, authenticated;
 \ir ../migrations/20261221000000_social.sql
+\ir ../migrations/20261224000000_thermal_sync_and_rls.sql
 \ir policies.sql

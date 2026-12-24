@@ -1,4 +1,4 @@
-import {clock,modes,setWorkoutHidden} from './model.js'
+import {clock,modes,postForWorkout,publishWorkout,setWorkoutHidden} from './model.js'
 const dialog=document.getElementById('composer')
 const form=document.getElementById('publish')
 const photo=document.getElementById('photo')
@@ -20,13 +20,18 @@ async function thumbnail(file){
 }
 
 export function compose(item,data,save,onShared){
+  const existing=postForWorkout(data,item)
   form.reset()
   send.disabled=false
+  send.textContent=existing?'Save changes':'Share to feed'
+  document.getElementById('composeTitle').textContent=existing?'Edit post':'Share workout'
+  form.elements.caption.value=existing?.caption ?? ''
   error.textContent=''
-  preview.hidden=true
-  preview.removeAttribute('src')
+  preview.hidden=!existing?.photo
+  if(existing?.photo)preview.src=existing.photo
+  else preview.removeAttribute('src')
   document.getElementById('postStats').textContent=modes[item.mode]+' · '+clock(item.ms)+' · '+new Date(item.date).toLocaleDateString()
-  form.elements.visibility.value=['public','followers'].includes(data.visibility)?data.visibility:''
+  form.elements.visibility.value=existing?.visibility ?? (['public','followers'].includes(data.visibility)?data.visibility:'')
   document.getElementById('keepPrivate').onclick=()=>dialog.close()
   photo.onchange=async()=>{
     const file=photo.files[0]
@@ -48,12 +53,14 @@ export function compose(item,data,save,onShared){
   form.onsubmit=e=>{
     e.preventDefault()
     if(send.disabled)return
-    const {mode,date,ms}=item
-    const restore = setWorkoutHidden(data,date,false)
-    data.posts.unshift({id:crypto.randomUUID(),mode,date,ms,visibility:form.elements.visibility.value,
-      caption:form.elements.caption.value.trim(),photo:preview.hidden?undefined:preview.src})
+    const restore = setWorkoutHidden(data,item.date,false)
+    const post=publishWorkout(data,item)
+    const previous={...post}
+    Object.assign(post,{visibility:form.elements.visibility.value,
+      caption:form.elements.caption.value.trim(),photo:preview.hidden?previous.photo:preview.src})
     if(!save()){
-      data.posts.shift()
+      if(existing)Object.assign(post,previous)
+      else data.posts.shift()
       restore()
       error.textContent='Browser storage is full. Remove the photo or free space and retry.'
       return

@@ -362,7 +362,7 @@ struct ProviderSignIn {
         "invalid_grant", "refresh_token_already_used", "refresh_token_not_found", "session_expired", "session_not_found"
     ]
     let endpoint: URL
-    private let key: String
+    let key: String
 
     init?() {
         self.init(environment: ProcessInfo.processInfo.environment, bundleInfo: Bundle.main.infoDictionary ?? [:])
@@ -385,7 +385,7 @@ struct ProviderSignIn {
     }
 
     // Only the browser follows redirects. Keep the API key and PKCE exchange on the configured origin.
-    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    final class NoRedirect: NSObject, URLSessionTaskDelegate {
         func urlSession(_ session: URLSession, task: URLSessionTask,
                         willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {

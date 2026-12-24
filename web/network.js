@@ -1,5 +1,6 @@
 import './network.css'
-import {clock, modes, setWorkoutHidden, workoutFeed} from './model.js'
+import {clock, modes, setWorkoutHidden} from './model.js'
+import {loadFeed, setSocial, addComment, removeComment, rows} from './social.js'
 import {emptyWorkoutFeed, workoutArt, workoutMeta} from './feed.js'
 
 function el(tag, cls = '', ...children) {
@@ -38,26 +39,11 @@ function avatar(user) {
     : el('div','face',user.name.trim().split(/\s+/).slice(0,2).map(word=>word[0]).join('').toUpperCase())
 }
 
-async function checked(query) {
-  const {data,error} = await query
-  if (error) throw error
-  return data
-}
-
-async function rows(query) {
-  const result = []
-  for (;;) {
-    const page = await checked(query.range(result.length,result.length+499))
-    result.push(...page)
-    if (page.length < 500) return result
-  }
-}
-
 function displayName(person) {
   return person?.name?.trim() || (person?.username ? '@'+person.username : 'Anonymous')
 }
 
-export function renderNetwork(root,data,save,client,userId,{flushCloud,shareWorkout} = {}) {
+export function renderNetwork(root,data,save,client,userId,{flushCloud,refreshJournal} = {}) {
   if (!client || !userId) {
     root.replaceChildren('Sign in to see shared workouts.')
     return
@@ -67,8 +53,12 @@ export function renderNetwork(root,data,save,client,userId,{flushCloud,shareWork
   const tabs = el('div','switcher')
   const notice = el('div','note')
   notice.setAttribute('role','status')
-  const refresh = button('Refresh',()=>run(load),'plain')
-  const view = el('div','sw-feed network',tabs,el('div','line updates',notice,refresh),list,dialog)
+  const refresh = button('Refresh',()=>run(async()=>{
+    if (refreshJournal) await refreshJournal()
+    return load()
+  }),'plain')
+  const manage = button('Blocked',()=>{if (!busy) showBlocked()},'plain')
+  const view = el('div','sw-feed network',tabs,el('div','line updates',notice,manage,refresh),list,dialog)
   root.replaceChildren(view)
   let following = false
   let busy = false
@@ -112,46 +102,24 @@ export function renderNetwork(root,data,save,client,userId,{flushCloud,shareWork
   }
 
   async function load(append=false) {
-    // Show the journal immediately, but wait for pending publishes before
-    // requesting shared posts so a new share replaces its private card.
     if (flushCloud && !await flushCloud()) return 'Retry sync before opening the feed.'
     if (view.parentNode!==root) return
-    const [links,blocks] = await Promise.all(['follows','blocks'].map(table=>
-      rows(client.from(table).select('target_id').eq('user_id',userId).order('target_id'))))
-    const hidden = new Set(blocks.map(row=>row.target_id))
-    const targets = new Set(links.map(row=>row.target_id).filter(id=>!hidden.has(id)))
     const start = append ? offset : 0
-    let query = client.from('posts').select('id,user_id,date,mode,ms,caption,visibility,photo')
-      .order('date',{ascending:false}).order('id')
-    if (following && targets.size) query = query.in('user_id',[...targets])
-    const page = following && !targets.size ? [] : await checked(query.range(start,start+pageSize))
-    const visible = page.slice(0,pageSize).filter(p=>!hidden.has(p.user_id) &&
-      (p.visibility==='public' || targets.has(p.user_id) || p.user_id===userId))
-    const ids = visible.map(p=>p.id)
-    const [hearts,replies] = ids.length ? await Promise.all([
-      rows(client.from('likes').select('post_id,user_id').in('post_id',ids).order('post_id').order('user_id')),
-      rows(client.from('comments').select('id,post_id,user_id,body,created_at').in('post_id',ids).order('created_at').order('id'))
-    ]) : [[],[]]
-    const authors = [...new Set([...targets,...visible.map(p=>p.user_id),...replies.map(c=>c.user_id)])]
-    const profiles = append ? new Map(people) : new Map()
-    for (let i=0;i<authors.length;i+=80) {
-      const batch = authors.slice(i,i+80)
-      const results = await checked(client.from('profiles').select('id,username,name,bio,avatar,visibility').in('id',batch))
-      for (const id of batch) profiles.delete(id)
-      for (const person of results) {
-        if (person.id===userId || person.visibility==='public' ||
-            (person.visibility==='followers' && targets.has(person.id))) profiles.set(person.id,person)
-      }
-    }
+    const page = await loadFeed(client,userId,{following,offset:start,pageSize})
     if (view.parentNode!==root) return
-    people = profiles
-    follows = targets
-    blocked = hidden
-    more = page.length>pageSize
+    const ids = new Set(page.posts.map(p=>p.id))
+    if (!append) people.clear()
+    for (const id of [...page.follows,...page.posts.map(p=>p.user_id),...page.comments.map(c=>c.user_id)]) {
+      people.delete(id)
+    }
+    for (const [id,person] of page.people) people.set(id,person)
+    follows = page.follows
+    blocked = page.blocked
+    more = page.more
     offset = start+pageSize
-    posts = (append ? posts.filter(p=>!ids.includes(p.id)) : []).concat(visible)
-    likes = (append ? likes.filter(l=>!ids.includes(l.post_id)) : []).concat(hearts)
-    comments = (append ? comments.filter(c=>!ids.includes(c.post_id)) : []).concat(replies)
+    posts = (append ? posts.filter(p=>!ids.has(p.id)) : []).concat(page.posts)
+    likes = (append ? likes.filter(l=>!ids.has(l.post_id)) : []).concat(page.likes)
+    comments = (append ? comments.filter(c=>!ids.has(c.post_id)) : []).concat(page.comments)
     syncFollowing()
     draw()
   }
@@ -159,9 +127,7 @@ export function renderNetwork(root,data,save,client,userId,{flushCloud,shareWork
   function follow(id) {
     const active = follows.has(id)
     return button(active?'Unfollow':'Follow',()=>run(async()=>{
-      const table = client.from('follows')
-      const link = {user_id:userId,target_id:id}
-      await checked(active ? table.delete().match(link) : table.insert(link))
+      await setSocial(client,userId,'follows',id,!active)
       if (active) {
         follows.delete(id)
         if (people.get(id)?.visibility==='followers') people.delete(id)
@@ -175,8 +141,7 @@ export function renderNetwork(root,data,save,client,userId,{flushCloud,shareWork
 
   function block(id) {
     return button('Block author',()=>run(async()=>{
-      const link = {user_id:userId,target_id:id}
-      await checked(client.from('blocks').insert(link))
+      await setSocial(client,userId,'blocks',id,true)
       blocked.add(id)
       // RLS removes these posts from the next range, including on Discover.
       offset -= posts.filter(p=>p.user_id===id).length
@@ -186,13 +151,26 @@ export function renderNetwork(root,data,save,client,userId,{flushCloud,shareWork
       draw()
       if (linked) {
         try {
-          await checked(client.from('follows').delete().match(link))
+          await setSocial(client,userId,'follows',id,false)
         } catch {
           return 'Author blocked. Couldn’t confirm removal of the follow.'
         }
       }
       return 'Author blocked.'
     }),'danger')
+  }
+
+  function showBlocked() {
+    // RLS hides blocked profiles. An account identifier remains available.
+    open('Blocked accounts', ...[...blocked].map(id=>el('div','line',
+      el('p','note',people.has(id) ? displayName(people.get(id)) : id),
+      button('Unblock',()=>run(async()=>{
+        await setSocial(client,userId,'blocks',id,false)
+        blocked.delete(id)
+        dialog.close()
+        await load()
+        return 'Account unblocked.'
+      })))))
   }
 
   function identity(id,meta='') {
@@ -228,16 +206,15 @@ export function renderNetwork(root,data,save,client,userId,{flushCloud,shareWork
   }
 
   function options(post) {
-    const localOnly = post.visibility==='private'
-    if (localOnly || post.user_id===userId) {
+    if (post.user_id===userId) {
       open('Delete post?',el('p','','Your workout stays in your journal.'),button('Delete post',()=>run(async()=>{
         const index = data.posts?.findIndex(p=>p.id===post.id) ?? -1
-        if (!localOnly && index<0) {
+        if (index<0) {
           open('Reload needed',el('p','','Reload the page to sync this post before deleting it.'))
           return
         }
-        const undoHide = setWorkoutHidden(data,post.date,true)
-        const removed = localOnly ? null : data.posts.splice(index,1)[0]
+        const undoHide = setWorkoutHidden(data,post.workout_date ?? post.date,true)
+        const removed = data.posts.splice(index,1)[0]
         const next = data.posts[index]?.id
         // A pending save can outlive the dialog. Preserve edits made in the meantime.
         function restore() {
@@ -247,15 +224,13 @@ export function renderNetwork(root,data,save,client,userId,{flushCloud,shareWork
           data.posts.splice(position<0 ? data.posts.length : position,0,removed)
         }
         try {
-          if (await save(restore,localOnly)===false) throw new Error('Save failed')
+          if (await save(restore)===false) throw new Error('Save failed')
         } catch (error) {
           restore()
           throw error
         }
-        if (!localOnly) {
-          posts = posts.filter(p=>p.id!==post.id)
-          offset--
-        }
+        posts = posts.filter(p=>p.id!==post.id)
+        offset--
         dialog.close()
         draw()
         return 'Post removed.'
@@ -263,8 +238,7 @@ export function renderNetwork(root,data,save,client,userId,{flushCloud,shareWork
       return
     }
     const report = button('Report post',()=>run(async()=>{
-      const {error} = await client.from('reports').insert({user_id:userId,post_id:post.id})
-      if (error && error.code!=='23505') throw error
+      await setSocial(client,userId,'reports',post.id,true)
       reported.add(post.id)
       dialog.close()
       return 'Post reported.'
@@ -273,8 +247,7 @@ export function renderNetwork(root,data,save,client,userId,{flushCloud,shareWork
   }
 
   function card(post) {
-    const privateWorkout = post.visibility==='private'
-    const id = privateWorkout ? userId : post.user_id
+    const id = post.user_id
     const mine = id===userId
     const top = el('div','line',identity(id,workoutMeta(post)))
     if (!mine) top.append(follow(id))
@@ -282,10 +255,6 @@ export function renderNetwork(root,data,save,client,userId,{flushCloud,shareWork
     menu.setAttribute('aria-label',mine?'Delete post':'Post options')
     top.append(menu)
     const item = el('article','mode-'+post.mode,top,workoutArt(post))
-    if (privateWorkout) {
-      if (shareWorkout) item.append(el('div','actions',button('Share workout',()=>shareWorkout(post),'plain')))
-      return item
-    }
     const workout = modes[post.mode]+' · '+clock(post.ms)
     if (post.photo?.startsWith('data:image/')) item.append(photo(post.photo,'Workout photo','picture'))
     if (post.caption) item.append(el('p','caption',post.caption))
@@ -294,8 +263,7 @@ export function renderNetwork(root,data,save,client,userId,{flushCloud,shareWork
     const mineLike = row=>row.post_id===post.id && row.user_id===userId
     const like = button('',()=>run(async()=>{
       const active = likes.some(mineLike)
-      const table = client.from('likes')
-      await checked(active ? table.delete().match(link) : table.insert(link))
+      await setSocial(client,userId,'likes',post.id,!active)
       if (active) likes = likes.filter(row=>!mineLike(row))
       else likes.push(link)
       updateCounts()
@@ -304,8 +272,17 @@ export function renderNetwork(root,data,save,client,userId,{flushCloud,shareWork
     const discuss = button('',()=>{
       const thread = el('div','thread')
       function showThread() {
-        thread.replaceChildren(...replies().map(c=>el('p','caption',
-          el('b','',c.user_id===userId?'You ':displayName(people.get(c.user_id))+' '),c.body)))
+        thread.replaceChildren(...replies().map(c=>{
+          const mine = c.user_id===userId
+          const line = el('p','caption',el('b','',mine?'You ':displayName(people.get(c.user_id))+' '),c.body)
+          if (mine) line.append(button('Delete comment',()=>run(async()=>{
+            await removeComment(client,userId,c.id)
+            comments = comments.filter(reply=>reply.id!==c.id)
+            showThread()
+            updateCounts()
+          }),'plain danger'))
+          return line
+        }))
         if (!thread.childElementCount) thread.append('No comments yet.')
         thread.scrollTop = thread.scrollHeight
       }
@@ -319,9 +296,7 @@ export function renderNetwork(root,data,save,client,userId,{flushCloud,shareWork
         const body = input.value.trim()
         if (!body) return
         run(async()=>{
-          const reply = {...link,body}
-          await checked(client.from('comments').insert(reply))
-          comments.push(reply)
+          comments.push(await addComment(client,userId,post.id,body))
           if (input.value.trim()===body) input.value = ''
           showThread()
           updateCounts()
@@ -381,10 +356,10 @@ export function renderNetwork(root,data,save,client,userId,{flushCloud,shareWork
       tab.setAttribute('aria-pressed',following===Boolean(index))
       return tab
     }))
-    const visible = posts.filter(p=>!blocked.has(p.user_id) &&
+    manage.hidden = !blocked.size
+    const feed = posts.filter(p=>!blocked.has(p.user_id) &&
       (!following || follows.has(p.user_id)) &&
       (p.visibility==='public' || follows.has(p.user_id) || p.user_id===userId))
-    const feed = following ? visible : workoutFeed(data,visible,userId)
     list.replaceChildren(...feed.map(card))
     if (!feed.length && !more && !loading) list.append(following
       ? el('p','note',follows.size?'No shared workouts yet.':'Follow someone in Discover to see workouts here.')

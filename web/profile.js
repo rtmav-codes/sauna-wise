@@ -4,7 +4,7 @@ import {modes,clock} from './model.js'
 const audiences = {private:'Private', followers:'Followers', public:'Public'}
 const escape = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 const validPhoto = src => /^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(src)
-const privacyNote = 'Saved workouts appear in your feed. Only you can see them until you choose to share.'
+const privacyNote = 'Profile visibility includes venue presets. New posts default to Followers for a followers-only profile and Public for all other profiles.'
 
 function portrait(data) {
   const initials = (data.name || data.username || 'SW').trim().split(/\s+/).slice(0,2).map(word=>Array.from(word)[0]).join('')
@@ -155,7 +155,7 @@ export function notifications(data,save) {
   if (data.following?.length) events.push(['Following',data.following.map(name=>'@'+name.replace(/^@/,'')).join(', ')])
   const key = JSON.stringify([session?.date,data.log?.length,data.posts?.[0]?.id,data.posts?.length,data.following?.length,data.following?.at(-1)])
   const dialog = modal('Notifications', `
-    <p>Recent activity on this device</p>
+    <p>Recent activity</p>
     ${events.map(([title,detail])=>`<div class="sw-event"><b>${title}</b><p>${escape(detail)}</p></div>`).join('') || '<p>No activity yet. Log a session or follow someone to get started.</p>'}
     <button class="sw-save">Mark all as read</button>`)
   const button = dialog.querySelector('.sw-save')

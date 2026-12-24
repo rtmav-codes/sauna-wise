@@ -87,6 +87,7 @@ private struct VenueManager: View {
     let humidity: Int
     let choose: (VenuePreset) -> Void
     let deleted: (VenuePreset) -> Void
+    @EnvironmentObject private var journal: JournalStore
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var notes = ""
@@ -102,14 +103,20 @@ private struct VenueManager: View {
                     LabeledContent(mode.rawValue, value: hasTemp ? "\(temperature) · \(humidity)%" : "Enter a temperature on Start")
                     TextField("Venue name", text: $name)
                     TextField("Notes (optional)", text: $notes, axis: .vertical)
+                    Text("Your profile audience can see preset names and settings. Notes stay private.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if clean.unicodeScalars.count > 80 {
+                        Text("Use up to 80 characters for the venue name.").foregroundStyle(.orange)
+                    }
                     Button("Save and use preset") {
                         let preset = VenuePreset(name: clean, mode: mode, temperature: temperature,
                                                  humidityPct: humidity, notes: notes.isEmpty ? nil : notes)
                         guard store.save(preset) else { failed = true; return }
+                        journal.preferencesChanged()
                         choose(preset)
                         dismiss()
                     }
-                    .disabled(!hasTemp || clean.isEmpty)
+                    .disabled(!hasTemp || clean.isEmpty || clean.unicodeScalars.count > 80)
                 }
                 Section("Venues") {
                     ForEach(presets) { preset in
@@ -126,6 +133,7 @@ private struct VenueManager: View {
                             if !VenuePreset.starters.contains(where: { $0.id == preset.id }) {
                                 Button("Delete", role: .destructive) {
                                     guard store.delete(preset.id) else { failed = true; return }
+                                    journal.preferencesChanged()
                                     deleted(preset)
                                     presets = store.presets
                                 }
