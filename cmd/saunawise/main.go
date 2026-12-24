@@ -58,7 +58,7 @@ func main() {
 	server := &http.Server{
 		Addr: summary.LocalAddr, Handler: summary.Local(key),
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second,
-		WriteTimeout: 18 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
+		WriteTimeout: summary.HandlerTimeout + 10*time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
 	}
 	fmt.Println("SaunaWise local summaries on http://" + server.Addr + summary.Path)
 	if err := server.ListenAndServe(); err != nil {

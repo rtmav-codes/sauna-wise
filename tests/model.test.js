@@ -19,28 +19,6 @@ test('recap compares only prior sessions of this mode and measures each split',(
   assert.match(result.facts,/00:30 shorter/)
   assert.equal(analytics(item,[item]).mean,null)
 })
-import {summarize} from '../web/analytics.js'
-test('on-device recap excludes notes and destroys its model session',async()=>{
-  let destroyed=false
-  const item={mode:0,ms:65000,splits:[],notes:'personal information'}
-  const recap='Your first recorded sauna session lasted 01:05.'
-  globalThis.window=globalThis
-  globalThis.LanguageModel={
-    availability:async()=>'available',
-    create:async()=>({
-      prompt:async input=>{
-        assert.doesNotMatch(input,/personal information/)
-        assert.match(input,/01:05/)
-        return recap
-      },
-      destroy:()=>{destroyed=true}
-    })
-  }
-  try{
-    assert.equal(await summarize(item,analytics(item,[item])),recap)
-    assert.equal(destroyed,true)
-  }finally{delete globalThis.LanguageModel;delete globalThis.window}
-})
 import {report} from '../web/insights.js'
 test('insight windows include the first local day and partition by mode',()=>{
   const now=new Date(2026,11,21,15)

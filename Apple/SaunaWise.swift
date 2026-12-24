@@ -481,6 +481,11 @@ struct Dashboard: View {
 
     var body: some View {
         dashboard
+            #if os(iOS)
+            .modifier(RecapPreloader(store: store, account: account,
+                                     visible: detail ?? (tab == .start ? recap : nil),
+                                     enabled: onboarded || recap != nil || detail != nil))
+            #endif
             .environmentObject(pulse)
             .onChange(of: scenePhase, initial: true) { _, phase in
                 if phase == .active {
@@ -969,6 +974,9 @@ struct Dashboard: View {
                     Button("Log manually", systemImage: "pencil") { manual = true }
                         .buttonStyle(.borderless).controlSize(.large)
                 }
+                Text(SummaryPanel.disclosure)
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .swCard()
         }
@@ -1276,6 +1284,8 @@ private struct AgeWeightForm: View {
                 }
                 measurements
                 zonePreview
+                Text(SummaryPanel.disclosure)
+                    .font(.footnote).foregroundStyle(.secondary)
                 Button(action: submit) {
                     if onboarding {
                         HStack {

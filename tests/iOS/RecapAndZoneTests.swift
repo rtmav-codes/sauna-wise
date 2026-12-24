@@ -23,11 +23,11 @@ final class RecapAndZoneTests: XCTestCase {
             XCTAssertEqual(rows.count, 1)
             rows.firstMatch.tap()
             XCTAssertTrue(app.staticTexts["Session 1 in this mode"].waitForExistence(timeout: 5))
-            let option = app.buttons["Summarize with OpenAI"]
-            if !option.isHittable { app.swipeUp() }
-            XCTAssertTrue(option.waitForExistence(timeout: 5))
-            option.tap()
-            XCTAssertTrue(app.buttons["Send timing and summarize"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["No heart-rate data"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["Read heart rate"].exists)
+            let status = app.staticTexts["AI summaries aren’t configured for this account."]
+            if !status.isHittable { app.swipeUp() }
+            XCTAssertTrue(status.waitForExistence(timeout: 5))
             app.terminate()
         }
         #else
@@ -177,7 +177,7 @@ final class RecapAndZoneTests: XCTestCase {
         #endif
     }
 
-    @MainActor func testGuestZonesAndSummaryChoices() throws {
+    @MainActor func testGuestZonesAndAutomaticRecap() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
         let app = dashboardApp()
@@ -246,6 +246,10 @@ final class RecapAndZoneTests: XCTestCase {
         confirmation.buttons["Clear zones"].tap()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
         app.terminate()
+        #if LIVE_SUMMARY
+        // Only this one synthetic manual session may reach the development server.
+        app.launchEnvironment["SAUNAWISE_SUMMARY_ORIGIN"] = "http://127.0.0.1:8787"
+        #endif
         launchStart()
         openEditor()
         XCTAssertFalse(save.isEnabled)
@@ -259,21 +263,18 @@ final class RecapAndZoneTests: XCTestCase {
 
         func control(_ label: String) -> XCUIElement {
             let element = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
-            for _ in 0..<3 where !element.isHittable { app.swipeUp() }
+            for _ in 0..<12 where !element.isHittable { app.swipeUp() }
             XCTAssertTrue(element.waitForExistence(timeout: 5), "Missing " + label)
             return element
         }
-        control("On-device Gemma").tap()
-        XCTAssertTrue(control("Import from Files").exists)
-        app.buttons["On-device Gemma"].tap()
-        control("Summarize with OpenAI").tap()
-        let send = control("Send timing and summarize")
-        XCTAssertTrue(send.exists)
+        XCTAssertTrue(control("No heart-rate data").exists)
+        XCTAssertFalse(app.buttons["Read heart rate"].exists)
         #if LIVE_SUMMARY
-        // Explicit --live only. No credential is passed into either bundle.
-        send.tap()
-        let source = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "AI summary · OpenAI")).firstMatch
-        XCTAssertTrue(source.waitForExistence(timeout: 20), "Synthetic iPhone → Go → OpenAI recap")
+        let source = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "AI summary")).firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 80), "Synthetic iPhone → Go → OpenAI recap")
+        #else
+        XCTAssertTrue(control("This is your first recorded sauna session.").exists)
+        XCTAssertTrue(control("AI summaries aren’t configured for this account.").exists)
         #endif
         control("Return to main menu").tap()
         XCTAssertTrue(app.buttons["Sauna"].waitForExistence(timeout: 5))

@@ -3,6 +3,7 @@
   "installCommand": "pnpm install --frozen-lockfile",
   "buildCommand": "pnpm build",
   "outputDirectory": "web/dist",
+  "functions": {"api/summary.go": {"maxDuration": 70}},
   "headers": [
     {"source": "/(.*)", "headers": [
       {"key": "Referrer-Policy", "value": "no-referrer"},

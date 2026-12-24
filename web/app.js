@@ -7,7 +7,7 @@ import {modes,phases,elapsed,clock,week} from './model.js'
 import {enter,leave,client} from './auth.js'
 import {createCloud} from './cloud.js'
 import {renderNetwork} from './network.js'
-import {analytics,summarize,localSummaryServer,openAIRecap} from './analytics.js'
+import {analytics,openAIRecap} from './analytics.js'
 import {renderZones} from './zones.js'
 import './zones.css'
 // A reload reopens Home or a running timer, even if another tab was scrolled.
@@ -146,7 +146,7 @@ for(const [id,path] of Object.entries(tabs)){
   document.querySelector('nav').append(button)
 }
 function navigate(next,{showSetup=false}={}){
-  summaryRequest?.abort()
+  currentRecap=null
   tab=next
   setup=showSetup
   $('recap').hidden=true
@@ -226,6 +226,7 @@ function finish(manual=false){
   ${manual?'<label>Minutes<input name="minutes" required type="number" min="0.1" max="1440" step="0.1"></label>':''}
   ${ids.map(i=>`<label>${modes[i]} temperature (°${data.unit})<input type="number" step="0.1" name="t${i}" placeholder="Optional"></label>`).join('')}
   <label>Notes<input name="notes" maxlength="160"></label>
+  <p>Saving sends the session type, duration and previous average to generate an AI summary. Notes and temperatures stay out of the request.</p>
   <button class="primary">Save session</button> <button type="button" id="back">Back</button>`
   $('back').onclick=()=>$('modal').close()
   $('form').onsubmit=e=>{
@@ -371,8 +372,11 @@ function render(){
   for(const item of log.slice(0,history?undefined:3)){
     const row=document.createElement('div')
     row.className='row'
-    row.innerHTML='<div><b></b><br><span></span></div><b></b>'
-    row.firstChild.firstChild.textContent=modes[item.mode]
+    row.innerHTML='<div><button class="viewRecap"></button><br><span></span></div><b></b>'
+    const recap=row.querySelector('.viewRecap')
+    recap.textContent=modes[item.mode]
+    recap.setAttribute('aria-label','View '+modes[item.mode]+' recap for '+new Date(item.date).toLocaleString())
+    recap.onclick=()=>showRecap(item)
     const stages=item.mode===3?item.splits.map((end,i)=>modes[i%2*2]+' '+clock(end-(item.splits[i-1]??0))):[]
     row.querySelector('span').textContent=[new Date(item.date).toLocaleString(),...item.temps,...stages,item.notes].filter(Boolean).join(' · ')
     row.lastChild.textContent=clock(item.ms)
@@ -396,11 +400,26 @@ function shareWorkout(item){
   if(data.posts.some(post=>post.date===item.date))navigate('feed')
   else compose(item,data,save,()=>navigate('feed'))
 }
-let summaryRequest
-async function showRecap(item){
-  summaryRequest?.abort()
-  const request=new AbortController()
-  summaryRequest=request
+function renderSummary(text){
+  const insight=$('insight')
+  insight.replaceChildren()
+  // Plain text only. The service puts headings on their own lines.
+  for(const section of text.split(/\n{2,}/)){
+    const firstBreak=section.indexOf('\n')
+    const heading=firstBreak>0&&firstBreak<=72
+    if(heading){
+      const title=document.createElement('h2')
+      title.textContent=section.slice(0,firstBreak)
+      insight.append(title)
+    }
+    const paragraph=document.createElement('p')
+    paragraph.textContent=heading?section.slice(firstBreak+1):section
+    insight.append(paragraph)
+  }
+}
+
+let currentRecap
+function showRecap(item){
   $('shareSession').onclick=()=>shareWorkout(item)
   const stats=analytics(item,data.log)
   $('app').hidden=true
@@ -415,40 +434,32 @@ async function showRecap(item){
   }
   $('source').textContent='Session analysis · Calculated locally'
   $('insight').textContent=stats.facts
-  const option=$('cloudSummary'), send=$('askOpenAI'), status=$('summaryStatus')
-  option.hidden=!localSummaryServer()&&!userId
-  option.open=false
-  status.textContent=''
-  send.disabled=false
-  let sent=false
-  send.onclick=async()=>{
-    if(request.signal.aborted||send.disabled)return
-    sent=true
-    send.disabled=true
-    status.textContent='Generating a summary…'
+  const retry=$('retrySummary'), status=$('summaryStatus')
+  async function load(){
+    retry.hidden=true
+    status.textContent='Preparing your AI summary…'
     try{
-      const text=await openAIRecap(item,stats,{client,userId,signal:request.signal})
-      if(request.signal.aborted)return
-      $('source').textContent='✦ AI summary · OpenAI'
-      $('insight').textContent=text
-      option.hidden=true
+      const text=await openAIRecap(item,stats,{client,userId})
+      if(currentRecap!==load)return
+      $('source').textContent='✦ AI summary'
+      renderSummary(text)
+      status.textContent=''
     }catch(error){
-      if(request.signal.aborted)return
-      status.textContent=error.status===401?'Sign in again to use cloud summaries.':
-        error.status===429?'Please wait a minute before trying again.':
-        'Cloud summary unavailable. Your saved session is unchanged.'
-      send.disabled=false
+      if(currentRecap!==load)return
+      status.textContent=({
+        401:'Sign in again to get an AI summary.',
+        422:'We couldn’t verify the summary for this session. Try again.',
+        429:'Wait a minute before requesting another summary.',
+        503:'AI summaries aren’t configured on this server.'
+      })[error.status]??'Summary unavailable. Check your connection and try again.'
+      retry.hidden=false
     }
   }
+  currentRecap=load
+  retry.onclick=load
+  void load()
   $('result').focus({preventScroll:true})
   window.scrollTo(0,0)
-  try{
-    const summary=await summarize(item,stats)
-    if(summary&&!sent&&!request.signal.aborted&&!$('recap').hidden&&data.log[0]===item){
-      $('source').textContent='✦ AI summary · On device'
-      $('insight').textContent=summary
-    }
-  }catch{/* Keep the calculated comparison when the local model is unavailable. */}
 }
 $('done').onclick=()=>{
   navigate('home')

@@ -5,9 +5,9 @@ cd "$(dirname "$0")/.."
 suite=${1:-all}
 case "$suite" in
     all|auth|health|transfer|handoff|ai) ;;
-    *) echo 'Usage: sh scripts/test-swift.sh [all|auth|health|transfer|handoff|ai] [--live]' >&2; exit 2 ;;
+    *) echo 'Usage: sh scripts/test-swift.sh [all|auth|health|transfer|handoff|ai]' >&2; exit 2 ;;
 esac
-if [ "$#" -gt 0 ]; then shift; fi
+if [ "$#" -gt 1 ]; then echo "Unexpected arguments" >&2; exit 2; fi
 
 work=$(mktemp -d "$PWD/tests/swift.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -44,6 +44,6 @@ if [ "$suite" = all ] || [ "$suite" = auth ]; then
     "$work/check"
 fi
 if [ "$suite" = all ] || [ "$suite" = ai ]; then
-    compile Apple/Session.swift Apple/Recap.swift Apple/CloudSummary.swift Apple/Gemma.swift tests/ai.swift tests/summary-request.swift
-    "$work/check" "$@"
+    compile Apple/Session.swift Apple/Recap.swift Apple/CloudSummary.swift Apple/Health.swift tests/ai.swift tests/summary-request.swift
+    "$work/check"
 fi

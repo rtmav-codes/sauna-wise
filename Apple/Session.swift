@@ -289,6 +289,16 @@ final class JournalStore: ObservableObject {
     private let account: String
     private let defaults: UserDefaults
     private let file: GuestJournalFile
+    // Watch delivery can precede dashboard creation. Queue only new inserts,
+    // never the entire restored journal or an acknowledged duplicate.
+    #if os(iOS) || os(macOS)
+    private(set) var pendingRecaps = Set<UUID>()
+    private(set) var latestInsertion: Session?
+
+    func didPrepareRecap(_ id: UUID) {
+        pendingRecaps.remove(id)
+    }
+    #endif
     @Published private(set) var journal = Journal()
     @Published private(set) var loadFailed = true
 
@@ -317,6 +327,21 @@ final class JournalStore: ObservableObject {
         guard !loadFailed else { return false }
         do {
             try file.write(updated)
+            #if os(iOS) || os(macOS)
+            if updated.history.count > journal.history.count {
+                let previous = Set(journal.history.map(\.id))
+                let inserted = updated.history.filter { !previous.contains($0.id) }
+                pendingRecaps.formUnion(inserted.map(\.id))
+                latestInsertion = inserted.first
+            } else if updated.history.count < journal.history.count {
+                // Claimed Watch rows have left the guest inbox.
+                let remaining = Set(updated.history.map(\.id))
+                pendingRecaps.formIntersection(remaining)
+                if let latestInsertion, !remaining.contains(latestInsertion.id) {
+                    self.latestInsertion = nil
+                }
+            }
+            #endif
             journal = updated
             #if os(watchOS) && !TIMER_ONLY
             Self.trackWorkout?(journal.current)

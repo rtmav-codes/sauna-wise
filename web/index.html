@@ -74,13 +74,11 @@ html{background:#0b0c0e;color-scheme:dark}
 <h1 id="result" tabindex="-1"></h1>
 <div id="cards"></div>
 <article>
-  <small id="source"></small><h2 id="insight" aria-live="polite"></h2><div id="breakdown"></div>
-  <details id="cloudSummary" hidden>
-    <summary>Summarize with OpenAI</summary>
-    <p id="summaryDisclosure">Send this session’s type, duration and previous average through SaunaWise to OpenAI once. Notes, temperature, heart rate and profile stay out of the request.</p>
-    <button id="askOpenAI" aria-describedby="summaryDisclosure">Send timing and summarize</button>
-    <p id="summaryStatus" role="status"></p>
-  </details>
+  <small id="source"></small>
+  <div id="insight" aria-live="polite"></div>
+  <p id="summaryStatus" role="status"></p>
+  <button id="retrySummary" aria-describedby="summaryStatus" hidden>Summarize with AI</button>
+  <div id="breakdown"></div>
 </article>
 <button class="primary" id="shareSession">Share workout</button>
 <button id="done">Return to main menu</button>

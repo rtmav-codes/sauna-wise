@@ -1,5 +1,4 @@
 import Foundation
-import CryptoKit
 
 private final class SummaryStub: URLProtocol {
     static var response: (URLRequest) -> (Int, String) = { _ in fatalError("Unexpected network access") }
@@ -20,7 +19,7 @@ private final class SummaryStub: URLProtocol {
     }
 }
 
-func checkSummaryRequests(_ analysis: RecapAnalysis) async throws {
+func checkSummaryRequests(_ input: SummaryRequest, detailed: SummaryRequest, response: String) async throws {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [SummaryStub.self]
     let session = URLSession(configuration: config)
@@ -37,64 +36,147 @@ func checkSummaryRequests(_ analysis: RecapAnalysis) async throws {
     precondition(CloudSummary.resolve(origin: "http://example.test", authEndpoint: project, simulator: false) == nil)
     let override = CloudSummary.resolve(origin: "https://example.test", authEndpoint: other, simulator: false)!
     precondition(override.endpoint.absoluteString == "https://example.test/api/summary")
-    let local = CloudSummary.resolve(origin: nil, authEndpoint: project, simulator: true)!
-    precondition(local.local && local.endpoint.absoluteString == "http://127.0.0.1:8787/api/summary")
-    do {
-        _ = try await remote.request(analysis, token: nil, session: session)
-        fatalError("Missing login")
-    } catch CloudSummary.Failure.signIn {}
+    let simulator = CloudSummary.resolve(origin: nil, authEndpoint: project, simulator: true)!
+    precondition(simulator.endpoint == remote.endpoint)
+    let localOrigin = "http://127.0.0.1:8787"
+    precondition(CloudSummary.resolve(origin: localOrigin, authEndpoint: project, simulator: false) == nil)
+    let local = CloudSummary.resolve(origin: localOrigin, authEndpoint: project, simulator: true)!
+    precondition(local.local && local.endpoint.absoluteString == localOrigin + "/api/summary")
+
+    for invalid in [nil, "", "line\nbreak"] {
+        do {
+            _ = try await remote.request(input, token: invalid, session: session)
+            fatalError("Missing or invalid login")
+        } catch CloudSummary.Failure.signIn {}
+    }
+
+    // Invoke the transport's actual redirect decision as well as testing a
+    // final 307 below. URLProtocol fixtures don't follow redirects by default.
+    let redirect = URLRequest(url: URL(string: "https://other.example.test")!)
+    let response307 = HTTPURLResponse(url: remote.endpoint, statusCode: 307, httpVersion: nil, headerFields: nil)!
+    let decision = await withCheckedContinuation { continuation in
+        CloudSummary.NoRedirect().urlSession(session, task: session.dataTask(with: remote.endpoint),
+            willPerformHTTPRedirection: response307, newRequest: redirect) { request in
+                continuation.resume(returning: request)
+            }
+    }
+    precondition(decision == nil)
     let token = UUID().uuidString
+    let reply = String(decoding: try JSONEncoder().encode(["summary": response]), as: UTF8.self)
     for service in [local, remote] {
-        let reply = "Your ice bath session lasted 02:10, which was 00:01 longer than your previous average of 02:09."
-        SummaryStub.response = { req in
-            precondition(req.url?.path == "/api/summary" && req.httpMethod == "POST" && !req.httpShouldHandleCookies)
-            precondition(req.value(forHTTPHeaderField: "Authorization") == (service.local ? nil : "Bearer " + token))
-            let stream = req.httpBodyStream ?? InputStream(data: req.httpBody!)
-            stream.open()
-            defer { stream.close() }
-            let request = try! JSONSerialization.jsonObject(with: stream) as! NSDictionary
-            precondition(request == ["mode": "ice bath", "durationSeconds": 130, "previousAverageSeconds": 129] as NSDictionary)
-            return (200, #"{"summary":"\#(reply)"}"#)
+        for payload in [input, detailed] {
+            SummaryStub.response = { req in
+                precondition(req.url == service.endpoint && req.httpMethod == "POST" && !req.httpShouldHandleCookies)
+                precondition(req.timeoutInterval >= 60)
+                precondition(req.value(forHTTPHeaderField: "Content-Type") == "application/json")
+                precondition(req.value(forHTTPHeaderField: "Authorization") == (service.local ? nil : "Bearer " + token))
+                let stream = req.httpBodyStream ?? InputStream(data: req.httpBody!)
+                stream.open()
+                defer { stream.close() }
+                let request = try! JSONSerialization.jsonObject(with: stream) as! NSDictionary
+                var expected: [String: Any] = ["mode": "ice bath", "durationSeconds": 130, "previousAverageSeconds": 129]
+                if payload.heartRate != nil {
+                    expected["heartRate"] = [
+                        "sampleCount": 3, "entryBPM": 84, "lowBPM": 84, "averageBPM": 104, "peakBPM": 127, "endBPM": 101,
+                        "series": [[0, 84], [10, 127], [129, 101]], "zoneCutoffs": [100, 120], "zoneSeconds": [5, 0, 5],
+                        "recoveryBPM": 89, "recoverySeconds": 60, "recentAverageBPM": 102, "recentPeakBPM": 118,
+                        "recentCount": 1
+                    ] as [String: Any]
+                }
+                precondition(request == expected as NSDictionary)
+                return (200, reply)
+            }
+            let text = try await service.request(payload, token: token, session: session)
+            precondition(text == response)
         }
-        let text = try await service.request(analysis, token: token, session: session)
-        precondition(text == reply)
     }
     let failures: [(Int, CloudSummary.Failure)] = [
-        (-1, .offline), (401, .signIn), (422, .unverified), (429, .limited),
+        (-1, .offline), (307, .unavailable), (401, .signIn), (422, .unverified), (429, .limited),
         (502, .unavailable), (503, .unconfigured), (200, .unverified)
     ]
     for (status, failure) in failures {
         SummaryStub.response = { _ in (status, #"{"summary":"A different time of 42:00"}"#) }
         do {
-            _ = try await remote.request(analysis, token: token, session: session)
+            _ = try await remote.request(input, token: token, session: session)
             fatalError("Expected an actionable summary error")
         } catch let error as CloudSummary.Failure {
             precondition(error == failure && !error.message.isEmpty)
         }
     }
-    print("Passed native recap payload, authorization, local isolation and error handling")
+    SummaryStub.response = { _ in (200, reply + String(repeating: " ", count: 65_536)) }
+    do {
+        _ = try await remote.request(input, token: token, session: session)
+        fatalError("Accepted oversized response")
+    } catch CloudSummary.Failure.unverified {}
+    print("Passed bounded native requests, Bearer auth, loopback isolation, no redirects and error handling")
+
+    let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: temp) }
+    let account = UUID().uuidString
+    let id = UUID()
+    let cache = SummaryCache(directory: temp)
+    let calls = RequestCount()
+    SummaryStub.response = { _ in
+        calls.increment()
+        Thread.sleep(forTimeInterval: 0.025)
+        return (200, reply)
+    }
+    async let first = cache.summary(id: id, account: account, input: detailed, service: remote, token: token, session: session)
+    async let second = cache.summary(id: id, account: account, input: detailed, service: remote, token: token, session: session)
+    let both = try await [first, second]
+    precondition(both == [response, response] && calls.value == 1)
+    let relaunched = SummaryCache(directory: temp)
+    let previous = try await relaunched.summary(id: id, account: account, input: detailed,
+                                                service: remote, token: UUID().uuidString, session: session)
+    precondition(previous == response && calls.value == 1)
+    _ = try await relaunched.summary(id: id, account: account, input: input, service: remote, token: token, session: session)
+    _ = try await relaunched.summary(id: UUID(), account: account, input: detailed, service: remote, token: token, session: session)
+    _ = try await relaunched.summary(id: id, account: UUID().uuidString, input: detailed, service: remote, token: token, session: session)
+    let changed = SummaryRequest(RecapTests.example(.ice, 130, [120]), heartRate: detailed.heartRate)
+    _ = try await relaunched.summary(id: id, account: account, input: changed, service: remote, token: token, session: session)
+    precondition(calls.value == 5)
+
+    // Leaving the recap while the response is pending must not throw away
+    // the result or make a reopened sheet pay for another request.
+    let closingID = UUID()
+    let closing = Task {
+        try await cache.summary(id: closingID, account: account, input: detailed, service: remote,
+                                token: token, session: session)
+    }
+    for _ in 0..<200 where calls.value == 5 { try await Task.sleep(for: .milliseconds(10)) }
+    precondition(calls.value == 6)
+    closing.cancel()
+    _ = try await closing.value
+    let reopened = try await relaunched.summary(id: closingID, account: account, input: detailed,
+                                                service: remote, token: token, session: session)
+    precondition(reopened == response && calls.value == 6)
+    let files = try FileManager.default.contentsOfDirectory(
+        at: temp.appendingPathComponent("SessionSummaries-v1"), includingPropertiesForKeys: nil)
+    precondition(files.count == 6)
+    for file in files {
+        let stored = try String(contentsOf: file, encoding: .utf8)
+        precondition(file.lastPathComponent.count == 64 && stored == response)
+        try Data("Corrupt".utf8).write(to: file)
+    }
+    let repaired = try await relaunched.summary(id: closingID, account: account, input: detailed,
+                                                service: remote, token: token, session: session)
+    precondition(repaired == response && calls.value == 7)
+    // A failed generation should be retryable and must never poison the cache.
+    let retryID = UUID()
+    SummaryStub.response = { _ in (422, "") }
+    do {
+        _ = try await cache.summary(id: retryID, account: account, input: input, service: remote, token: token, session: session)
+        fatalError("Expected invalid output")
+    } catch CloudSummary.Failure.unverified {}
+    SummaryStub.response = { _ in (200, reply) }
+    let retried = try await cache.summary(id: retryID, account: account, input: input, service: remote, token: token, session: session)
+    precondition(retried == response)
+    print("Passed summary deduplication, cancellation, relaunch, isolation, content invalidation and retry")
 }
 
-func checkModelImport() async throws {
-    let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: temp) }
-    let source = temp.appendingPathComponent(Gemma.filename)
-    let data = Data("synthetic small fixture".utf8)
-    try data.write(to: source)
-    let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    try Gemma.verify(source, bytes: data.count, digest: digest)
-    do {
-        try Gemma.verify(source, bytes: data.count)
-        fatalError("Accepted incorrect model digest")
-    } catch Gemma.Failure.wrongFile {}
-    let store = Gemma(directory: temp.appendingPathComponent("private"))
-    do {
-        try await store.install(source)
-        fatalError("Accepted undersized model")
-    } catch Gemma.Failure.wrongFile {}
-    let installed = await store.installed
-    precondition(!installed)
-    try await store.remove()
-    print("Passed synthetic file validation and rejected incomplete Gemma import")
+private final class RequestCount {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func increment() { lock.withLock { count += 1 } }
 }

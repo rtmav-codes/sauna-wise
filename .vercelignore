@@ -2,7 +2,6 @@ Apple
 Packages
 cmd
 scripts
-**/*.litertlm
 **/*.p8
 SaunaWise.xcodeproj
 DerivedData

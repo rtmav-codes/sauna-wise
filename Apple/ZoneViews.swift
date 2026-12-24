@@ -16,6 +16,10 @@ final class PulseSettings: ObservableObject {
     @Published private(set) var requestingHealth = false
     @Published private(set) var healthRequestFailed = false
     @Published private(set) var metricsRequestID: UUID?
+    #if os(iOS)
+    @Published private(set) var recapRevision = 0
+    func recapReadingsDidChange() { recapRevision += 1 }
+    #endif
 
     // A locked or corrupt file may contain an override. Only fall back to the
     // profile estimate when we know there are no saved cutoffs.
@@ -54,6 +58,17 @@ final class PulseSettings: ObservableObject {
                 self?.healthRequestFailed = true
             }
         }
+    }
+
+    // A timer, the completion preload and the visible recap may all start
+    // together. Join the dashboard's in-flight permission check or prompt.
+    func prepareHeartRate(authorize: @escaping @MainActor () async throws -> Void) async -> Bool {
+        guard file != nil, !Task.isCancelled else { return false }
+        if !requestedHealth {
+            requestHealth(authorize: authorize)
+            await healthRequest?.value
+        }
+        return requestedHealth && !Task.isCancelled
     }
 
     func reload() {
@@ -260,7 +275,12 @@ private struct ZoneEditor: View {
             }
             .listRowBackground(surface)
             Section {
+                #if os(iOS)
+                Text("Recaps use this profile’s cutoffs. AI summaries include numeric zone boundaries and estimated time by zone.")
+                    .font(.footnote)
+                #else
                 Text("Cutoffs stay with this profile on this device.").font(.footnote)
+                #endif
                 #if !TIMER_ONLY
                 Text("Saving updates zones for available Apple Health readings in timers and past recaps.")
                     .font(.footnote)

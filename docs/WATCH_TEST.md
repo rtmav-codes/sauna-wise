@@ -20,7 +20,7 @@ Run from the repository root on a Mac. If disk space is tight, use only the firs
 | `./scripts/check-watch.sh` | Separate unsigned builds with full Xcode and both SDKs. Checks versions, IDs, compiled icons, privacy manifests and WatchConnectivity in the phone, embedded Watch and standalone Watch apps. TimerOnly should omit HealthKit. |
 | `pnpm test:watch-ui` | Runs a synthetic Contrast session in fresh SE 3 (40 mm, TimerOnly) and Ultra 4 (49 mm, regular) simulators. Checks setup, swipe and Crown paging, missing readings, pause, resume, stage switch, recap and relaunch. Requires XcodeGen, full Xcode and a watchOS runtime with both models. |
 
-The preflight cannot resolve Xcode build settings or verify SDK installation, signing or pairing. The iOS build uses [Google’s runtime](GEMMA.md). SwiftPM can download it, or run `sh scripts/prepare-gemma-runtime.sh` before opening Xcode for a local checksum-verified copy. Model files and API settings are optional. To exercise zone editing and recap choices on an installed iOS simulator run `pnpm test:iphone`. Only paired hardware can test delivery through [`transferUserInfo`](https://developer.apple.com/documentation/watchconnectivity/wcsession/transferuserinfo%28_%3A%29).
+The preflight cannot resolve Xcode build settings or verify SDK installation, signing or pairing. To exercise zone editing and automatic recaps on an installed iOS simulator run `pnpm test:iphone`. Only paired hardware can test delivery through [`transferUserInfo`](https://developer.apple.com/documentation/watchconnectivity/wcsession/transferuserinfo%28_%3A%29).
 
 ## What you need for a physical run
 
@@ -66,7 +66,7 @@ Check [Apple’s pairing chart](https://support.apple.com/en-us/118490) alongsid
 
 Compare corresponding clocks across devices. Each clock drops fractional seconds independently, so the two displayed stages can add up to one second less than the total. Older pending entries can arrive too.
 
-The Watch queues completed sessions for background delivery, sends immediately when reachable and shares its newest pending row in application context. The phone acknowledges saved records by session ID. The signed-in account receives them immediately. With no account active, the next account to sign in claims unassigned records. Open a row to check [iPhone summary options](SUMMARIES.md). The web journal stays separate.
+The Watch queues completed sessions for background delivery, sends immediately when reachable and shares its newest pending row in application context. The phone acknowledges saved records by session ID. The signed-in account receives them immediately. With no account active, the next account to sign in claims unassigned records. Open a row to check the [automatic iPhone recap](SUMMARIES.md). TimerOnly displays a no-data state and uses timing alone. The web journal stays separate.
 
 ## Recover guest history on a replacement iPhone
 
@@ -89,7 +89,7 @@ This check requires the guest dashboard in a test build. The regular iPhone app 
 
 Both targets use the [same asset catalog](../Apple/Assets.xcassets/AppIcon.appiconset/Contents.json) with the existing SaunaWise mark. Xcode builds each platform's [icon sizes](https://developer.apple.com/documentation/xcode/configuring-your-app-icon) from the opaque 1024-pixel image. Both apps include [PrivacyInfo.xcprivacy](../Apple/PrivacyInfo.xcprivacy) for the local build, with [reason `CA92.1`](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype) for app-private defaults.
 
-Before TestFlight, review the [SDK privacy declarations](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) separately. The pinned iPhone LiteRT framework has no bundled privacy manifest and imports `stat`, `lstat`, `fstat` and `fstatat`. Confirm its usage with the vendor before distribution. Reassess data collection if hosted services are enabled. An unsigned build leaves signing, provisioning and App Store validation untested.
+Before TestFlight, review the [SDK privacy declarations](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) separately. Review the summary data disclosure and test the protected local cache before distribution. An unsigned build leaves signing, provisioning and App Store validation untested.
 
 ## Check the layout on both Watch sizes
 
@@ -120,7 +120,8 @@ Use the regular **SaunaWise** and **SaunaWiseWatch** schemes with HealthKit prov
 2. In the run with access allowed, open the chart. If Health delivers readings, verify that the first point appears on its own and later points appear without changing pages. Compare the current value with the dial and check the source and timestamp in controls. A stage change keeps the same time axis. Repeat navigation with Reduce Motion enabled.
 3. Pause while a reading is visible. The current value should disappear immediately. The chart should retain earlier points and hold its elapsed time. Resume and check that the live value requires a new reading and that the line breaks at the pause.
 4. Keep the Watch on your wrist. Lower your wrist and switch apps for two minutes. Check for intervening points when you return. The dashed tail shows the latest held value, and the timestamp in controls should only change for a new measurement. During a sensor gap the dial should clear after 15 seconds and the next reading should start a new line. Finish, then separately discard a timer. Verify the active workout indicator clears after both actions and no exercise entry is saved.
-5. Record which cases you observed without recording bpm or other health data. Mark any unobserved fresh reading or expiry case **untested**. Health readings stay out of the Watch transfer, so compare only the clocks across devices.
+5. On the paired iPhone, sign in and open the saved Watch session. Check that Heart Rate access is requested automatically only if needed. Confirm the chart handles an empty result and refreshes when Apple Health synchronizes. Check low, average, peak, elapsed time, gaps, estimated zone coverage and the final OpenAI section. Reopen the same recap and verify unchanged data uses the cached text.
+6. Record which cases you observed without recording bpm or other health data. Mark any unobserved fresh reading or expiry case **untested**. Health readings stay out of the Watch transfer, so compare only the clocks across devices.
 
 ## Check recovery on the same pair
 

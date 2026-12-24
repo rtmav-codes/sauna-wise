@@ -21,7 +21,6 @@ export async function buildSite(project, key, sampleJournal=false) {
   }
 }
 
-const origin='http://127.0.0.1:4317'
 const project='https://auth.example.test'
 const user={id:crypto.randomUUID()}
 export const journalKey='saunawise.v1.'+user.id
@@ -29,13 +28,13 @@ let site
 
 // Exercise the real sign-in UI and SDK. Only these isolated browser contexts
 // receive simulated Google consent, token exchange and user verification.
-export async function openTestSite(page) {
+export async function openTestSite(page,origin='http://127.0.0.1:4317') {
   site??=buildSite(project,'sb_publishable_'+crypto.randomUUID(),true)
   const serve=await site
   await page.route('**/*',route=>{
     const url=new URL(route.request().url())
     if(url.origin===origin)return serve(route,url.pathname)
-    if(url.href==='http://127.0.0.1:8787/api/summary')return route.fallback()
+    // Automatic recaps in UI tests must never reach a developer's Go server.
     if(url.origin!==project)return route.abort()
     const json=body=>route.fulfill({json:body,headers:{'access-control-allow-origin':origin}})
     switch(url.pathname){

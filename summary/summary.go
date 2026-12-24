@@ -1,4 +1,4 @@
-// Package summary accepts three timing facts, never a prompt or a journal.
+// Package summary accepts timing and bounded heart-rate facts, never a prompt or a journal.
 package summary
 
 import (
@@ -11,38 +11,65 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const Model = "gpt-5.4-mini"
 const endpoint = "https://api.openai.com/v1/responses"
-const instruction = "Join the two supplied facts into one short English sentence. Keep the mode, every mm:ss time in order, and the comparison verbatim. Use only the provided words and connecting words like which, and, or it. Return only the sentence. No advice, health claims, or formatting."
+const instruction = `Write a substantial, personalized English recap, addressing the reader as you. Use the supplied facts only. Use plain text with short headings without punctuation on their own lines, paragraphs below them and blank lines between sections. No Markdown, links, angle brackets or tables. Include the exact session mode and duration in mm:ss as given. Aim for 350–600 words with rich data. Keep sparse recaps shorter while still using several sections.
+
+Session overview
+Explain duration relative to previous sessions of this mode. If available compare mean and peak heart rates with recent averages, accounting for differences in session length and the small sample size.
+
+Heart-rate response
+Include the exact average and peak numbers and the unit BPM whenever there are readings. Compare first observed BPM, low, average, peak and last reading with concrete deltas. The first observed value may be well after entry and is never a resting baseline. Describe the initial ramp, subsequent drift, plateaus and changes using elapsed times and rates from the series. This is a sample, so the peak may be absent from the trace. Do not infer trends from isolated readings or interpolate across gaps.
+
+Zones and load
+When there is coverage give the estimated duration and percentage of covered time for every supplied zone including zeroes. Without coverage do not estimate percentages. Explain coverage and gaps. Treat cutoffs as estimates and avoid setting zone targets. Discuss cardiovascular intensity and possible heat or cold stress in the context of the mode, time and measured response. Never infer body temperature, dehydration, diagnosis, safety, fitness or a clinical score. Do not assign unobserved stages.
+
+Cool-down
+If a recovery reading is supplied, distinguish the last session reading from the post-session reading, time and observed drop or rise. Distinguish this from a decline before the end. Never claim recovery from the peak alone.
+
+Recovery and next session
+Offer specific conservative hydration, rest and next-session steps tied to observed numbers. Avoid fluid doses, medical advice, pushing through symptoms, increasing exposure or chasing a higher pulse. State uncertainties clearly. If any data is missing, acknowledge the limitation briefly and omit unsupported analysis. If there is no pulse data, focus on timing comparisons and practical recovery and tracking suggestions without inventing physiology.`
 
 type Facts struct {
 	Mode    string `json:"mode"`
 	Seconds *int   `json:"durationSeconds"`
 	Average *int   `json:"previousAverageSeconds"`
+	pulse   *heartRate
 }
 
-func parse(body io.Reader) (Facts, error) {
-	var f Facts
+// Decode each exact field once. Decoder's default struct matching accepts
+// case aliases and silently overwrites duplicate JSON keys.
+func decodeObject(body io.Reader, fields map[string]any) bool {
 	d := json.NewDecoder(body)
-	invalid := errors.New("invalid timing facts")
-	// Decode each exact field once. Decoder's default struct matching accepts
-	// case aliases and silently overwrites duplicate JSON keys.
-	fields := map[string]any{"mode": &f.Mode, "durationSeconds": &f.Seconds, "previousAverageSeconds": &f.Average}
 	if start, err := d.Token(); err != nil || start != json.Delim('{') {
-		return f, invalid
+		return false
 	}
 	for d.More() {
 		name, err := d.Token()
 		key, ok := name.(string)
 		dst, allowed := fields[key]
-		if err != nil || !ok || !allowed || d.Decode(dst) != nil {
-			return f, invalid
+		var raw json.RawMessage
+		if err != nil || !ok || !allowed || d.Decode(&raw) != nil ||
+			(key != "previousAverageSeconds" && string(raw) == "null") || json.Unmarshal(raw, dst) != nil {
+			return false
 		}
 		delete(fields, key)
 	}
-	if end, err := d.Token(); err != nil || end != json.Delim('}') || d.Decode(new(any)) != io.EOF {
+	end, err := d.Token()
+	return err == nil && end == json.Delim('}') && d.Decode(new(any)) == io.EOF
+}
+
+func parse(body io.Reader) (Facts, error) {
+	var f Facts
+	var pulse json.RawMessage
+	invalid := errors.New("invalid session facts")
+	if !decodeObject(body, map[string]any{
+		"mode": &f.Mode, "durationSeconds": &f.Seconds, "previousAverageSeconds": &f.Average, "heartRate": &pulse,
+	}) {
 		return f, invalid
 	}
 	switch f.Mode {
@@ -54,12 +81,18 @@ func parse(body io.Reader) (Facts, error) {
 	if !valid(f.Seconds) || (f.Average != nil && !valid(f.Average)) {
 		return f, invalid
 	}
+	if pulse != nil {
+		f.pulse = new(heartRate)
+		if !f.pulse.decode(pulse, *f.Seconds) {
+			return f, invalid
+		}
+	}
 	return f, nil
 }
 
 func clock(s int) string { return fmt.Sprintf("%02d:%02d", s/60, s%60) }
 
-func (f Facts) input() string {
+func (f Facts) timing() string {
 	start := "Your " + f.Mode + " session lasted " + clock(*f.Seconds) + ". It "
 	if f.Average == nil {
 		return start + "was your first recorded session in this mode."
@@ -75,37 +108,51 @@ func (f Facts) input() string {
 	return start + "was " + clock(delta) + " " + rel + " than your previous average of " + clock(*f.Average) + "."
 }
 
-var (
-	sentence   = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9 ,:]*\.?$`)
-	comparison = regexp.MustCompile(`[0-9:]+|\b(first|matched|longer|shorter|average)\b`)
-	word       = regexp.MustCompile(`[a-z]+`)
-)
+func (f Facts) input() string {
+	if f.pulse == nil {
+		return f.timing()
+	}
+	return f.timing() + "\n" + f.pulse.describe(*f.Seconds)
+}
 
-// Enforce the same ordering and vocabulary limits as the device. An unsuitable
-// generation is discarded, leaving the client's original calculated result.
+// Mirror the client plain-text and timing checks. This filters malformed
+// responses and unsafe formatting without claiming to verify every inference.
 func (f Facts) accepts(text string) bool {
-	lower, input := strings.ToLower(text), strings.ToLower(f.input())
-	tokens := func(s string) string { return strings.Join(comparison.FindAllString(s, -1), " ") }
-	if len(text) > 200 || !sentence.MatchString(text) || !strings.Contains(lower, f.Mode) || tokens(lower) != tokens(input) {
+	if len(text) < 160 || len(text) > 12000 || !utf8.ValidString(text) {
 		return false
 	}
-	allowed := make(map[string]bool)
-	for _, w := range word.FindAllString(input+" a an the and as at for with in which you completed lasting marking making", -1) {
-		allowed[w] = true
-	}
-	for _, w := range word.FindAllString(lower, -1) {
-		if !allowed[w] {
+	for _, r := range text {
+		if (r != '\n' && unicode.IsControl(r)) || unicode.Is(unicode.Bidi_Control, r) {
 			return false
 		}
 	}
-	return true
+	lower := strings.ToLower(text)
+	for _, forbidden := range []string{"<", ">", "http:", "https:", "www.", "javascript:", "data:"} {
+		if strings.Contains(lower, forbidden) {
+			return false
+		}
+	}
+	lines := 0
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) != "" {
+			lines++
+		}
+	}
+	hasWord := func(word string) bool {
+		return regexp.MustCompile(`\b` + regexp.QuoteMeta(word) + `\b`).MatchString(lower)
+	}
+	duration := regexp.MustCompile(`(?:^|[^\w:])` + clock(*f.Seconds) + `(?:$|[^\w:])`)
+	if lines < 3 || !hasWord(f.Mode) || !duration.MatchString(lower) {
+		return false
+	}
+	return f.pulse == nil || (hasWord("bpm") && hasWord(fmt.Sprint(f.pulse.average)) && hasWord(fmt.Sprint(f.pulse.peak)))
 }
 
 var errUpstream = errors.New("generation unavailable")
 var errOutput = errors.New("unsuitable summary")
 
 func readResponse(r io.Reader, value any) bool {
-	const limit = 64 << 10
+	const limit = 128 << 10
 	data, err := io.ReadAll(io.LimitReader(r, limit+1))
 	return err == nil && len(data) <= limit && json.Unmarshal(data, value) == nil
 }
@@ -113,7 +160,7 @@ func readResponse(r io.Reader, value any) bool {
 func (s *service) generate(ctx context.Context, facts Facts) (string, error) {
 	body, err := json.Marshal(map[string]any{
 		"model": Model, "instructions": instruction, "input": facts.input(),
-		"store": false, "max_output_tokens": 96, "reasoning": map[string]string{"effort": "none"},
+		"store": false, "max_output_tokens": 2200, "reasoning": map[string]string{"effort": "none"},
 	})
 	if err != nil {
 		return "", errUpstream

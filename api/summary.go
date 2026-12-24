@@ -1,4 +1,5 @@
-// Vercel function. The development listener is a separate executable.
+// Vercel entry point for authenticated timing and heart-rate summaries.
+// The function budget in vercel.json includes headroom over summary.HandlerTimeout.
 package handler
 
 import (

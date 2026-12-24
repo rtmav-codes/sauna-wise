@@ -1,7 +1,4 @@
 import Foundation
-#if os(macOS) && canImport(FoundationModels)
-import FoundationModels
-#endif
 
 @main struct RecapTests {
     // The app's clock lives in the SwiftUI target. Use the same whole seconds here.
@@ -21,7 +18,7 @@ import FoundationModels
     }
 
     // Feed a real Watch packet through the signed-in phone journal and use
-    // the reopened record for both model tests and the native HTTP request.
+    // the reopened record for the native HTTP request.
     @MainActor static func watchRecap() throws -> RecapAnalysis {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temp) }
@@ -34,10 +31,17 @@ import FoundationModels
         precondition(profile.save(Journal(history: [prior])))
         let watch = Session(date: date, mode: .ice, saved: 130.01,
                             intervals: [DateInterval(start: date, duration: 130)], temperature: "private")
+        profile.didPrepareRecap(prior.id)
         let packet = GuestCompletion(watch)!.userInfo!
         let received = GuestCompletion(userInfo: packet)!
         precondition(inbox.importWatch(received, into: profile))
-        let saved = JournalStore(account: account, directory: temp, defaults: defaults).journal.history
+        precondition(inbox.pendingRecaps.isEmpty && inbox.latestInsertion == nil)
+        precondition(profile.pendingRecaps == [watch.id] && profile.latestInsertion == watch)
+        profile.didPrepareRecap(watch.id)
+        precondition(inbox.importWatch(received, into: profile) && profile.pendingRecaps.isEmpty)
+        let reopened = JournalStore(account: account, directory: temp, defaults: defaults)
+        precondition(reopened.pendingRecaps.isEmpty && reopened.latestInsertion == nil)
+        let saved = reopened.journal.history
         precondition(saved == [watch, prior])
         return RecapAnalysis(record: saved[0], history: saved, format: clock)
     }
@@ -48,73 +52,56 @@ import FoundationModels
         let longer = try watchRecap()
         precondition(longer == example(.ice, 130.01, [129.99]))
         let matched = example(.steam, 600.01, [600.99])
-        try await checkSummaryRequests(longer)
-        try await checkModelImport()
         precondition(first.count == 1 && first.facts.contains("first recorded sauna"))
         precondition(shorter.count == 3 && shorter.facts.contains("02:00 shorter than your previous average of 11:00"))
         precondition(longer.facts.contains("00:01 longer than your previous average of 02:09"))
         precondition(matched.facts.contains("matched"))
+        print("Passed Watch import, duplicate receipt, cold launch and timing comparisons")
 
-        let good = "Your ice bath session lasted 02:10, which was 00:01 longer than your previous average of 02:09."
-        let valid = await longer.summary { input in
-            precondition(input == "Your ice bath session lasted 02:10. It was 00:01 longer than your previous average of 02:09.")
-            return "  " + good + "\n"
-        }
-        precondition(valid == good)
-        let gemma = await longer.localSummary(gemmaInstalled: true, gemma: { _ in good },
-                                              apple: { _ in fatalError("Redundant Apple inference") })
-        precondition(gemma == .gemma(good))
-        let fallback = await longer.localSummary(gemmaInstalled: true, gemma: { _ in "Wrong timing" },
-                                                 apple: { _ in good })
-        precondition(fallback == .apple(good))
-        let unavailable = await longer.localSummary(gemmaInstalled: false,
-                                                     gemma: { _ in fatalError("Missing model") },
-                                                     apple: { _ in throw CocoaError(.fileReadUnknown) })
-        precondition(unavailable == nil)
-        print("Watch transfer → signed-in journal → recap and on-device provider fallback passed.")
-        let invalid: [String?] = [nil, "  ", good + " Repeat tomorrow.",
-            "Your previous average of 02:10 was 00:01 longer than your ice bath session of 02:09.",
-            good.replacingOccurrences(of: "ice bath", with: "sauna"),
-            good.replacingOccurrences(of: "longer", with: "shorter"),
-            good.replacingOccurrences(of: "00:01", with: "00:10"),
-            good.replacingOccurrences(of: "02:10", with: "02:01"),
-            good.replacingOccurrences(of: "02:09", with: "02:19"),
-            good.replacingOccurrences(of: "lasted", with: "improved your health for")]
-        for value in invalid {
-            let result = await longer.summary { _ in value }
-            precondition(result == nil)
-        }
-        let error = await longer.summary { _ in throw CocoaError(.fileReadUnknown) }
-        precondition(error == nil)
-        let cancelled = await Task {
-            await longer.summary { _ in
-                withUnsafeCurrentTask { $0?.cancel() }
-                return good
-            }
-        }.value
-        precondition(cancelled == nil)
-        print("Swift calculated comparisons and simulated model responses passed, including errors and cancellation.")
+        let response = """
+        Session overview
+        Your ice bath lasted 02:10, one second longer than your previous average of 02:09.
 
-        guard CommandLine.arguments.contains("--live") else { return }
-        #if os(macOS) && canImport(FoundationModels)
-        if #available(macOS 26.0, *) {
-            let availability = SystemLanguageModel.default.availability
-            print("Mac on-device availability", availability)
-            guard availability == .available else { return }
-            var accepted = 0
-            for analysis in [first, shorter, longer, matched] {
-                if let text = await analysis.summary() {
-                    print("Generated", text)
-                    accepted += 1
-                } else {
-                    print("Calculated fallback", analysis.facts)
-                }
-            }
-            print("Accepted \(accepted) of 4 real model requests.")
-            if accepted == 0 { exit(1) }
-            return
+        Heart-rate response
+        You started at 84 BPM and finished at 101 BPM. The average was 104 BPM and the peak was 127 BPM.
+        There were too few readings to estimate drift.
+
+        Zones and load
+        Only a small portion of the session was covered. Avoid drawing conclusions about intensity from the gaps.
+
+        Cool-down
+        The reading a minute later was 89 BPM, down 12 BPM from your last reading.
+
+        Recovery and next session
+        Take time to rest and rehydrate. For the next session, compare the same interval after your finish.
+        """
+        let sections = SummarySection.parse(response)
+        precondition(sections.count == 5 && sections[1].text.contains("\nThere were"))
+        precondition(sections.last?.heading == "Recovery and next session")
+        let rebuilt = sections.map { [$0.heading, $0.text].compactMap { $0 }.joined(separator: "\n") }
+            .joined(separator: "\n\n")
+        precondition(rebuilt == response)
+        let input = SummaryRequest(longer)
+        let heart = SummaryHeartRate(sampleCount: 3, entryBPM: 84, lowBPM: 84, averageBPM: 104, peakBPM: 127,
+                                     endBPM: 101, series: [[0, 84], [10, 127], [129, 101]],
+                                     zoneCutoffs: [100, 120], zoneSeconds: [5, 0, 5],
+                                     recoveryBPM: 89, recoverySeconds: 60,
+                                     recentAverageBPM: 102, recentPeakBPM: 118, recentCount: 1)
+        let detailed = SummaryRequest(longer, heartRate: heart)
+        precondition(detailed.validated(" \n" + response + "\n") == response)
+        precondition(detailed.validated(response.replacingOccurrences(of: "104", with: "105")) == nil)
+        precondition(detailed.validated(response.replacingOccurrences(of: "127", with: "126")) == nil)
+        precondition(detailed.validated(response.replacingOccurrences(of: "BPM", with: "beats")) == nil)
+        for invalid in ["", "   ", "Your ice bath lasted 02:10.", response.replacingOccurrences(of: "\n", with: " "),
+                        response.replacingOccurrences(of: "02:10", with: "102:10"),
+                        response.replacingOccurrences(of: "02:10", with: "02:10:15"),
+                        response.replacingOccurrences(of: "ice bath", with: "sauna"),
+                        response + String(repeating: "z", count: 12_000),
+                        response + " <script>", response + "\u{202e}", response + "\u{0000}x",
+                        response + " HTTPS://example.test", response + " javascript:run()"] {
+            precondition(input.validated(invalid) == nil)
         }
-        #endif
-        print("Live check skipped because this runtime lacks Foundation Models.")
+        print("Passed multiline recap rendering, clock, pulse and unsafe output checks")
+        try await checkSummaryRequests(input, detailed: detailed, response: response)
     }
 }

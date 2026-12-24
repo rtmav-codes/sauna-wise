@@ -285,6 +285,78 @@ enum HealthZoneTests {
         check(preview.counts(for: draft) == [0, 0, 8], "Include empty zones in the distribution")
         check(preview.samples.allSatisfy { $0.coveredUntil == nil }, "Preview also uses only points")
 
+        let timed = Session(date: time(0), mode: .sauna, saved: 20, intervals: active)
+        let cutoffs = ZoneCutoffs(["100", "130"])!
+        let absent = RecapPulse(record: timed, readings: [], cutoffs: cutoffs)
+        check(absent.points.isEmpty && absent.heartRate == nil, "Empty graph has no HR payload")
+        let manual = Session(date: time(0), mode: .sauna, saved: 20)
+        check(RecapPulse(record: manual, readings: [reading(90, at: 0)!], cutoffs: cutoffs).points.isEmpty,
+              "A manual log cannot attach unrelated Health samples")
+        let solo = RecapPulse(record: timed, readings: [reading(105, at: 22)!], cutoffs: cutoffs)
+        check(solo.points.count == 1 && solo.points.first?.elapsed == 12 && solo.points.first?.connectsToPrevious == false,
+              "A single point is plotted at its active elapsed time")
+        check(solo.heartRate?.series == [[12, 105]] && solo.heartRate?.zoneSeconds == [0, 0, 0],
+              "No zone time estimated from an isolated sample")
+        let firstPrior = PulseReport(readings: [reading(80, at: 0)!, reading(120, at: 1)!], during: active)!
+        let secondPrior = PulseReport(readings: [reading(90, at: 0)!], during: active)!
+        let raw = [
+            reading(90, at: 0)!, reading(125, at: 6)!, reading(144, at: 21)!, reading(99, at: 27)!,
+            reading(80, at: 0, source: "B")!, reading(95, at: 13)!, reading(270, at: 23)!,
+            reading(92, at: 32)!, reading(88, at: 90, source: "B")!, reading(78, at: 91)!,
+            reading(70, at: 220)!
+        ]
+        let chart = RecapPulse(record: timed, readings: raw.reversed(), cutoffs: cutoffs,
+                               recent: [firstPrior, secondPrior])
+        check(chart.points.map(\.elapsed) == [0, 6, 11, 17], "Subtract pauses from elapsed time")
+        check(chart.points.map(\.connectsToPrevious) == [false, true, false, true],
+              "Do not interpolate the curve across pauses")
+        let payload = chart.heartRate!
+        check(payload.series == [[0, 90], [6, 125], [11, 144], [17, 99]] && payload.sampleCount == 4,
+              "Summary follows the graph and omits outliers, other devices and pause readings")
+        check(payload.lowBPM == 90 && payload.entryBPM == 90 && payload.averageBPM == 115 &&
+              payload.peakBPM == 144 && payload.endBPM == 99, "Full resolution BPM stats")
+        check(payload.zoneCutoffs == [100, 130] && payload.zoneSeconds == [6, 3, 3],
+              "Share short gaps at their midpoints, leaving unknown time unassigned")
+        check(payload.recoveryBPM == 78 && payload.recoverySeconds == 61,
+              "Choose the nearest one-minute recovery reading from the same source")
+        check(payload.recentCount == 2 && payload.recentAverageBPM == 95 && payload.recentPeakBPM == 105,
+              "Average prior sessions independently of their sample counts")
+        let encoded = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
+        check(!encoded.contains("Source") && !encoded.contains(raw[0].id.uuidString) && !encoded.contains("date"),
+              "No HealthKit metadata or device identifiers enter the summary")
+
+        let long = Session(date: time(0), mode: .steam, saved: 120, intervals: [interval(0, 120)])
+        let sparse = RecapPulse(record: long, readings: [reading(96, at: 0)!, reading(99, at: 15)!,
+                                                        reading(101, at: 30.1)!, reading(75, at: 180)!],
+                                cutoffs: cutoffs)
+        check(sparse.points.map(\.connectsToPrevious) == [false, true, false] && sparse.zoneSeconds == [15, 0, 0],
+              "Skip long gaps and trailing uncovered time")
+        check(sparse.heartRate?.recoveryBPM == nil, "A stale last observation cannot anchor recovery")
+        let resumed = Session(date: time(0), mode: .sauna, saved: 12, intervals: [interval(0, 10), interval(120, 122)])
+        let resumedPulse = RecapPulse(record: resumed, readings: [reading(110, at: 9)!, reading(82, at: 182)!],
+                                      cutoffs: nil)
+        check(resumedPulse.heartRate?.recoverySeconds == nil,
+              "A pause cannot turn an old observation into a fresh end measurement")
+        var dense = (0..<120).map { reading(100, at: Double($0))! }
+        dense[44] = reading(158, at: 44)!
+        dense[45] = reading(74, at: 45)!
+        let full = RecapPulse(record: long, readings: dense, cutoffs: nil)
+        let series = full.heartRate!.series
+        check(full.points.count == dense.count && series.count == 48 && series.first == [0, 100] &&
+              series.last == [119, 100] && series.contains([44, 158]) && series.contains([45, 74]),
+              "Bound only the uploaded timeline while preserving endpoints and spikes")
+        check(zip(series, series.dropFirst()).allSatisfy { $0[0] < $1[0] }, "Downsampling preserves chronology")
+        check(full.heartRate?.zoneCutoffs == nil && full.heartRate?.zoneSeconds == nil,
+              "Missing cutoffs never imply default zones")
+        let prior = (1...8).map { n -> Session in
+            let start = Double(-10 * n)
+            return Session(date: time(start), mode: .sauna, saved: 10, intervals: [interval(start, start + 10)])
+        }
+        let history = prior.reversed() + [Session(date: time(-5), mode: .ice, saved: 5, intervals: [interval(-5, 0)]),
+                                         timed, manual]
+        check(RecapPulse.recentWindows(for: timed, history: history) == prior.prefix(5).map { $0.intervals! },
+              "Compare only the five nearest earlier same-mode recorded sessions")
+
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         check(ZoneFile(account: nil, directory: root) == nil, "Signed out has no profile")
@@ -407,6 +479,32 @@ enum HealthZoneTests {
         let secondID = UUID().uuidString
         let secondProfile = PulseSettings(account: secondID, directory: root)
         check(!secondProfile.requestedHealth && secondProfile.cutoffs == nil, "Start a separate profile with zones off")
+        var checksForPrompt = 0
+        let preload = Task { @MainActor in
+            await secondProfile.prepareHeartRate {
+                checksForPrompt += 1
+                await Task.yield()
+            }
+        }
+        let visible = await secondProfile.prepareHeartRate {
+            checksForPrompt += 1
+            await Task.yield()
+        }
+        let ready = await preload.value
+        let again = await secondProfile.prepareHeartRate { checksForPrompt += 1 }
+        check(ready && visible && again && checksForPrompt == 1,
+              "Preload and visible recap share permission checks without prompting again")
+        let interrupted = PulseSettings(account: UUID().uuidString, directory: root)
+        let backgrounded = Task { @MainActor in
+            await interrupted.prepareHeartRate {
+                checksForPrompt += 1
+                await Task.yield()
+            }
+        }
+        while interrupted.healthRequest == nil && !interrupted.requestedHealth { await Task.yield() }
+        backgrounded.cancel()
+        let activeAgain = await interrupted.prepareHeartRate { checksForPrompt += 1 }
+        check(activeAgain && checksForPrompt == 2, "Scene interruption cannot duplicate a pending permission prompt")
         check(secondProfile.save(ZoneCutoffs(["90", "110"])), "Save the second profile independently")
         let reopenedProfile = PulseSettings(account: id.lowercased(), directory: root)
         check(!reopenedProfile.requestedHealth, "A new dashboard requires its own Health request")
@@ -415,6 +513,8 @@ enum HealthZoneTests {
 
         let unknown = PulseSettings(account: "invalid", directory: root)
         check(unknown.loadFailed && !unknown.save(original) && !unknown.save(nil), "Invalid profiles cannot write or clear")
+        let invalidAccess = await unknown.prepareHeartRate { checksForPrompt += 1 }
+        check(!invalidAccess && checksForPrompt == 2, "Invalid profiles cannot initiate Health authorizations")
         check(try guest.load() == nil, "A bad identity never writes the guest file")
         check(reopenedProfile.save(nil), "Clear the first profile")
         let cleared = PulseSettings(account: id, directory: root)

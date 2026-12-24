@@ -309,6 +309,7 @@ struct PulseReading {
 }
 
 struct PulseReport {
+    let sourceID: String
     let sourceName: String
     let samples: [HeartRateZones.Sample]
     let intervals: [DateInterval]
@@ -336,6 +337,7 @@ struct PulseReport {
         guard let selected = sources.max(by: {
             $0.value.count == $1.value.count ? $0.key > $1.key : $0.value.count < $1.value.count
         })?.value, let first = selected.first else { return nil }
+        sourceID = first.sourceID
         sourceName = first.sourceName
         self.intervals = active
         samples = selected.map { .init(time: $0.start, bpm: $0.bpm) }
@@ -365,6 +367,153 @@ struct PulseReport {
         return PulseReport(readings: readings, during: [.init(start: start, duration: Double(values.count))])
     }()
 }
+
+#if os(iOS) || os(macOS)
+// The wire format deliberately omits sample IDs, absolute dates, devices,
+// profile measurements and the full-resolution trace.
+struct SummaryHeartRate: Encodable, Hashable, Sendable {
+    let sampleCount, entryBPM, lowBPM, averageBPM, peakBPM, endBPM: Int
+    let series: [[Int]]
+    let zoneCutoffs: [Double]?
+    let zoneSeconds: [Int]?
+    let recoveryBPM, recoverySeconds: Int?
+    let recentAverageBPM, recentPeakBPM, recentCount: Int?
+}
+
+struct RecapPulse {
+    struct Point {
+        let elapsed: TimeInterval
+        let bpm: Double
+        let connectsToPrevious: Bool
+    }
+
+    static let empty = RecapPulse()
+    private(set) var points: [Point] = []
+    private(set) var duration: TimeInterval = 0
+    private(set) var cutoffs: ZoneCutoffs?
+    private(set) var heartRate: SummaryHeartRate?
+    private(set) var zoneSeconds: [Int]?
+    private(set) var average: Double = 0
+
+    private init() {}
+
+    // Manual sessions have no recorded windows. Never substitute the time
+    // someone entered a journal entry for an actual measurement interval.
+    static func windows(_ record: Session) -> [DateInterval]? {
+        guard (0...86_400).contains(record.saved), let intervals = record.intervals,
+              let windows = HeartRateZones.activeIntervals(intervals), !windows.isEmpty,
+              windows.reduce(0, { $0 + $1.duration }) <= record.saved + 0.001 else { return nil }
+        return windows
+    }
+
+    static func recentWindows(for record: Session, history: [Session]) -> [[DateInterval]] {
+        history.filter { $0.mode == record.mode && $0.id != record.id && $0.date < record.date }
+            .sorted { $0.date > $1.date }
+            .compactMap(windows)
+            .filter { ($0.last?.end ?? .distantFuture) <= record.date }
+            .prefix(5).map { $0 }
+    }
+
+    init(record: Session, readings: [PulseReading], cutoffs: ZoneCutoffs?, recent: [PulseReport] = []) {
+        guard let active = Self.windows(record) else { return }
+        let valid = readings.filter { (20...250).contains($0.bpm) }
+        guard let report = PulseReport(readings: valid, during: active),
+              report.samples.count <= 100_000 else { return }
+        duration = record.saved
+        average = report.average
+        self.cutoffs = cutoffs
+        var remaining = report.samples[...]
+        // Only elapsed timer time belongs on the x axis. A legacy timer can
+        // include an initial stretch of saved time without interval metadata.
+        var offset = max(0, duration - active.reduce(0) { $0 + $1.duration })
+        for interval in active {
+            var previous: Date?
+            while let sample = remaining.first, sample.time < interval.end {
+                remaining.removeFirst()
+                let elapsed = offset + sample.time.timeIntervalSince(interval.start)
+                let connected = previous.map { sample.time.timeIntervalSince($0) <= 15 } ?? false
+                points.append(Point(elapsed: min(duration, elapsed), bpm: sample.bpm, connectsToPrevious: connected))
+                previous = sample.time
+            }
+            offset += interval.duration
+        }
+        guard let first = points.first, let last = points.last, let final = active.last,
+              let measuredAt = report.samples.last?.time,
+              let low = points.map(\.bpm).min() else { return }
+        if let cutoffs { zoneSeconds = estimatedSeconds(in: cutoffs.zones) }
+        let boundaries = cutoffs?.zones.boundaries
+        let includeZones = (boundaries?.count ?? 0) <= 9 && (boundaries?.last ?? 0) <= 300
+        // Compare with the same sensor near one minute after finish. A stale
+        // final reading cannot establish an end-to-recovery change.
+        let end = final.end
+        let recentEnd = measuredAt >= final.start && end.timeIntervalSince(measuredAt) <= 15
+        let recovery = recentEnd ? valid.filter {
+            $0.sourceID == report.sourceID && $0.start.timeIntervalSince(end) >= 1 && $0.end.timeIntervalSince(end) <= 180
+        }.min {
+            let lhs = abs($0.start.timeIntervalSince(end) - 60)
+            let rhs = abs($1.start.timeIntervalSince(end) - 60)
+            return lhs == rhs ? $0.id.uuidString < $1.id.uuidString : lhs < rhs
+        } : nil
+        let prior = recent.prefix(5)
+        func mean(_ key: KeyPath<PulseReport, Double>) -> Int? {
+            guard !prior.isEmpty else { return nil }
+            let sum = prior.reduce(0) { $0 + $1[keyPath: key] }
+            return Int((sum / Double(prior.count)).rounded())
+        }
+        heartRate = SummaryHeartRate(
+            sampleCount: points.count, entryBPM: Int(first.bpm.rounded()), lowBPM: Int(low.rounded()),
+            averageBPM: Int(average.rounded()), peakBPM: Int(report.peak.rounded()), endBPM: Int(last.bpm.rounded()),
+            series: series(), zoneCutoffs: includeZones ? boundaries : nil, zoneSeconds: includeZones ? zoneSeconds : nil,
+            recoveryBPM: recovery.map { Int($0.bpm.rounded()) },
+            recoverySeconds: recovery.map { Int($0.start.timeIntervalSince(end).rounded()) },
+            recentAverageBPM: mean(\.average), recentPeakBPM: mean(\.peak),
+            recentCount: prior.isEmpty ? nil : prior.count)
+    }
+
+    // Point samples provide no verified duration. Estimate only the short
+    // spans drawn on the chart, dividing each at its temporal midpoint.
+    private func estimatedSeconds(in zones: HeartRateZones) -> [Int] {
+        var totals = Array(repeating: 0.0, count: zones.boundaries.count + 1)
+        for (a, b) in zip(points, points.dropFirst()) where b.connectsToPrevious {
+            let half = (b.elapsed - a.elapsed) / 2
+            if let left = zones.zoneIndex(for: a.bpm), let right = zones.zoneIndex(for: b.bpm) {
+                totals[left] += half
+                totals[right] += half
+            }
+        }
+        // Carry fractions forward so the displayed seconds sum to coverage
+        // and never exceed the session's whole seconds.
+        var partial = 0.0
+        return totals.map { seconds in
+            partial += seconds
+            let whole = Int(partial)
+            partial -= Double(whole)
+            return whole
+        }
+    }
+
+    // Preserve both endpoints and the extrema in each chronological bucket.
+    // Selection is deterministic even when readings or timestamps tie.
+    private func series() -> [[Int]] {
+        func pair(_ point: Point) -> [Int] { [Int(point.elapsed), Int(point.bpm.rounded())] }
+        guard points.count > 48 else { return points.map(pair) }
+        var result = [pair(points[0])]
+        for index in 0..<23 {
+            let start = 1 + index * (points.count - 2) / 23
+            let end = 1 + (index + 1) * (points.count - 2) / 23
+            var low = start, high = start
+            for i in start..<end {
+                if points[i].bpm < points[low].bpm { low = i }
+                if points[i].bpm >= points[high].bpm { high = i }
+            }
+            result.append(pair(points[min(low, high)]))
+            result.append(pair(points[max(low, high)]))
+        }
+        result.append(pair(points[points.count - 1]))
+        return result
+    }
+}
+#endif
 
 #if os(iOS) || os(watchOS)
 import SwiftUI
@@ -436,7 +585,7 @@ struct HealthPanel: View {
                     .watchRow()
                     #endif
             }
-            Text("Also use available heart readings for timers and recaps on this device.")
+            Text("Available heart readings appear in timers and recaps on this device.")
                 .font(.caption)
                 #if os(iOS)
                 .foregroundStyle(.secondary)
@@ -484,8 +633,6 @@ struct HealthPanel: View {
     }
 }
 
-// HealthKit authorization is app-wide. Require a request in this dashboard,
-// even when another profile already completed the system prompt.
 struct PulseAccess<Content: View>: View {
     @EnvironmentObject private var settings: PulseSettings
     @Environment(\.scenePhase) private var phase
@@ -496,15 +643,20 @@ struct PulseAccess<Content: View>: View {
         if !HKHealthStore.isHealthDataAvailable() {
             Text("Apple Health unavailable").font(.caption)
         } else if !settings.requestedHealth {
+            #if os(iOS)
+            Text(settings.healthRequestFailed ? "Heart rate unavailable" : "Reading Apple Health…")
+                .font(.caption)
+                .task(id: phase) {
+                    if phase == .active { _ = await settings.prepareHeartRate(in: HKHealthStore()) }
+                }
+            #else
             let prompt = compact && settings.healthRequestFailed ? "Try again" : "Read heart rate"
             Button(settings.requestingHealth ? "Requesting…" : prompt) {
                 settings.requestHealth {
-                    #if os(watchOS)
                     if WatchWorkout.shared.isTracking {
                         try await WatchWorkout.shared.requestAccess()
                         return
                     }
-                    #endif
                     try await HKHealthStore().requestAuthorization(toShare: [], read: [HKQuantityType(.heartRate)])
                 }
             }
@@ -514,6 +666,7 @@ struct PulseAccess<Content: View>: View {
                         "Use this device’s Apple Health readings for timers and recaps.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            #endif
         } else if phase == .active {
             content().privacySensitive()
         }
@@ -600,6 +753,7 @@ private struct ActivePulse: View {
     }
 }
 
+#if os(watchOS)
 struct SessionPulse: View {
     let intervals: [DateInterval]
 
@@ -623,7 +777,6 @@ private struct CompletedPulse: View {
             if loading {
                 Text("Reading Apple Health…").font(.caption)
             } else if let report {
-                #if os(watchOS)
                 Label("Heart rate · BPM", systemImage: "heart.fill")
                     .font(.footnote.bold())
                     .foregroundStyle(Color.watchHeat)
@@ -631,28 +784,16 @@ private struct CompletedPulse: View {
                     HStack(spacing: 8) { metrics(report) }
                     VStack(alignment: .leading, spacing: 6) { metrics(report) }
                 }
-                #else
-                Label("Average · \(PulseReading.displayBPM(report.average, cutoffs: settings.cutoffs)) bpm", systemImage: "heart.fill")
-                Label("Peak · \(PulseReading.displayBPM(report.peak, cutoffs: settings.cutoffs)) bpm", systemImage: "waveform.path.ecg")
-                #endif
                 Text("Individual readings from \(report.sourceName) · \(report.samples.count)").font(.caption)
-                    #if os(watchOS)
                     .monospacedDigit().foregroundStyle(.secondary)
-                    #endif
                 if let cutoffs = settings.cutoffs, let counts = report.counts(for: cutoffs) {
-                    #if os(watchOS)
                     Divider()
-                    #endif
                     ZoneDistribution(cutoffs: cutoffs, counts: counts, title: "Readings by zone")
                 }
             } else {
                 Text("No individual heart readings available for this session.").font(.caption)
             }
         }
-        #if os(iOS)
-        .font(.headline.monospacedDigit())
-        .padding(.vertical, 4)
-        #endif
         .task {
             loading = true
             let readings = await heartReadings(in: intervals, store: HKHealthStore())
@@ -662,7 +803,6 @@ private struct CompletedPulse: View {
         }
     }
 
-    #if os(watchOS)
     @ViewBuilder private func metrics(_ report: PulseReport) -> some View {
         metric("AVG", label: "Average", bpm: report.average)
         metric("MAX", label: "Peak", bpm: report.peak)
@@ -678,9 +818,263 @@ private struct CompletedPulse: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(label) · \(value) bpm")
     }
+}
+#endif
+
+#endif
+
+#if os(iOS)
+extension PulseSettings {
+    #if !TIMER_ONLY
+    fileprivate func prepareHeartRate(in store: HKHealthStore) async -> Bool {
+        await prepareHeartRate {
+            let types: Set<HKObjectType> = [HKQuantityType(.heartRate)]
+            // A completed request does not indicate whether read access was
+            // granted. Never ask again or infer denial from an empty query.
+            let status = try await store.statusForAuthorizationRequest(toShare: [], read: types)
+            if status == .shouldRequest {
+                try await store.requestAuthorization(toShare: [], read: types)
+            } else if status != .unnecessary {
+                throw HKError(.errorHealthDataUnavailable)
+            }
+        }
+    }
     #endif
+
+    func recapPulse(record: Session, history: [Session], nextStart: Date?) async -> RecapPulse {
+        #if TIMER_ONLY
+        return .empty
+        #else
+        guard let active = RecapPulse.windows(record), let end = active.last?.end,
+              HKHealthStore.isHealthDataAvailable() else { return .empty }
+        let store = HKHealthStore()
+        guard await prepareHeartRate(in: store) else { return .empty }
+        var windows = active
+        let next = history.lazy.filter { $0.id != record.id && $0.date >= end }.map(\.date).min()
+        // Stop at the next timer even if that session hasn't been saved yet.
+        let until = min(Date(), next ?? .distantFuture, nextStart ?? .distantFuture, end.addingTimeInterval(180))
+        if until > end { windows.append(.init(start: end, end: until)) }
+        let readings = await heartReadings(in: windows, store: store)
+        guard !readings.isEmpty, !Task.isCancelled else { return .empty }
+        var recent: [PulseReport] = []
+        let priorWindows = RecapPulse.recentWindows(for: record, history: history)
+        if !priorWindows.isEmpty {
+            // One bounded comparison query instead of five sequential round trips.
+            let prior = await heartReadings(in: priorWindows.flatMap { $0 }, store: store)
+                .filter { (20...250).contains($0.bpm) }
+            guard !Task.isCancelled else { return .empty }
+            recent = priorWindows.compactMap { intervals in
+                guard let start = intervals.first?.start, let end = intervals.last?.end else { return nil }
+                return PulseReport(readings: prior.filter { $0.start >= start && $0.start < end }, during: intervals)
+            }
+        }
+        return RecapPulse(record: record, readings: readings, cutoffs: cutoffs, recent: recent)
+        #endif
+    }
+
+    // WatchConnectivity can deliver a completion before HealthKit syncs the
+    // underlying samples. Coalesce batches and check for recovery just once
+    // near the one-minute mark, never on every post-session measurement.
+    func observeRecapPulse(record: Session) async {
+        #if !TIMER_ONLY
+        guard let active = RecapPulse.windows(record), let end = active.last?.end,
+              HKHealthStore.isHealthDataAvailable() else { return }
+        let store = HKHealthStore()
+        guard await prepareHeartRate(in: store) else { return }
+        let windows = active + [DateInterval(start: end, duration: 180)]
+        let query = HKAnchoredObjectQueryDescriptor(predicates: [heartRatePredicate(in: windows)], anchor: nil)
+        var update: Task<Void, Never>?
+        var recovery: Task<Void, Never>?
+        defer {
+            update?.cancel()
+            recovery?.cancel()
+        }
+        do {
+            for try await changes in query.results(for: store).dropFirst() {
+                guard !Task.isCancelled else { return }
+                if !changes.deletedObjects.isEmpty || changes.addedSamples.contains(where: { $0.startDate < end }) {
+                    update?.cancel()
+                    update = Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        if !Task.isCancelled { recapReadingsDidChange() }
+                    }
+                }
+                if recovery == nil, changes.addedSamples.contains(where: { $0.startDate.timeIntervalSince(end) >= 1 }) {
+                    let delay = max(0, end.addingTimeInterval(60).timeIntervalSinceNow) + 2
+                    recovery = Task {
+                        try? await Task.sleep(for: .seconds(delay))
+                        if !Task.isCancelled { recapReadingsDidChange() }
+                    }
+                }
+            }
+        } catch {
+            // The next foreground refresh will issue a fresh bounded query.
+        }
+        #endif
+    }
 }
 
+struct RecapPulseView: View {
+    let pulse: RecapPulse
+    @Environment(\.redactionReasons) private var redaction
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let hr = pulse.heartRate, let low = pulse.points.min(by: { $0.bpm < $1.bpm }),
+               let peak = pulse.points.max(by: { $0.bpm < $1.bpm }) {
+                HStack {
+                    Label("Heart rate · BPM", systemImage: "heart.fill")
+                        .font(.headline).foregroundStyle(Color.swHeat)
+                    Spacer()
+                    Text(hr.sampleCount == 1 ? "1 reading" : "\(hr.sampleCount) readings")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                HStack {
+                    metric("Low", low.bpm)
+                    metric("Average", pulse.average)
+                    metric("Peak", peak.bpm)
+                }
+                Canvas { context, size in
+                    if !redaction.contains(.privacy) {
+                        draw(in: &context, size: size, low: low, peak: peak)
+                    }
+                }
+                .frame(height: 156)
+                .accessibilityLabel("Session heart rate chart")
+                .accessibilityValue("\(hr.entryBPM) at \(clock(firstElapsed)), \(hr.endBPM) at \(clock(lastElapsed))")
+                HStack {
+                    Text(verbatim: clock(0))
+                    Spacer()
+                    if pulse.duration >= 2 { Text(verbatim: clock(pulse.duration / 2)) }
+                    Spacer()
+                    Text(verbatim: clock(pulse.duration))
+                }
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                if let recovery = hr.recoveryBPM, let seconds = hr.recoverySeconds {
+                    LabeledContent("\(clock(Double(seconds))) after finish") {
+                        Text("\(hr.endBPM) → \(recovery) BPM")
+                    }
+                    .font(.subheadline.monospacedDigit())
+                }
+                if let cutoffs = pulse.cutoffs, let seconds = pulse.zoneSeconds {
+                    Divider()
+                    zones(cutoffs, seconds: seconds)
+                }
+            } else {
+                Label("No heart-rate data", systemImage: "heart.slash")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 6)
+        .privacySensitive()
+    }
+
+    private var firstElapsed: TimeInterval { pulse.points.first?.elapsed ?? 0 }
+    private var lastElapsed: TimeInterval { pulse.points.last?.elapsed ?? 0 }
+
+    private func metric(_ name: String, _ bpm: Double) -> some View {
+        VStack(spacing: 2) {
+            Text(name).swEyebrow()
+            Text(verbatim: PulseReading.dialLabel(bpm, cutoffs: pulse.cutoffs))
+                .font(.title2.bold().monospacedDigit())
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func zoneColor(_ index: Int, count: Int) -> Color {
+        let palette: [Color] = [DialInk.ice.stroke, .mint, .yellow, .orange, .red]
+        return palette[Int((Double(index * (palette.count - 1)) / Double(count - 1)).rounded())]
+    }
+
+    @ViewBuilder private func zones(_ cutoffs: ZoneCutoffs, seconds: [Int]) -> some View {
+        let total = seconds.reduce(0, +)
+        if total > 0 {
+            Text("Estimated time in zones").font(.subheadline.bold())
+            ForEach(seconds.indices, id: \.self) { index in
+                let color = zoneColor(index, count: seconds.count)
+                let fraction = Double(seconds[index]) / Double(total)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Zone \(index + 1)").bold().foregroundStyle(color)
+                        Text(cutoffs.range(for: index)).foregroundStyle(.secondary)
+                        Spacer(minLength: 2)
+                        Text("\(clock(Double(seconds[index]))) · \(fraction, format: .percent.precision(.fractionLength(1)))")
+                    }
+                    ProgressView(value: fraction).tint(color).accessibilityHidden(true)
+                }
+                .font(.caption.monospacedDigit())
+                .accessibilityElement(children: .combine)
+            }
+            Text("Percentages use \(clock(Double(total))) of estimated coverage. Pauses and gaps over 15 seconds are excluded.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            if let last = pulse.points.last { ZoneReadout(cutoffs: cutoffs, bpm: last.bpm) }
+            Text("Too few nearby readings to estimate time in zones.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func draw(in context: inout GraphicsContext, size: CGSize, low: RecapPulse.Point, peak: RecapPulse.Point) {
+        let padding = max(6, (peak.bpm - low.bpm) * 0.12)
+        let bottom = low.bpm - padding, top = peak.bpm + padding
+        func y(_ value: Double) -> CGFloat { size.height * (top - value) / (top - bottom) }
+        func location(_ point: RecapPulse.Point) -> CGPoint {
+            CGPoint(x: 5 + (size.width - 10) * point.elapsed / max(1, pulse.duration), y: y(point.bpm))
+        }
+        if let cutoffs = pulse.cutoffs {
+            let bounds = [bottom] + cutoffs.zones.boundaries.map { min(top, max(bottom, $0)) } + [top]
+            for index in 0..<(bounds.count - 1) where bounds[index] < bounds[index + 1] {
+                let upper = y(bounds[index + 1])
+                let band = CGRect(x: 0, y: upper, width: size.width, height: y(bounds[index]) - upper)
+                context.fill(Path(band), with: .color(zoneColor(index, count: bounds.count - 1).opacity(0.09)))
+            }
+        }
+        var grid = Path()
+        for index in 0...4 {
+            let x = 5 + (size.width - 10) * CGFloat(index) / 4
+            grid.move(to: CGPoint(x: x, y: 0))
+            grid.addLine(to: CGPoint(x: x, y: size.height))
+        }
+        context.stroke(grid, with: .color(.white.opacity(0.15)), lineWidth: 0.5)
+        var mean = Path()
+        mean.move(to: CGPoint(x: 0, y: y(pulse.average)))
+        mean.addLine(to: CGPoint(x: size.width, y: y(pulse.average)))
+        context.stroke(mean, with: .color(.white.opacity(0.55)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+
+        let gradient = Gradient(colors: [Color.swHeat.opacity(0.48), Color.swHeat.opacity(0.02)])
+        var trace = Path(), area = Path(), dots = Path()
+        for (index, sample) in pulse.points.enumerated() {
+            let point = location(sample)
+            if sample.connectsToPrevious, let prior = trace.currentPoint {
+                // Horizontal control tangents keep each curve inside its measured range.
+                let mid = (point.x + prior.x) / 2
+                let a = CGPoint(x: mid, y: prior.y), b = CGPoint(x: mid, y: point.y)
+                trace.addCurve(to: point, control1: a, control2: b)
+                area.addCurve(to: point, control1: a, control2: b)
+            } else {
+                trace.move(to: point)
+                area.move(to: CGPoint(x: point.x, y: size.height))
+                area.addLine(to: point)
+            }
+            if index + 1 == pulse.points.count || !pulse.points[index + 1].connectsToPrevious {
+                area.addLine(to: CGPoint(x: point.x, y: size.height))
+                area.closeSubpath()
+                if !sample.connectsToPrevious {
+                    dots.addEllipse(in: CGRect(x: point.x - 2.5, y: point.y - 2.5, width: 5, height: 5))
+                }
+            }
+        }
+        context.fill(area, with: .linearGradient(gradient, startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+        context.stroke(trace, with: .color(.swHeat), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+        context.fill(dots, with: .color(.swHeat))
+        for marker in [low, peak] {
+            let p = location(marker)
+            let ring = Path(ellipseIn: CGRect(x: p.x - 3.5, y: p.y - 3.5, width: 7, height: 7))
+            context.fill(ring, with: .color(.white))
+            context.stroke(ring, with: .color(.swHeat), lineWidth: 2)
+        }
+    }
+}
 #endif
 
 // The phone timer only needs the latest reading. Watch pages share WatchPulseReader.

@@ -1,7 +1,4 @@
 import Foundation
-#if (os(iOS) || os(macOS)) && canImport(FoundationModels)
-import FoundationModels
-#endif
 
 struct RecapAnalysis: Hashable {
     let count: Int
@@ -37,56 +34,27 @@ struct RecapAnalysis: Hashable {
     var facts: String {
         count == 1 ? "This is your first recorded \(mode) session." : "Your session " + comparison
     }
+}
 
-    private static func onDevice(_ input: String) async throws -> String? {
-        #if (os(iOS) || os(macOS)) && canImport(FoundationModels)
-        if #available(iOS 26.0, macOS 26.0, *) {
-            let model = SystemLanguageModel.default
-            guard model.availability == .available else { return nil }
-            let instructions = """
-            Combine the two facts into one short English sentence addressed to the user as “you”. Keep the mode name, all mm:ss times in order and the comparison as written. Return just the sentence without adding advice or health claims.
-            """
-            let session = LanguageModelSession(model: model, instructions: instructions)
-            return try await session.respond(to: input, options: GenerationOptions(temperature: 0)).content
+#if os(iOS) || os(macOS)
+struct SummarySection: Equatable {
+    let heading: String?
+    let text: String
+
+    // Preserve line breaks within each section and keep unheaded paragraphs.
+    static func parse(_ response: String) -> [Self] {
+        response.components(separatedBy: "\n\n").compactMap { block in
+            let lines = block.trimmingCharacters(in: .whitespacesAndNewlines)
+                .split(separator: "\n", maxSplits: 1)
+            guard let first = lines.first else { return nil }
+            if lines.count == 2, first.count <= 64 {
+                return Self(heading: String(first), text: String(lines[1]))
+            }
+            return Self(heading: nil, text: block)
         }
-        #endif
-        return nil
-    }
-
-    enum LocalSummary: Equatable {
-        case gemma(String), apple(String)
-    }
-
-    // Running this automatically when a recap opens must never send data.
-    func localSummary(gemmaInstalled: Bool,
-                      gemma: (String) async throws -> String?,
-                      apple: (String) async throws -> String? = Self.onDevice) async -> LocalSummary? {
-        if gemmaInstalled, let text = await summary(using: gemma) { return .gemma(text) }
-        if let text = await summary(using: apple) { return .apple(text) }
-        return nil
-    }
-
-    func summary(using respond: (String) async throws -> String? = Self.onDevice) async -> String? {
-        let input = "Your \(mode) session lasted \(duration). It \(comparison)"
-        guard !Task.isCancelled, let raw = try? await respond(input), !Task.isCancelled else { return nil }
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.count <= 200, text.wholeMatch(of: #/[A-Za-z][A-Za-z0-9 ,:]*\.?/#) != nil else { return nil }
-
-        // The model may join the facts, but it must preserve the times and comparison.
-        func timing(_ value: String) -> [Substring] {
-            value.lowercased().matches(of: #/[0-9:]+|\b(?:longer|shorter|average)\b/#).map(\.output)
-        }
-        func words(_ value: String) -> Set<Substring> {
-            Set(value.lowercased().matches(of: #/[a-z]+/#).map(\.output))
-        }
-        let allowed = words(input + " a an the and as at for with in which you completed lasting marking making")
-        let output = words(text)
-        guard text.lowercased().contains(mode), timing(text) == timing(input),
-              !output.isDisjoint(with: ["first", "matched", "longer", "shorter"]),
-              output.isSubset(of: allowed) else { return nil }
-        return text
     }
 }
+#endif
 
 #if os(iOS) || os(watchOS)
 import SwiftUI
@@ -95,6 +63,9 @@ struct Recap: View {
     let record: Session
     let history: [Session]
     let done: () -> Void
+    #if os(iOS)
+    @EnvironmentObject private var recaps: RecapResults
+    #endif
 
     var body: some View {
         let analysis = RecapAnalysis(record: record, history: history, format: clock)
@@ -123,9 +94,19 @@ struct Recap: View {
         } header: {
             Text("Session complete").swEyebrow()
         }
-        // List lazily loads rows. Start local generation before long Watch
-        // stage and pulse sections can push the summary offscreen.
-        SummaryPanel(analysis: analysis).id(analysis)
+        let snapshot = recaps.snapshot(for: record.id)
+        Section {
+            if let snapshot {
+                RecapPulseView(pulse: snapshot.pulse)
+                    .privacySensitive()
+            } else {
+                ProgressView("Loading heart rate…").tint(Color.swHeat)
+            }
+        } header: {
+            Text("Heart rate").swEyebrow()
+        }
+        .listRowBackground(Color.swSurface)
+        SummaryPanel(analysis: analysis, snapshot: snapshot) { recaps.retry += 1 }
         if !record.splits.isEmpty {
             Section("Stages") {
                 ForEach(record.splits.indices, id: \.self) { index in
@@ -141,10 +122,6 @@ struct Recap: View {
                 }
             }
             .listRowBackground(Color.swSurface)
-        }
-        if let intervals = record.intervals {
-            Section { SessionPulse(intervals: intervals) }
-                .listRowBackground(Color.swSurface)
         }
         Section {
             Button("Return to main menu", action: done)

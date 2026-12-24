@@ -9,7 +9,6 @@
 /* Begin PBXBuildFile section */
 		080C07A153D608B8034EAFD3 /* SaunaWiseWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 3E2885CBA9737BBDCFE7CD96 /* SaunaWiseWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		103E3357FDC9CD0867960A52 /* Recap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B4613EBE296A6549372E044 /* Recap.swift */; };
-		14F58DCEDEC13B13572E1FAE /* GemmaRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = DEAD9F339C10D05366936C29 /* GemmaRuntime */; };
 		1F11666038BB9B0C458BFC0B /* SummaryPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DF0F49E524525C9024E5BF0 /* SummaryPanel.swift */; };
 		2951D62B29017CC51E89F380 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B180F3FA53EE668342A66291 /* Assets.xcassets */; };
 		2F73179C2C2A412165933EF0 /* WatchSessionDial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D7649D5336EA6693F811419 /* WatchSessionDial.swift */; };
@@ -24,7 +23,6 @@
 		6CF38F7DAC67AE43D7DF7761 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6526F394585DC1110462643F /* Session.swift */; };
 		6EBE052720F9CCB9E74385DF /* Health.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3426BCB026D86D59267AF406 /* Health.swift */; };
 		70ABD07961D6D6B754643B8A /* Health.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3426BCB026D86D59267AF406 /* Health.swift */; };
-		70E6962A0F4B8F02D90C88D7 /* Gemma.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBDF7F9ABB803A0997A27669 /* Gemma.swift */; };
 		710FB68B7ABC1CEF9E430406 /* CloudSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F781576F07174BA5ABD714 /* CloudSummary.swift */; };
 		769EF55C42748ECE5CD43A1F /* WatchSessionDial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D7649D5336EA6693F811419 /* WatchSessionDial.swift */; };
 		839BFD21481508B81E34AEFF /* WatchTracking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 119C532BBEDE64B1AD60FE07 /* WatchTracking.swift */; };
@@ -33,7 +31,6 @@
 		89C061DA2A2EB605CB8F0BCB /* WatchTracking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 119C532BBEDE64B1AD60FE07 /* WatchTracking.swift */; };
 		8B0AA0C30099DD2D6095FA78 /* WatchPulse.swift in Sources */ = {isa = PBXBuildFile; fileRef = B751062CA5B820E737E8E58C /* WatchPulse.swift */; };
 		9957A355FE49192FAF813012 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AE33A5289CE8754F16749C78 /* PrivacyInfo.xcprivacy */; };
-		9A8C3B7558F3ED97DA2CBEE4 /* Gemma.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBDF7F9ABB803A0997A27669 /* Gemma.swift */; };
 		9AA23CC24A68F296964D174E /* ZoneViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE7D7969CE2B64AE6D0A514 /* ZoneViews.swift */; };
 		A2343CEEBB241D6F290FB48B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AE33A5289CE8754F16749C78 /* PrivacyInfo.xcprivacy */; };
 		A4097E82BF229FAC679359F6 /* Recap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B4613EBE296A6549372E044 /* Recap.swift */; };
@@ -83,7 +80,6 @@
 		0BD5F35B52B59B39B3EA06E4 /* Welcome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Welcome.swift; sourceTree = "<group>"; };
 		119C532BBEDE64B1AD60FE07 /* WatchTracking.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchTracking.swift; sourceTree = "<group>"; };
 		14F781576F07174BA5ABD714 /* CloudSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSummary.swift; sourceTree = "<group>"; };
-		1AC0C72F78A4199E1CF3DBB6 /* GemmaRuntime */ = {isa = PBXFileReference; lastKnownFileType = folder; name = GemmaRuntime; path = Packages/GemmaRuntime; sourceTree = SOURCE_ROOT; };
 		1DF0F49E524525C9024E5BF0 /* SummaryPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryPanel.swift; sourceTree = "<group>"; };
 		3426BCB026D86D59267AF406 /* Health.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Health.swift; sourceTree = "<group>"; };
 		3D724DBA236C0C7BE25FFE0A /* TimerHandoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerHandoff.swift; sourceTree = "<group>"; };
@@ -102,35 +98,14 @@
 		BD3383E6888B235F995AE776 /* SaunaWise.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SaunaWise.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D859F9D18EC319E35E8FB322 /* AuthSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthSession.swift; sourceTree = "<group>"; };
 		E8B5B472FBD9EEEE9F382354 /* SaunaWiseUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SaunaWiseUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		FBDF7F9ABB803A0997A27669 /* Gemma.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Gemma.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
-/* Begin PBXFrameworksBuildPhase section */
-		A85283A5500F036C53541C4A /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				14F58DCEDEC13B13572E1FAE /* GemmaRuntime in Frameworks */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-/* End PBXFrameworksBuildPhase section */
-
 /* Begin PBXGroup section */
-		17A8EA3739CDB93051440822 /* Packages */ = {
-			isa = PBXGroup;
-			children = (
-				1AC0C72F78A4199E1CF3DBB6 /* GemmaRuntime */,
-			);
-			path = Packages;
-			sourceTree = "<group>";
-		};
 		5C3D16E9DDE7DE0DB059CC73 = {
 			isa = PBXGroup;
 			children = (
 				94A3AFD16C9E602C475CD8D0 /* Apple */,
 				63EDBB7B534A91B31450F746 /* iOS */,
-				17A8EA3739CDB93051440822 /* Packages */,
 				AAC9768D6346AAF52AF318EA /* Products */,
 			);
 			sourceTree = "<group>";
@@ -150,7 +125,6 @@
 				B180F3FA53EE668342A66291 /* Assets.xcassets */,
 				D859F9D18EC319E35E8FB322 /* AuthSession.swift */,
 				14F781576F07174BA5ABD714 /* CloudSummary.swift */,
-				FBDF7F9ABB803A0997A27669 /* Gemma.swift */,
 				3426BCB026D86D59267AF406 /* Health.swift */,
 				AE33A5289CE8754F16749C78 /* PrivacyInfo.xcprivacy */,
 				8B4613EBE296A6549372E044 /* Recap.swift */,
@@ -206,7 +180,6 @@
 			buildPhases = (
 				02D59A570B5ED047C0F5363B /* Sources */,
 				EBC0E7425D9F81B0312F95F0 /* Resources */,
-				A85283A5500F036C53541C4A /* Frameworks */,
 				1DD66671E671DB5949E76841 /* Embed Watch Content */,
 				1C25188159D4C60764925B6C /* Embed Provider Configuration */,
 			);
@@ -217,7 +190,6 @@
 			);
 			name = SaunaWise;
 			packageProductDependencies = (
-				DEAD9F339C10D05366936C29 /* GemmaRuntime */,
 			);
 			productName = SaunaWise;
 			productReference = BD3383E6888B235F995AE776 /* SaunaWise.app */;
@@ -264,9 +236,6 @@
 			);
 			mainGroup = 5C3D16E9DDE7DE0DB059CC73;
 			minimizedProjectReferenceProxies = 1;
-			packageReferences = (
-				A5F9AA03E4497046B5568D26 /* XCLocalSwiftPackageReference "Packages/GemmaRuntime" */,
-			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = AAC9768D6346AAF52AF318EA /* Products */;
 			projectDirPath = "";
@@ -331,7 +300,6 @@
 			files = (
 				46944672FD32146B2AD3545C /* AuthSession.swift in Sources */,
 				710FB68B7ABC1CEF9E430406 /* CloudSummary.swift in Sources */,
-				70E6962A0F4B8F02D90C88D7 /* Gemma.swift in Sources */,
 				6EBE052720F9CCB9E74385DF /* Health.swift in Sources */,
 				A4097E82BF229FAC679359F6 /* Recap.swift in Sources */,
 				55343966F2A8A8E5C210AF72 /* SaunaWise.swift in Sources */,
@@ -362,7 +330,6 @@
 			files = (
 				4B4D6C71C87B848E5828E157 /* AuthSession.swift in Sources */,
 				8920494068D075031ADA0917 /* CloudSummary.swift in Sources */,
-				9A8C3B7558F3ED97DA2CBEE4 /* Gemma.swift in Sources */,
 				70ABD07961D6D6B754643B8A /* Health.swift in Sources */,
 				103E3357FDC9CD0867960A52 /* Recap.swift in Sources */,
 				3176E1AAF5F6D45332D97236 /* SaunaWise.swift in Sources */,
@@ -500,8 +467,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = "$(inherited) x86_64";
 				INFOPLIST_FILE = "SaunaWise-Info.plist";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Show your heart rate during sessions and in charts. For automatic recaps, SaunaWise sends session timing and selected heart rate and zone data to OpenAI. Insights can also show heart rate variability, cardio fitness and sleeping wrist temperature.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -520,8 +487,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = "$(inherited) x86_64";
 				INFOPLIST_FILE = "SaunaWise-Info.plist";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Show your heart rate during sessions and in charts. For automatic recaps, SaunaWise sends session timing and selected heart rate and zone data to OpenAI. Insights can also show heart rate variability, cardio fitness and sleeping wrist temperature.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -673,8 +640,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = "$(inherited) x86_64";
 				INFOPLIST_FILE = "SaunaWise-Info.plist";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Show your heart rate during sessions and in charts. For automatic recaps, SaunaWise sends session timing and selected heart rate and zone data to OpenAI. Insights can also show heart rate variability, cardio fitness and sleeping wrist temperature.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -792,20 +759,6 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
-
-/* Begin XCLocalSwiftPackageReference section */
-		A5F9AA03E4497046B5568D26 /* XCLocalSwiftPackageReference "Packages/GemmaRuntime" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = Packages/GemmaRuntime;
-		};
-/* End XCLocalSwiftPackageReference section */
-
-/* Begin XCSwiftPackageProductDependency section */
-		DEAD9F339C10D05366936C29 /* GemmaRuntime */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = GemmaRuntime;
-		};
-/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 674B08CDF02F279898BE2FD5 /* Project object */;
 }

@@ -22,7 +22,7 @@ func TestRejectInvalidFacts(t *testing.T) {
 		"array":            "[" + factsJSON + "]",
 		"second object":    factsJSON + "{}",
 		"trailing junk":    factsJSON + "x",
-		"513 bytes":        factsJSON + strings.Repeat(" ", 513-len(factsJSON)),
+		"over limit":       factsJSON + strings.Repeat(" ", maxRequestBytes+1-len(factsJSON)),
 		"notes":            `{"mode":"sauna","durationSeconds":60,"notes":"private"}`,
 		"prompt":           `{"mode":"sauna","durationSeconds":60,"prompt":"private"}`,
 		"duplicate mode":   `{"mode":"unknown","mode":"sauna","durationSeconds":60}`,
@@ -138,7 +138,10 @@ func TestHostedAuth(t *testing.T) {
 	r := hostedPost()
 	r.Header.Set("Origin", "https://other.invalid")
 	serve(t, h, r, 403)
-	for _, header := range []string{"", "Basic fixture", "Bearer " + strings.Repeat("x", 8192)} {
+	r = hostedPost()
+	r.Header.Add("Authorization", "Bearer other-fixture")
+	serve(t, h, r, 401)
+	for _, header := range []string{"", "Basic fixture", "Bearer ", "Bearer extra token", "Bearer " + strings.Repeat("x", 8192)} {
 		r := hostedPost()
 		r.Header.Set("Authorization", header)
 		serve(t, h, r, 401)

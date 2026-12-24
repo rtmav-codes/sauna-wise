@@ -1,7 +1,4 @@
 name: SaunaWise
-packages:
-  GemmaRuntime:
-    path: Packages/GemmaRuntime
 configs:
   Debug: debug
   Release: release
@@ -28,15 +25,13 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: codes.rtmav.SaunaWise
+        INFOPLIST_KEY_NSHealthShareUsageDescription: Show your heart rate during sessions and in charts. For automatic recaps, SaunaWise sends session timing and selected heart rate and zone data to OpenAI. Insights can also show heart rate variability, cardio fitness and sleeping wrist temperature.
         INFOPLIST_FILE: SaunaWise-Info.plist
         TARGETED_DEVICE_FAMILY: "1"
-        # The pinned CLiteRTLM framework ships only an arm64 simulator slice.
-        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "$(inherited) x86_64"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
     dependencies:
       - target: SaunaWiseWatch
-      - package: GemmaRuntime
     postBuildScripts:
       - name: Embed Provider Configuration
         script: 'sh "$SRCROOT/scripts/embed-provider-config.sh"'

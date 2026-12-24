@@ -8,14 +8,22 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
-	factsJSON = `{"mode":"steam room","durationSeconds":120,"previousAverageSeconds":119}`
-	recap     = "Your steam room session lasted 02:00, which was 00:01 longer than your previous average of 01:59."
-	textPart  = `{"type":"output_text","text":" ` + recap + ` "}`
-	authURL   = "https://auth.invalid/auth/v1/user"
-	modelURL  = "https://api.openai.com/v1/responses"
+	factsJSON   = `{"mode":"steam room","durationSeconds":120,"previousAverageSeconds":119}`
+	timingInput = "Your steam room session lasted 02:00. It was 00:01 longer than your previous average of 01:59."
+	recap       = `Session overview
+Your steam room session lasted 02:00, one second longer than your previous average of 01:59.
+
+Heart-rate response
+There are no heart-rate measurements in this recap, so a change in intensity cannot be inferred from the extra second.
+
+Recovery and next session
+Take a break and drink water. To compare your next session, keep the duration similar and check that your watch is recording.`
+	authURL  = "https://auth.invalid/auth/v1/user"
+	modelURL = "https://api.openai.com/v1/responses"
 )
 
 func completed(parts string) string {
@@ -30,6 +38,12 @@ type reply struct {
 	body   string
 }
 
+func outputText(text string) string {
+	data, _ := json.Marshal(" " + text + " ")
+	return `{"type":"output_text","text":` + string(data) + "}"
+}
+
+var textPart = outputText(recap)
 var generated = reply{modelURL, 200, completed(textPart)}
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -54,6 +68,11 @@ func checkJSON(t *testing.T, body io.Reader, want map[string]any) {
 // consume exactly one scripted reply in order, including on rejection paths.
 func serve(t *testing.T, h http.Handler, r *http.Request, want int, replies ...reply) http.Header {
 	t.Helper()
+	return serveWithInput(t, h, r, want, timingInput, recap, replies...)
+}
+
+func serveWithInput(t *testing.T, h http.Handler, r *http.Request, want int, input, summary string, replies ...reply) http.Header {
+	t.Helper()
 	h.(*service).client.Transport = roundTrip(func(out *http.Request) (*http.Response, error) {
 		if len(replies) == 0 || out.URL.String() != replies[0].url {
 			t.Fatalf("unexpected %s %s", out.Method, out.URL)
@@ -70,10 +89,13 @@ func serve(t *testing.T, h http.Handler, r *http.Request, want int, replies ...r
 			if out.Method != "POST" || !reflect.DeepEqual(out.Header, headers) {
 				t.Fatal("unexpected Responses request")
 			}
+			if deadline, ok := out.Context().Deadline(); !ok || time.Until(deadline) < 45*time.Second || time.Until(deadline) > time.Minute {
+				t.Fatal("missing or insufficient Responses deadline")
+			}
 			checkJSON(t, out.Body, map[string]any{
 				"model": "gpt-5.4-mini", "instructions": instruction, "store": false,
-				"max_output_tokens": float64(96), "reasoning": map[string]any{"effort": "none"},
-				"input": "Your steam room session lasted 02:00. It was 00:01 longer than your previous average of 01:59.",
+				"max_output_tokens": float64(2200), "reasoning": map[string]any{"effort": "none"},
+				"input": input,
 			})
 		}
 		if next.status == 0 {
@@ -97,7 +119,7 @@ func serve(t *testing.T, h http.Handler, r *http.Request, want int, replies ...r
 		if w.Header().Get("Content-Type") != "application/json" {
 			t.Fatal("expected JSON")
 		}
-		checkJSON(t, w.Body, map[string]any{"summary": recap, "model": "gpt-5.4-mini"})
+		checkJSON(t, w.Body, map[string]any{"summary": summary, "model": "gpt-5.4-mini"})
 	} else if w.Body.Len() != 0 {
 		t.Fatal("unexpected response body")
 	}
@@ -132,7 +154,7 @@ func TestGenerationFailures(t *testing.T) {
 		{"provider error", 429, generated.body, 502},
 		{"malformed", 200, "{", 502},
 		{"trailing", 200, generated.body + "{}", 502},
-		{"oversized", 200, generated.body + strings.Repeat(" ", 64<<10), 502},
+		{"oversized", 200, generated.body + strings.Repeat(" ", 128<<10), 502},
 		{"incomplete", 200, strings.Replace(generated.body, "completed", "incomplete", 1), 502},
 		{"wrong role", 200, strings.Replace(generated.body, "assistant", "user", 1), 422},
 		{"partial message", 200, strings.Replace(generated.body, `"status":"completed","content"`, `"status":"incomplete","content"`, 1), 422},
@@ -143,9 +165,17 @@ func TestGenerationFailures(t *testing.T) {
 		{"blank", 200, completed(blank), 422},
 		{"leading blank", 200, completed(blank + "," + textPart), 422},
 		{"missing mode", 200, completed(strings.Replace(textPart, "steam room ", "", 1)), 422},
-		{"reversed", 200, completed(strings.NewReplacer("02:00", "01:59", "01:59", "02:00").Replace(textPart)), 422},
-		{"wrong comparison", 200, completed(strings.Replace(textPart, "longer", "shorter", 1)), 422},
-		{"advice", 200, completed(strings.Replace(textPart, ".", " for better health.", 1)), 422},
+		{"wrong time", 200, completed(strings.Replace(textPart, "02:00", "02:01", 1)), 422},
+		{"partial time", 200, completed(strings.Replace(textPart, "02:00", "102:00", 1)), 422},
+		{"nested time", 200, completed(strings.Replace(textPart, "02:00", "00:02:00", 1)), 422},
+		{"partial mode", 200, completed(strings.Replace(textPart, "steam room", "steam rooms", 1)), 422},
+		{"sentence only", 200, completed(outputText(timingInput)), 422},
+		{"unstructured", 200, completed(outputText(strings.ReplaceAll(recap, "\n", " "))), 422},
+		{"over byte limit", 200, completed(outputText(recap + strings.Repeat("é", 6000))), 422},
+		{"markup", 200, completed(outputText(recap + "<script>")), 422},
+		{"URL", 200, completed(outputText(recap + " HTTPS://example.invalid")), 422},
+		{"control", 200, completed(outputText(recap + "\x00")), 422},
+		{"bidi", 200, completed(outputText(recap + "\u202e")), 422},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			serve(t, Local("fixture"), post(factsJSON), tc.want, reply{modelURL, tc.code, tc.body})

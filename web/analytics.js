@@ -17,77 +17,89 @@ export function analytics(item,log){
   return {stages,mean,facts,count:prior.length+1}
 }
 
-const instructions='Combine the two facts into one short English sentence addressed to the user as “you”. Keep the mode name, all mm:ss times in order and the comparison as written. Return just the sentence without adding advice or health claims.'
-
-export function localSummaryServer(){
+function localSummaryServer(){
   return ['http://127.0.0.1:4317','http://localhost:4317'].includes(location.origin)
 }
 
-// Send only whole seconds and a known mode. Never forward an account token
-// across origins, including to the development listener.
-export async function openAIRecap(item,{mean},{client,userId,signal}){
-  const local=localSummaryServer()
-  const mode=modes[item.mode]?.toLowerCase()
-  const headers={'Content-Type':'application/json'}
-  if(!mode||![item.ms,...(mean===null?[]:[mean])].every(x=>Number.isFinite(x)&&x>=0&&x<=86400000)){
-    throw new Error('Invalid timing')
-  }
-  if(!local){
-    if(location.protocol!=='https:'||!userId||!client)throw new Error('Sign-in required')
-    const {data:{session}}=await client.auth.getSession()
-    if(!session?.access_token||session.user.id!==userId)throw Object.assign(new Error(),{status:401})
-    headers.Authorization='Bearer '+session.access_token
-  }
-  const result=await fetch(local?'http://127.0.0.1:8787/api/summary':'/api/summary',{
-    method:'POST',credentials:'omit',redirect:'error',cache:'no-store',headers,
-    signal:AbortSignal.any([signal,AbortSignal.timeout(16000)]),
-    body:JSON.stringify({mode,durationSeconds:Math.floor(item.ms/1000),
-      previousAverageSeconds:mean===null?null:Math.floor(mean/1000)})
-  })
-  if(!result.ok)throw Object.assign(new Error(),{status:result.status})
-  const {summary}=await result.json()
-  const input=`Your ${mode} session lasted ${clock(item.ms)}. It ${comparison(item.ms,mean)}`
-  const text=checkedSummary(summary,mode,input)
-  if(!text)throw new Error('Invalid recap')
-  return text
-}
-
-// Allow the model to join the facts, but keep new claims and changed times out of the recap.
-function checkedSummary(raw,mode,input){
+// Match the Go validator and recheck locally cached text before display.
+const unsafe=/[<>\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069]|https?:|www\.|javascript:|data:/i
+export function checkedSummary(raw,{mode,durationSeconds}){
   if(typeof raw!=='string')return
   const text=raw.trim()
-  if(text.length>200||!/^[a-z][a-z0-9 ,:]*\.?$/i.test(text))return
-  const lower=text.toLowerCase()
-  // Reversing the subject and the average can change the meaning even with identical times.
-  const timing=s=>(s.match(/[0-9:]+|\b(?:longer|shorter|average)\b/g)??[]).join(' ')
-  const words=s=>s.toLowerCase().match(/[a-z]+/g)
-  const allowed=new Set(words(input+' a an the and as at for with in which you completed lasting marking making'))
-  const comparisonWord=input.match(/\b(first|matched|longer|shorter)\b/)[0]
-  const output=words(lower)
-  if(lower.includes(mode)&&timing(lower)===timing(input)&&output.includes(comparisonWord)&&
-     output.every(word=>allowed.has(word)))return text
+  const size=new TextEncoder().encode(text).length
+  if(size<160||size>12000||unsafe.test(text)||text.split('\n').filter(line=>line.trim()).length<3)return
+  const time=clock(durationSeconds*1000)
+  if(new RegExp('\\b'+mode+'\\b','i').test(text)&&new RegExp('(^|[^\\w:])'+time+'($|[^\\w:])').test(text))return text
 }
 
-export async function summarize(item,stats){
+function failure(status){
+  return Object.assign(new Error(status===422?'Invalid recap':'Summary unavailable'),{status})
+}
+
+async function readSummary(response,facts){
+  // Bound the decoded body even when Content-Length is absent or compressed.
+  if(!response.body)throw failure(422)
+  const reader=response.body.getReader()
+  const decoder=new TextDecoder('utf-8',{fatal:true})
+  let bytes=0,raw=''
   try{
-    const mean=stats?.mean
-    if(!Number.isFinite(item.ms)||item.ms<0||(mean!==null&&(!Number.isFinite(mean)||mean<0)))return
-    const api=globalThis.window?.LanguageModel
-    if(!api?.availability||!api.create)return
-    const english=[{type:'text',languages:['en']}]
-    const options={expectedInputs:english,expectedOutputs:english}
-    // Creating a session in a downloadable or downloading state can start a model download.
-    if(await api.availability(options)!=='available')return
-    const mode=modes[item.mode].toLowerCase()
-    const input=`Your ${mode} session lasted ${clock(item.ms)}. It ${comparison(item.ms,mean)}`
-    const signal=AbortSignal.timeout(15000)
-    const model=await api.create({...options,signal})
-    try{
-      const raw=await model.prompt(instructions+'\n'+input,{signal})
-      if(!signal.aborted)return checkedSummary(raw,mode,input)
-    }finally{model.destroy()}
+    while(true){
+      const {done,value}=await reader.read()
+      if(done)break
+      bytes+=value.byteLength
+      if(bytes>65536)throw failure(422)
+      raw+=decoder.decode(value,{stream:true})
+    }
+    const text=checkedSummary(JSON.parse(raw+decoder.decode())?.summary,facts)
+    if(text)return text
   }catch{
-    // Availability, session creation and generation can all fail. Keep the calculated facts.
-    return undefined
+    await reader.cancel().catch(()=>{})
   }
+  throw failure(422)
+}
+
+const pending=new Map()
+
+// The journal identifies workouts by (account, date). Keep both out of the
+// request and cache only verified text, separately from journal sync.
+export async function openAIRecap(item,{mean},{client,userId}){
+  const local=localSummaryServer()
+  if(!Number.isInteger(item.mode)||!modes[item.mode]||
+    ![item.ms,...(mean===null?[]:[mean])].every(x=>Number.isFinite(x)&&x>=0&&x<=86400000)){
+    throw new Error('Invalid timing')
+  }
+  const headers={'Content-Type':'application/json'}
+  if(!local){
+    if(location.protocol!=='https:'||!userId||!client)throw failure(401)
+    const {data:{session},error}=await client.auth.getSession()
+    if(error||!session?.access_token||session.user?.id!==userId||session.user.is_anonymous)throw failure(401)
+    headers.Authorization='Bearer '+session.access_token
+  }
+  const facts={mode:modes[item.mode].toLowerCase(),durationSeconds:Math.floor(item.ms/1000),
+    previousAverageSeconds:mean===null?null:Math.floor(mean/1000)}
+  const generate=async()=>{
+    const response=await fetch(local?'http://127.0.0.1:8787/api/summary':'/api/summary',{
+      method:'POST',credentials:'omit',redirect:'error',cache:'no-store',headers,
+      signal:AbortSignal.timeout(75000),body:JSON.stringify(facts)
+    })
+    if(response.status!==200)throw failure(response.status)
+    return readSummary(response,facts)
+  }
+  if(!Number.isSafeInteger(item.date))return generate()
+  const identity=new TextEncoder().encode(JSON.stringify([userId,item.date,facts]))
+  const digest=await crypto.subtle.digest('SHA-256',identity)
+  const key='saunawise.summary.v1.'+Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('')
+  try{
+    const cached=checkedSummary(localStorage.getItem(key),facts)
+    if(cached)return cached
+  }catch{/* Browser storage may be disabled. */}
+  if(!pending.has(key)){
+    // Let a started request finish even if its recap closes and reopens.
+    const request=generate().then(text=>{
+      try{localStorage.setItem(key,text)}catch{/* A full cache must not hide a successful summary. */}
+      return text
+    }).finally(()=>pending.delete(key))
+    pending.set(key,request)
+  }
+  return pending.get(key)
 }

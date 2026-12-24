@@ -1,58 +1,56 @@
 # Session summaries
 
-A saved workout immediately shows a local comparison with earlier sessions of the same type. Both clocks use whole seconds. A first session has no previous average. Closing the recap, skipping model setup or losing the network never blocks saving.
+Saving finishes before analysis starts. The recap immediately compares the displayed duration with earlier sessions of the same mode, using whole seconds. You can close it while the summary is being prepared. If the service is unavailable the session, timing comparison and available chart remain usable.
 
-## Choose a summary
+## Automatic recaps
 
-| Where | Automatic | Optional |
-| --- | --- | --- |
-| iPhone | Try installed Gemma, then [Apple Foundation Models](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel) on an eligible iOS 26+ device if Gemma is absent or produces no verified result. If both fail, the recap shows calculated facts and a retry option. | Import or remove Gemma in the recap. With a configured server, choose OpenAI once per request. |
-| Web | Use the [Chrome Prompt API](https://developer.chrome.com/docs/ai/prompt-api) only if the English model is already available. Otherwise keep the calculated result. | Local development or a signed-in hosted user can request OpenAI. |
-| Watch | Calculated comparison and available readings. | On the paired iPhone, sign in and tap the completed Watch session in **Home** or **Insights → History**. This opens the same recap and AI options as an iPhone recording. |
+| Client | What happens |
+| --- | --- |
+| iPhone | Saving a session, receiving a Watch completion or opening a history row loads the available pulse data. The active dashboard requests an OpenAI summary after the Health query finishes. A Watch delivery received before sign-in is processed when a profile claims it. |
+| Web | Saving or reopening a session requests a timing-based OpenAI recap. The browser does not save manual pulse readings. |
+| Watch | Shows timing comparisons and available readings. Open the transferred row in iPhone Home or Insights → History for the chart and OpenAI analysis. |
 
-**Local Gemma** is optional. Open a saved recap → **On-device Gemma** → **Import from Files**. See [model access and practical limits](GEMMA.md) for the exact gated 304 MB file and the runtime. The importer checks size and SHA-256 on the staged copy before moving it to the app’s private Application Support folder. It marks the directory for exclusion from backups. Model weights are shared across local profiles, with a new conversation per request. **Remove model** deletes the imported copy. The original download remains in Files. An invalid or unavailable generation leaves the comparison visible.
+The regular iPhone app checks whether HealthKit needs authorization and requests Heart Rate access automatically. An empty result can mean missing samples, pending synchronization or restricted access. TimerOnly builds and manually logged sessions have no HealthKit interval to analyze. The service can summarize timing alone.
 
-**OpenAI** runs only after **Summarize with OpenAI → Send timing and summarize**. There is no automatic switch to cloud processing. The clients send the mode, duration in seconds and previous average in seconds if present. No notes, temperature, date, pulse, zones, photos, name or profile are included in the generation request. The backend derives the comparison and forwards a fixed prompt to [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini) using the [Responses API](https://developers.openai.com/api/docs/quickstart) with `store: false`. Hosted requests also use an account token for Supabase authentication. That token never goes to OpenAI. Review [OpenAI data controls](https://developers.openai.com/api/docs/guides/your-data) for retention of abuse monitoring logs.
+The iPhone uses active timer intervals to match Apple Health samples, including measurements synchronized from Watch. The chart shows individual measurements from one source, subtracts pauses from elapsed time and marks low, average and peak BPM. A solitary reading appears as a point. A pause or a gap over 15 seconds breaks the line. Each shorter continuous span contributes half its duration to each endpoint’s zone. Percentages use estimated covered seconds, with uncovered time left unassigned. See [zone settings and sampling](../WEARABLES.md).
 
-All model paths check the mode, displayed times, comparison and vocabulary before showing a source label. Conservative checks may reject valid paraphrases and cannot verify every possible meaning. Generated sentences stay in the recap view. They are not journal entries, health recommendations or shared posts.
+The service asks for separate sections on timing, heart-rate progression, zones and load, cool-down, and recovery and next-session choices. Sparse data limits what can be inferred. A first recorded value may be well after entry. This coaching cannot establish hydration, safety or a medical diagnosis.
 
-## Try the local Go backend
+## Request and privacy
 
-Use Go 1.23 or later. Start the server separately from Vite. Use **one** of these options from the repository root.
+The [Go service](../summary) accepts POST requests to `/api/summary` with a JSON body of at most 8 KiB. It rejects unknown or duplicate fields and validates the type, range and consistency of supplied numbers. Existing timing-only requests still work.
 
-- With `OPENAI_API_KEY` supplied to the Go process, run `go run ./cmd/saunawise`.
-- With an existing private environment file outside the repository, run `go run ./cmd/saunawise -env-file /absolute/path/to/private/.env`. Only the named assignment is read. The file is never sourced or copied. Keep its contents out of terminals, client settings, git and build logs.
+| Fields | Meaning |
+| --- | --- |
+| `mode`, `durationSeconds`, optional `previousAverageSeconds` | Sauna, steam room, ice bath or contrast in lowercase. Whole seconds from 0 through 86,400. The previous average can also be null. |
+| Optional `heartRate` object | Contains `sampleCount` (1–100,000), `entryBPM`, `lowBPM`, `averageBPM`, `peakBPM`, `endBPM` (20–250), and `series` of up to 48 `[elapsedSeconds, bpm]` pairs in time order. |
+| `zoneCutoffs`, `zoneSeconds` | Optional paired arrays of up to nine increasing boundaries and one whole-second estimate per zone. Cutoffs use the local age and weight estimate or a manual override. |
+| `recoveryBPM`, `recoverySeconds` | Optional same-source reading closest to one minute after finish, within 1–180 seconds. Requires a fresh final reading. |
+| `recentCount`, `recentAverageBPM`, `recentPeakBPM` | Optional count, mean of averages and mean of peaks for up to five earlier same-mode sessions with usable samples. |
 
-The development server accepts direct connections on `127.0.0.1:8787` only. Keep this listener local. It has no account requirement. Never expose it as a public proxy. Stop it with Control-C after testing.
+No notes, temperatures, photos, names, dates, age, weight, device details or account or session IDs enter the summary body. Hosted clients send a Supabase access token in the Authorization header. The service verifies it against Supabase and rejects anonymous sessions. It sends only its own fixed instructions and formatted facts to OpenAI using the Responses API with `store: false`. Review [OpenAI data controls](https://developers.openai.com/api/docs/guides/your-data) when evaluating retention.
 
-1. **Web** — In another terminal run `pnpm dev`. Open [the local app](http://127.0.0.1:4317/) in Chrome. Use guest mode, log a synthetic seven-minute sauna workout and open the OpenAI option. Verify the time shown before and after requesting a summary.
-2. **iPhone Simulator** — Run `SaunaWiseTimer` with the default simulator configuration. It calls the same listener on the Mac. Sign in and open the recap of a manual workout. The dedicated UI test can use the synthetic guest dashboard.
-3. **Physical phone** — Use the hosted HTTPS endpoint below. Loopback on a phone points to the phone itself.
+The response contains `summary` and `model`. The service and clients check for 160–12,000 UTF-8 bytes of plain text, at least three nonempty lines, the correct mode and clock, and the average and peak BPM when supplied. They reject markup delimiters, URL markers and unsafe control characters. These checks cannot verify every statement. Generated text stays separate from the journal and shared posts.
 
-Each explicit live request can incur API charges. The service rejects arbitrary prompts, unknown modes, duplicate fields and timings above 24 hours. It accepts at most six requests per user and 30 total per minute per running process.
+Successful summaries are cached per account and workout using a SHA-256 hash of the numeric inputs and mode with the local session identity. The iPhone stores text in protected Application Support files excluded from backup. Web uses browser storage. Concurrent requests share the same work. Reopening or relaunching with the same inputs uses cached text. New measurements, late Watch sync, changed cutoffs or an updated comparison can produce a new request. Each new generation may incur API charges.
 
 ## Hosted web and physical iPhone
 
-1. Configure [Supabase sign-in](SIGN_IN.md) first. Deploy the repo from the root with its Vite project and [Go function](../api/summary.go) at `/api/summary`. See [Vercel's Go function documentation](https://vercel.com/docs/functions/runtimes/go#file-based-go-functions).
-2. Set `OPENAI_API_KEY` as a protected **server-only** secret in the intended deployment environment, then redeploy. Never prefix it with `VITE_` or put it in Xcode, a package resource, source control or an app configuration file. The server uses `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` from the web sign-in setup when both server overrides are absent. To override, supply both `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` for the same project. Incomplete overrides disable the service.
-3. Configure the [two public iPhone settings](SIGN_IN.md#supply-the-two-public-values). Physical iPhones using the documented SaunaWise project default to `https://sauna-wise.vercel.app/api/summary`, including standalone launches. For another project, set `SAUNAWISE_SUMMARY_ORIGIN` in an unshared Xcode Run scheme to its trusted HTTPS deployment origin without a path or credentials.
-4. Sign in to the same project on web and iPhone. Verify that an explicit summary returns **AI summary · OpenAI**. The hosted Go function validates the access token against Supabase’s user endpoint and rejects anonymous users. The iPhone restores the session from Keychain and refreshes it automatically. Only hosted requests receive the access token. Try an unauthenticated request and a disabled server and verify that calculated recaps still work.
+1. Configure [Supabase sign-in](SIGN_IN.md) and the [Go function](../api/summary.go). Store `OPENAI_API_KEY` only in the protected Vercel server environment. Never prefix it with `VITE_` or include it in Xcode, client settings, logs or source control.
+2. The function reads `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` when both server overrides are absent. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` together to override the pair. Incomplete overrides disable the service.
+3. Configure the [public iPhone sign-in values](SIGN_IN.md#supply-the-two-public-values). With the SaunaWise Supabase project, the app and simulator default to `https://sauna-wise.vercel.app/api/summary`. Web uses the same-origin path. For a different project use `SAUNAWISE_SUMMARY_ORIGIN` in an unshared Xcode Run scheme with that project’s trusted HTTPS origin.
+4. Check a synthetic session from an authenticated account. Verify **AI summary · OpenAI**, close the recap and reopen it. A 401 means sign-in is required, 422 indicates rejected output, 429 indicates a quota limit and 503 indicates missing configuration.
 
-To check deployment readiness without sending credentials, POST `{"mode":"sauna","durationSeconds":420}` as JSON to `/api/summary`. HTTP 503 indicates missing or invalid server configuration. HTTP 401 indicates that the service requires a login. Only a signed-in request returning a verified summary confirms generation.
+The provider budget is 2,200 output tokens. The handler has a 60-second deadline, Vercel allows 70 seconds and clients allow 75 seconds. The process limits generation to six requests per user and 30 total per minute. Public deployment needs shared quotas across instances.
 
-Keep public registration restricted during personal testing. For public distribution, enforce durable account quotas, billing entitlements and spending limits outside the per-process limiter. Multiple serverless instances do not share in-memory counters.
+## Local verification
 
-## Verification
-
-| Command | What it checks |
+| Command | Checks |
 | --- | --- |
-| `pnpm test` and `pnpm test:ai` | Browser calculations, rejected output, source labels, timing payload, account and origin controls, and local model availability. |
-| `pnpm test:swift ai` | Watch completion through a signed-in journal and reopened recap, model fallback, synthetic model file validation, timing, consent request payload, account handling, cancellation and invalid output. |
-| `pnpm test:swift ai --live` | Also probes an available Apple model on the Mac. This does not test Gemma or iPhone inference. |
-| `pnpm test:iphone` | Creates a fresh iPhone 16 Pro simulator, saves a synthetic zone cutoff, logs a session and opens the recap options. Removes that simulator on exit. |
-| `pnpm test:iphone --live` | With the local Go backend running, also sends one synthetic session to OpenAI and checks the label in the iPhone recap. The key stays on the server. |
-| `go test ./...` | Local file selection, Go request validation, auth, limits, upstream and response checks with fake transports. No live API access. |
-| `pnpm test:summary` | Requires `pnpm dev` in guest configuration. Simulates a failed server, retry and success. |
-| `pnpm test:summary --live` | Requires both local servers. Sends one synthetic session through Chrome and Go to OpenAI. |
+| `npm test` | Web request construction, authentication, validation and caching. |
+| `npm run test:ai` and `npm run test:summary` | Chrome fixtures for automatic summaries, full sections, failed responses, retry and reload. |
+| `sh scripts/test-swift.sh` | Watch import, interval matching, sparse chart data, zones, Bearer handling, redirects, summary validation and cache behavior. |
+| `go test ./...` | Server-side input, authentication, quotas, generated prompt and upstream response checks using test transports. |
+| `pnpm test:iphone` | TimerOnly UI checks in a disposable simulator, including missing readings and a disabled service. |
 
-Chrome and the iPhone simulator each displayed a live OpenAI recap for a synthetic session through the local Go backend. The iOS Gemma runtime linked in device and simulator builds. The exact Gemma checkpoint still requires user acceptance, import and a device trial. Do not infer iPhone latency or available memory from a successful build.
+For an optional live test with synthetic data, start `go run ./cmd/saunawise` with a server-only key in that process, or use `-env-file /absolute/path/to/private/.env`. Never expose this development listener. Local web development at port 4317 and a simulator explicitly configured with `SAUNAWISE_SUMMARY_ORIGIN=http://127.0.0.1:8787` use loopback without a Supabase token. The `pnpm test:summary --live` and `pnpm test:iphone --live` commands each send one synthetic session through that listener.

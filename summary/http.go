@@ -15,6 +15,8 @@ import (
 
 const LocalAddr = "127.0.0.1:8787"
 const Path = "/api/summary"
+const maxRequestBytes = 8 << 10
+const HandlerTimeout = 60 * time.Second
 
 type service struct {
 	key, project, publishable string
@@ -28,7 +30,7 @@ type service struct {
 
 func newService(key string) *service {
 	return &service{key: strings.TrimSpace(key), client: &http.Client{
-		Timeout:       12 * time.Second,
+		Timeout:       HandlerTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 }
@@ -76,7 +78,8 @@ func (s *service) user(ctx context.Context, r *http.Request) string {
 		return "development"
 	}
 	bearer := r.Header.Get("Authorization")
-	if !strings.HasPrefix(bearer, "Bearer ") || len(bearer) > 8192 {
+	if len(r.Header.Values("Authorization")) != 1 || !strings.HasPrefix(bearer, "Bearer ") || len(bearer) > 8192 ||
+		len(bearer) == len("Bearer ") || strings.ContainsAny(bearer[len("Bearer "):], " \t\r\n,") {
 		return ""
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.project+"/auth/v1/user", nil)
@@ -154,14 +157,16 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(415)
 		return
 	}
-	facts, err := parse(http.MaxBytesReader(w, r.Body, 512))
+	facts, err := parse(http.MaxBytesReader(w, r.Body, maxRequestBytes))
 	if err != nil {
 		w.WriteHeader(400)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 14*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), HandlerTimeout)
 	defer cancel()
-	id := s.user(ctx, r)
+	authCtx, cancelAuth := context.WithTimeout(ctx, 8*time.Second)
+	id := s.user(authCtx, r)
+	cancelAuth()
 	if id == "" {
 		w.WriteHeader(401)
 		return
