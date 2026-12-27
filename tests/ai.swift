@@ -46,7 +46,56 @@ import Foundation
         return RecapAnalysis(record: saved[0], history: saved, format: clock)
     }
 
+    static func checkIcons(_ sections: [SummarySection]) {
+        let symbols = sections.map(\.symbol)
+        precondition(!symbols.isEmpty && symbols.allSatisfy { !$0.isEmpty })
+        precondition(Set(symbols).count == sections.count)
+    }
+
+    static func checkSectionIcons() {
+        let mixed = """
+        A few opening words.
+        ## Overview
+        This **stays** in the **paragraph**.
+        ### Heart Rate & Zones
+        **Zones**
+        - **Two** zones
+        **Recovery & Strain:**
+        Body.
+        **Cooldown**:
+        More here.
+        Observations:
+        **One** and **two**
+        ###### Something else ###
+        Done.
+        """
+        let sections = SummarySection.parse(mixed)
+        precondition(sections.map { String($0.title.characters) } == [
+            "Overview", "Overview", "Heart Rate & Zones", "Zones", "Recovery & Strain", "Cooldown",
+            "Observations", "Something else"
+        ])
+        precondition(sections.map(\.topic) == [.overview, .overview, .heart, .zones, .recovery, .recovery, .other, .other])
+        precondition(sections[0].text == "A few opening words." && sections[3].blocks.first?.isBullet == true)
+        precondition(sections[6].text == "**One** and **two**")
+        checkIcons(sections)
+        precondition(sections.map(\.symbol) == [
+            "sparkles", "text.alignleft", "heart.fill", "chart.bar.fill", "arrow.down.heart.fill",
+            "lightbulb.fill", "chart.line.uptrend.xyaxis", "clock.fill"
+        ])
+
+        let bold = SummarySection.parse("Opening words\n**Breathing**\nCalm.\n**Readiness:**\nReady.")
+        precondition(bold.map(\.topic) == [.overview, .respiratory, .comfort])
+        checkIcons(bold)
+
+        // Cross both the fallback pool and the last numbered SF Symbol.
+        let many = SummarySection.parse(String(repeating: "## Notes\nDetail.\n", count: 51) + "# Overview\nEnd.")
+        precondition(many.count == 52 && many.first?.symbol == "text.alignleft" && many.last?.symbol == "sparkles")
+        precondition(many[49].symbol == "50.circle" && many[50].symbol == "51")
+        checkIcons(many)
+    }
+
     static func checkMarkdown(_ request: SummaryRequest) {
+        checkSectionIcons()
         let markdown = """
         ## Overview
         Your **ice bath** lasted **02:10**.
@@ -83,17 +132,24 @@ import Foundation
         precondition(SummarySection.parse(" \n\n ").isEmpty)
         let fallback = SummarySection.parse("One unheaded paragraph.\n\nA second.")
         precondition(fallback.count == 1 && fallback[0].topic == .overview && fallback[0].blocks.count == 2)
+        precondition(fallback[0].symbol == "sparkles" && String(fallback[0].title.characters) == "Overview")
         let labels = SummarySection.parse("Summary:\r\nTiming only.\r\nVenue:\r\nSteam room.\n\nRecovery (HRR)\nNo readings.")
         precondition(labels.compactMap(\.heading) == ["Summary", "Venue", "Recovery (HRR)"])
+        checkIcons(labels)
         let titles = SummarySection.parse("## **Overview**:\nSome notes.\n# Heart Rate & **Zones** #\nReadings.")
         precondition(titles.map { String($0.title.characters) } == ["Overview", "Heart Rate & Zones"])
         let topics: [(String, SummaryTopic, String)] = [
-            ("Summary", .overview, "sparkles"), ("Heart-rate response", .heart, "heart.fill"),
+            ("Overview", .overview, "sparkles"), ("Summary", .overview, "sparkles"),
+            ("Heart Rate & Zones", .heart, "heart.fill"), ("Heart-rate response", .heart, "heart.fill"),
+            ("Zones", .zones, "chart.bar.fill"), ("Recovery & Strain", .recovery, "arrow.down.heart.fill"),
             ("Heart rate recovery (HRR)", .recovery, "arrow.down.heart.fill"),
-            ("Thermal strain & venue", .thermal, "flame.fill"),
-            ("Hydration & Next Session", .hydration, "drop.fill"),
-            ("Electrolytes", .hydration, "drop.fill"),
-            ("Hypertrophy guardrails", .hypertrophy, "figure.strengthtraining.traditional"),
+            ("Thermal Strain", .thermal, "flame.fill"), ("Thermal strain & venue", .thermal, "flame.fill"),
+            ("Venue", .venue, "mappin.circle.fill"), ("Environmental strain", .venue, "mappin.circle.fill"),
+            ("Hydration & Electrolytes", .hydration, "drop.fill"), ("Hydration & Next Session", .hydration, "drop.fill"),
+            ("Electrolytes", .hydration, "drop.fill"), ("Contrast rounds", .contrast, "arrow.triangle.2.circlepath"),
+            ("Respiratory rate", .respiratory, "lungs.fill"), ("Breathing", .respiratory, "lungs.fill"),
+            ("Hypertrophy Guardrails", .hypertrophy, "figure.strengthtraining.traditional"),
+            ("Thermal comfort", .comfort, "face.smiling"), ("Readiness", .comfort, "face.smiling"),
             ("Next Session", .next, "arrow.right.circle.fill"), ("Takeaways", .next, "arrow.right.circle.fill"),
             ("Notes", .other, "text.alignleft")
         ]
@@ -101,6 +157,9 @@ import Foundation
             let topic = SummaryTopic(heading: heading)
             precondition(topic == expected && topic.symbol == symbol)
         }
+        let allTopics = SummarySection.parse(topics.map { "## \($0.0)\nDetail." }.joined(separator: "\n"))
+        precondition(allTopics.count == topics.count)
+        checkIcons(allTopics)
         for unsafe in ["[tap](custom:action)", "[tap][ref]", "<img src=x>", "java**script**:x",
                        "&lt;script&gt;", "OpenAI", "GEMMA", "Open**AI**", "ge*mm*a", "core **temperature**"] {
             precondition(request.validated(markdown + " " + unsafe) == nil)
@@ -140,7 +199,8 @@ import Foundation
         """
         let sections = SummarySection.parse(response)
         precondition(sections.count == 5 && sections[1].text.contains("\nThere were"))
-        precondition(sections.map(\.topic) == [.overview, .heart, .heart, .recovery, .recovery])
+        precondition(sections.map(\.topic) == [.overview, .heart, .zones, .recovery, .recovery])
+        checkIcons(sections)
         precondition(sections.last?.heading == "Recovery and next session")
         let rebuilt = sections.map { [$0.heading, $0.text].compactMap { $0 }.joined(separator: "\n") }
             .joined(separator: "\n\n")

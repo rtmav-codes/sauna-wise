@@ -612,7 +612,9 @@ private struct ExposureCards: View {
             VStack(alignment: .leading, spacing: 6) { detail() }
                 .font(.footnote).foregroundStyle(.secondary)
         }
-        .swCard().privacySensitive().swCardRow()
+        .swCard().privacySensitive()
+        .padding(.vertical, 6)
+        .swCardRow()
     }
 }
 

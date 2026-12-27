@@ -124,21 +124,75 @@ test('manual average comparison uses only earlier logged averages for the same a
   assert.equal(root.children.length,0)
 })
 
+function checkIcons(root,headings) {
+  assert.deepEqual(root.all('h2').map(node=>node.textContent),headings)
+  const paths = root.children.map(section=>{
+    const title = section.children[0]
+    assert.equal(title.tag,'h2')
+    assert.equal(title.all('svg').length,1)
+    const badge = title.children[0]
+    assert.equal(badge.attrs.get('aria-hidden'),'true')
+    const path = badge.all('path')[0].attrs.get('d')
+    assert.match(path,/^M\d/)
+    return path
+  })
+  assert.equal(new Set(paths).size,headings.length)
+  return paths
+}
+
 test('summary topics choose distinct SVGs for new and cached section titles', t=>{
   const el = documentFixture(t), root = el('div')
   const topics = {
-    overview:['Overview','Session summary'],heart:['Heart Rate & Zones','Heart-rate response','Zones and load'],
-    recovery:['Recovery & Strain','Heart rate recovery','HRR','Cool-down'],thermal:['Thermal Strain','Venue'],
-    hydration:['Hydration & Next Session','Electrolytes'],hypertrophy:['Hypertrophy','Guardrails'],
+    overview:['Overview','Session summary'],heart:['Heart Rate & Zones','Heart-rate response'],zones:['Zones','Zone 2'],
+    recovery:['Recovery & Strain','Heart rate recovery','HRR','Cool-down'],
+    thermal:['Thermal Strain','Thermal Exposure','Thermal strain & venue'],venue:['Venue','Environment','Environmental strain'],
+    hydration:['Hydration & Electrolytes','Hydration & Next Session','Fluid & electrolytes'],
+    contrast:['Contrast','Rounds'],respiratory:['Respiratory rate','Breathing'],
+    hypertrophy:['Hypertrophy Guardrails','Guardrails'],comfort:['Thermal comfort','Readiness'],
     next:['Next Session','Takeaways'],default:['Other observations']
   }
   for (const [topic,headings] of Object.entries(topics)) {
     for (const heading of headings) assert.equal(summaryTopic(heading),topic)
   }
-  renderSummary(root,Object.values(topics).map(([heading])=>'## '+heading+'\nDetails.').join('\n'))
+  const headings = Object.values(topics).map(([heading])=>heading)
+  renderSummary(root,headings.map(heading=>'## '+heading+'\nDetails.').join('\n'))
   assert.deepEqual(root.children.map(node=>node.className),Object.keys(topics).map(topic=>'topic-'+topic))
-  const paths = root.all('path').map(path=>path.attrs.get('d'))
-  assert.equal(new Set(paths).size,Object.keys(topics).length)
+  checkIcons(root,headings)
+})
+
+test('lead text, repeated topics, bold titles and unknown headings each get one unique badge', t=>{
+  const root = documentFixture(t)('div')
+  renderSummary(root,`A few opening words.
+## Overview
+This **stays** in the **paragraph**.
+### Heart Rate & **Zones**
+**Zones**
+- **Two** zones
+**Recovery & Strain:**
+Body.
+**Cooldown**:
+More here.
+Observations:
+**One** and **two**
+###### Something else ###
+Done.`)
+  const paths = checkIcons(root,['Overview','Overview','Heart Rate & Zones','Zones','Recovery & Strain',
+    'Cooldown','Observations','Something else'])
+  assert.deepEqual(root.children.map(node=>node.className),['topic-overview','topic-overview','topic-heart',
+    'topic-zones','topic-recovery','topic-recovery','topic-default','topic-default'])
+  assert.equal(root.children[0].all('p')[0].textContent,'A few opening words.')
+  assert.equal(root.children[3].all('li')[0].textContent,'Two zones')
+  assert.equal(root.children[6].all('p')[0].textContent,'One and two')
+  assert.deepEqual(root.all('strong').map(node=>node.textContent),['stays','paragraph','Zones','Two','One','two'])
+
+  // Even past the fallback pool, reserve preferred icons for later headings and reset for each render.
+  renderSummary(root,'## Notes\nDetail.\n'.repeat(51)+'# Overview\nEnd.')
+  const many = checkIcons(root,[...Array(51).fill('Notes'),'Overview'])
+  assert.deepEqual(many.slice(0,4),[paths[1],paths[5],paths[6],paths[7]])
+  assert.equal(many.at(-1),paths[0])
+
+  renderSummary(root,'Opening words\n**Breathing**\nCalm.\n**Readiness:**\nReady.')
+  checkIcons(root,['Overview','Breathing','Readiness'])
 })
 
 test('Markdown sections preserve emphasis, inline code, paragraphs and contiguous bullet lists', t=>{
@@ -155,15 +209,21 @@ test('Markdown sections preserve emphasis, inline code, paragraphs and contiguou
   assert.deepEqual(root.all('p').map(node=>node.textContent),['Your 05:00 session.','Keep this\nparagraph together.','Unmatched **marker.'])
 })
 
-test('legacy heading lines, colon labels and plain summaries retain their text', ()=>{
+test('legacy heading lines, colon labels and plain summaries retain their text and get unique icons', t=>{
+  const root = documentFixture(t)('div')
   const text = 'Session overview\r\nYour session lasted 05:00.\r\n\r\nRecovery:\nTwo lines.\nAnother.'
   assert.deepEqual(parseSummary(text),[
     {heading:'Session overview',topic:'overview',blocks:[{text:'Your session lasted 05:00.'}]},
     {heading:'Recovery',topic:'recovery',blocks:[{text:'Two lines.\nAnother.'}]}
   ])
-  assert.deepEqual(parseSummary('One sentence.\n\nThen another.'),[
+  renderSummary(root,text+'\n\nCooldown\nRest.\n\nNotes\nDetails.\n\nOther\nMore.')
+  checkIcons(root,['Session overview','Recovery','Cooldown','Notes','Other'])
+  const plain = 'One sentence.\n\nThen another.'
+  assert.deepEqual(parseSummary(plain),[
     {heading:'Overview',topic:'overview',blocks:[{text:'One sentence.'},{text:'Then another.'}]}
   ])
+  renderSummary(root,plain)
+  checkIcons(root,['Overview'])
 })
 
 test('untrusted titles, formatted HTML, images and links are rendered as text even without validation', t=>{
@@ -172,11 +232,11 @@ test('untrusted titles, formatted HTML, images and links are rendered as text ev
   const script = '<script>alert(2)</script>'
   const image = '<img src=x onerror=alert(3)>'
   const link = '[tap](javascript:alert(4))'
-  renderSummary(root,'## '+title+'\n**'+script+'**\n- *'+image+'*\n- '+link)
-  assert.equal(root.all('h2')[0].textContent,title)
+  renderSummary(root,'## '+title+'\n**'+script+'**\nText **'+script+'**\n- *'+image+'*\n- '+link)
+  checkIcons(root,[title,script])
   assert.equal(root.all('strong')[0].textContent,script)
   assert.equal(root.all('em')[0].textContent,image)
   assert.equal(root.all('li')[1].textContent,link)
-  assert.equal(root.all('svg').length,1)
+  assert.equal(root.all('svg').length,2)
   for (const tag of ['script','img','a','iframe']) assert.equal(root.all(tag).length,0)
 })

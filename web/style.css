@@ -141,10 +141,15 @@ input,select{border-radius:10px}
 #insight section+section{margin-top:22px;border-top:1px solid #ffffff16;padding-top:22px}
 #insight .topic-overview{--tone:#ff9769}
 #insight .topic-heart{--tone:#ff778e}
+#insight .topic-zones{--tone:#a894ff}
 #insight .topic-recovery{--tone:#64ddc9}
 #insight .topic-thermal{--tone:#ffb857}
+#insight .topic-venue{--tone:#ffdb64}
 #insight .topic-hydration{--tone:#74c6ff}
+#insight .topic-contrast{--tone:#75aaff}
+#insight .topic-respiratory{--tone:#6ce2ee}
 #insight .topic-hypertrophy{--tone:#c5a5ff}
+#insight .topic-comfort{--tone:#ffb88c}
 #insight .topic-next{--tone:#9ce584}
 #insight h2{position:relative;margin:0 0 12px;padding:5px 0 5px 46px;font-size:19px;line-height:1.3;letter-spacing:-.025em}
 #insight svg{

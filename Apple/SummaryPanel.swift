@@ -140,10 +140,15 @@ private extension SummaryTopic {
         switch self {
         case .overview: .swHeat
         case .heart: .pink
+        case .zones: Color(red: 0.66, green: 0.58, blue: 1)
         case .recovery: .mint
         case .thermal: .orange
+        case .venue: .yellow
         case .hydration: .cyan
+        case .contrast: Color(red: 0.46, green: 0.67, blue: 1)
+        case .respiratory: Color(red: 0.42, green: 0.89, blue: 0.93)
         case .hypertrophy: Color(red: 0.78, green: 0.64, blue: 1)
+        case .comfort: Color(red: 1, green: 0.72, blue: 0.55)
         case .next: .green
         case .other: .secondary
         }
@@ -159,11 +164,21 @@ private struct SummarySectionView: View {
         let blocks = section.blocks
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Image(systemName: topic.symbol)
-                    .foregroundStyle(topic.accent)
-                    .frame(width: iconSize, height: iconSize)
-                    .background(topic.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
-                    .accessibilityHidden(true)
+                Group {
+                    if Int(section.symbol) != nil {
+                        Text(verbatim: section.symbol)
+                            .font(.caption.bold().monospacedDigit())
+                            .lineLimit(1).minimumScaleFactor(0.5)
+                            .frame(width: iconSize * 0.7, height: iconSize * 0.7)
+                            .overlay(Circle().strokeBorder(lineWidth: 1.5))
+                    } else {
+                        Image(systemName: section.symbol)
+                    }
+                }
+                .foregroundStyle(topic.accent)
+                .frame(width: iconSize, height: iconSize)
+                .background(topic.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityHidden(true)
                 Text(section.title)
                     .accessibilityAddTraits(.isHeader)
             }
